@@ -187,7 +187,7 @@ function cityPanel(app, id) {
   if (G.hasPresence(world, id)) {
     const ways = [];
     for (const kind of Object.keys(G.PATH_KINDS)) {
-      if (G.pathCheck(world, kind)) continue;
+      if (G.pathCheck(world, kind, id)) continue;
       ways.push(h('button', { class: 'btn tiny', title: G.PATH_KINDS[kind].note, onclick: () => app.startPath(id, kind) }, `${G.PATH_KINDS[kind].name}を敷く`));
     }
     if (!G.portCheck(world, id)) ways.push(h('button', { class: 'btn tiny', title: '船が着けるようになる', onclick: () => app.confirm('港を開く', `${c.name}に港を開く: ${Math.round(G.PORT_COST * (world.player.mods?.buildCost ?? 1))}銀`, () => app.run(() => G.buildPort(world, id), 'road')) }, `港を開く ${G.PORT_COST}`));
@@ -231,7 +231,7 @@ function cityPanel(app, id) {
   }
   // 工房: 商人がいなくても、定期便が回っていれば建てられる（決まりと同じ。画面だけのテスト9回目の Opus: 定期便だけの町で建て方が見つからなかった）
   if (G.hasPresence(world, id)) {
-    for (const b of (world.scenario.buildings || []).filter((x) => BUILDINGS[x]?.recipes)) {
+    for (const b of (world.scenario.buildings || []).filter((x) => BUILDINGS[x]?.recipes && G.recipeList(world, x).length)) {
       if (world.player.buildings.some((x) => x.city === id && x.type === b)) continue;
       const def = BUILDINGS[b];
       const bc = G.buildCost(world, b);

@@ -70,12 +70,22 @@ export function applyModifiers(world) {
   applyGangs(world); // 強盗団で道がふさがる間の値上がり（s4）
 }
 
+// 同じ作物に、逆の出来事を重ねない。
+function opposingCropEvent(world, city, goods, harvest) {
+  return world.modifiers.some((m) => m.city === city.id && m.kind === 'prod' && m.until > world.day &&
+    (harvest ? m.mult < 1 : m.mult > 1) && m.goods.some((g) => goods.includes(g)));
+}
+
+const weddingPrice = 1.25;
+export const weddingSale = (world, city, good) => world.modifiers.some((m) =>
+  m.city === city.id && m.kind === 'price' && m.mult === weddingPrice && m.until > world.day && m.goods.includes(good));
+
 const EVENT_TYPES = [
   {
     id: 'famine', weight: 3,
     fire(world, city) {
       const staples = Object.keys(city.produces).filter((id) => GOODS[id].kind === 'food');
-      if (!staples.length) return null;
+      if (!staples.length || opposingCropEvent(world, city, staples, false)) return null;
       world.modifiers.push({ city: city.id, kind: 'prod', goods: staples, mult: 0.25, until: world.day + 40 });
       return { type: 'famine', bad: true, text: `${city.name}で飢饉。食料の値が跳ね上がるだろう`, goods: staples };
     },
@@ -86,6 +96,7 @@ const EVENT_TYPES = [
       const ids = Object.keys(city.produces);
       if (!ids.length) return null;
       const id = pick(world, ids);
+      if (opposingCropEvent(world, city, [id], true)) return null;
       world.modifiers.push({ city: city.id, kind: 'prod', goods: [id], mult: 2.5, until: world.day + 30 });
       return { type: 'harvest', text: `${city.name}で${GOODS[id].name}が大豊作。安く仕入れる好機`, goods: [id] };
     },
@@ -97,7 +108,7 @@ const EVENT_TYPES = [
       const ids = GOOD_IDS.filter((id) => ['sweet', 'goods'].includes(GOODS[id].kind) && dailyDemand(city, id, false) > 0);
       if (!ids.length) return null;
       world.modifiers.push({ city: city.id, kind: 'demand', goods: ids, mult: 2.2, until: world.day + 15 });
-      world.modifiers.push({ city: city.id, kind: 'price', goods: ids, mult: 1.25, until: world.day + 15 });
+      world.modifiers.push({ city: city.id, kind: 'price', goods: ids, mult: weddingPrice, until: world.day + 15 });
       return { type: 'festival', text: `${city.name}で婚礼の祭り。甘味と贅沢品の需要が高まる`, goods: ids };
     },
   },

@@ -147,8 +147,10 @@ function forecastHit(world, x, m) {
   world.stats.forecastHits = (world.stats.forecastHits || 0) + 1;
 }
 
-// 市の値の倍率
-export const marketPrice = (world, m, city, good) => (limited(world, city, good) && marketShip(world, m, city, good) ? world.scenario.portMarket.price || 1 : 1);
+// 港の市の値で売れるか。
+export const portMarketSale = (world, m, city, good) => !!limited(world, city, good) && marketShip(world, m, city, good);
+export const marketPrice = (world, m, city, good, atMarket = portMarketSale(world, m, city, good)) =>
+  atMarket ? world.scenario.portMarket.price || 1 : 1;
 
 // 市で上限なしに売れる船の言い方
 export function shipText(world) {

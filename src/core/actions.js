@@ -15,7 +15,7 @@ import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { gridKey, P } from './grid.js';
-import { buildingInputs } from './production.js';
+import { buildingInputs, recipeList } from './production.js';
 import { placeCheck, placeableTiles, addBuilding, cityRadius, coordName, civicWants, civicsIn } from './district.js';
 import { PRODUCERS, CIVICS } from '../data/district.js';
 import { emit } from './events.js';
@@ -127,7 +127,7 @@ export function buyTransport(world, mid, type) {
   if (world.player.silver < price) return fail(`銀が足りない（${Math.ceil(price)}必要）`);
   world.player.silver -= price;
   m.transport = type;
-  emit(world, { type: 'transport', merchant: m.id, big: true, text: `${m.name}が${t.name}を手に入れた！積載量 ${t.cap}` });
+  emit(world, { type: 'transport', merchant: m.id, big: true, text: `${m.name}が${t.name}を手に入れた！積載量 ${cargoCap(m)}` });
   return { ok: true, price };
 }
 
@@ -342,7 +342,7 @@ export function build(world, cityId, type, at = null) {
   const city = world.cities[cityId];
   const def = BUILDINGS[type];
   if (!city || !def?.recipes) return fail('建てられない');
-  if (!(world.scenario.buildings || []).includes(type)) return fail('このシナリオでは建てられない');
+  if (!(world.scenario.buildings || []).includes(type) || !recipeList(world, type).length) return fail('このシナリオでは建てられない');
   if (!buildingUsable(world, type)) return fail(`${def.name}を建てるには技術「${neededTech(world, 'buildings', type)}」が要る`);
   if (!hasPresence(world, cityId)) return fail('建てるには、その町に自分の商人がいるか、定期便がその町を回っている必要がある');
   if (world.player.buildings.some((b) => b.city === cityId && b.type === type)) return fail('すでにある');
