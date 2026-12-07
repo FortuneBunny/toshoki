@@ -556,7 +556,18 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
     m.order && world.player.merchants.length > 1 ? h('button', { class: 'btn ghost', onclick: () => { close(); copyOrderDialog(app, mid); } }, 'ほかの商人に写す') : null,
     h('span', { style: { flex: 1 } }),
     h('button', { class: 'btn ghost', onclick: close }, 'キャンセル'),
-    h('button', { class: 'btn primary', onclick: () => { const r = G.setOrder(world, mid, { stops: baseStops, guards, gangAvoid, gangWait, reserve: m.order?.reserve, keepAlt: true }); if (!r.ok) return app.error(r.error); close(); app.afterOrder(mid); } }, tab === 'alt' ? 'いつもの便を開始' : '定期便を開始'),
+    h('button', { class: 'btn primary', onclick: () => {
+      const r = G.setOrder(world, mid, { stops: baseStops, guards, gangAvoid, gangWait, reserve: m.order?.reserve, keepAlt: true });
+      if (!r.ok) return app.error(r.error);
+      close();
+      app.afterOrder(mid);
+      if (r.warning) {
+        app.state.modals++;
+        modal(app, `${m.name}の定期便`, h('p', { class: 'amber' }, r.warning), (dismiss) => [
+          h('button', { class: 'btn primary', onclick: dismiss }, '閉じる'),
+        ]);
+      }
+    } }, tab === 'alt' ? 'いつもの便を開始' : '定期便を開始'),
   ], { wide: true });
   function flushOut() { md.close(); app.render(); }
 }

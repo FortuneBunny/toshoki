@@ -122,7 +122,7 @@ test('次の隊商市に残す荷も、開いている隊商市では残り枠�
   assert.ok(G.drainEvents(w).some((e) => e.city === m.city && e.type === 'orderNote' && e.text.includes('売らずに残す')));
 });
 
-test('空荷の定期便は、近い売り先よりも先に仕入れ先や積み込み先へ行く', () => {
+test('空荷で売り先から始める定期便は、行き先を変えず設定時に一度知らせる', () => {
   const w = startScenario('s3');
   w.day = 19;
   const m = w.player.merchants[0];
@@ -130,12 +130,17 @@ test('空荷の定期便は、近い売り先よりも先に仕入れ先や積�
   const buy = { city: 'natsume', buy: [{ good: 'wheat', qty: 5, max: 10 }] };
   m.city = 'hachi';
   assert.ok(G.routeInfo(w, m.id, sell.city).days < G.routeInfo(w, m.id, buy.city).days);
-  assert.ok(G.setOrder(w, m.id, { stops: [sell, buy] }).ok);
-  assert.equal(m.travel?.to, buy.city);
+  const result = G.setOrder(w, m.id, { stops: [sell, buy] });
+  assert.ok(result.ok);
+  assert.equal(m.travel?.to, sell.city);
+  assert.match(result.warning, /積荷が空のまま/);
+  const notices = G.drainEvents(w).filter((e) => e.type === 'orderStartNote');
+  assert.deepEqual(notices.map((e) => [e.city, e.text]), [[sell.city, result.warning]]);
   const n = G.addMerchant(w, { city: sell.city });
   const load = { city: 'suitou', load: ['wheat'] };
-  assert.ok(G.setOrder(w, n.id, { stops: [sell, load] }).ok);
+  assert.deepEqual(G.setOrder(w, n.id, { stops: [sell, load] }), { ok: true });
   assert.equal(n.travel?.to, load.city);
+  assert.ok(!G.advance(w, 40, silent).events.some((e) => e.type === 'orderStartNote'));
 });
 
 test('s2の琥珀京はラクダを売らず、砂漠の交易所では買える', () => {
@@ -194,14 +199,18 @@ test('小道を反対側から街道に格上げしても道の本数と番号�
   assert.equal(G.buildPath(saved, 'hari', 'kitaichi', 'trail').ok, false);
 });
 
-test('s2の大豊作と飢饉は同じ作物で重ならない', () => {
+test('s2の飢饉は大豊作中の作物だけを除き、対象があれば起きる', () => {
   const w = G.createWorld('s2', { seed: 42 });
   const st = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, st.x, st.y).ok);
-  const events = G.advance(w, 201, silent).events;
+  const events = G.advance(w, 200, silent).events;
   assert.ok(events.some((e) => e.type === 'harvest' && e.day === 198 && e.goods.includes('wheat')));
   assert.ok(events.some((e) => e.type === 'famine' && e.day === 80 && e.goods.includes('wheat')));
-  assert.ok(!events.some((e) => e.type === 'famine' && e.city === 'kohaku' && e.day >= 198 && e.goods.includes('wheat')));
+  const allProtected = G.deserialize(G.serialize(w));
+  delete allProtected.cities.kohaku.produces.dates;
+  const famine = G.advance(w, 1, silent).events.find((e) => e.type === 'famine' && e.city === 'kohaku');
+  assert.deepEqual(famine?.goods, ['dates']);
+  assert.ok(!G.advance(allProtected, 1, silent).events.some((e) => e.type === 'famine' && e.city === 'kohaku'));
 });
 
 test('s8の技術独占は援助やライバルの資金を参照せず、80日目に起きる', () => {

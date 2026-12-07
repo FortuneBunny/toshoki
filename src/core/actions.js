@@ -480,18 +480,9 @@ export function setOrder(world, mid, order) {
     // 強盗団の「待つ」は、便を組み直しても残す（画面だけのテスト6回目の Opus: 押し直しのたびに戻った）
     gangWait: order.gangWait ?? m.order?.gangWait ?? [], gangAvoid: order.gangAvoid ?? m.order?.gangAvoid ?? false };
   emit(world, { type: 'order', merchant: m.id, big: true, text: `${m.name}の定期便を設定した。あとは自動で回る${mergedNote ? '（同じ町が続く停泊地は1つにまとめた。最後に出発地を書かなくても、最初の町へ戻って繰り返す）' : ''}` });
-  // 空荷なら、まず品を買うか積む町を選ぶ。
+  // 今いる町、積荷を売る町、一番近い町の順に始める停泊地を選ぶ。
   const here = m.travel ? m.travel.to : m.city;
   let idx = order.stops.findIndex((s) => s.city === here);
-  const stocksCargo = (s) => s?.buy?.some((b) => b.qty > 0) || s?.load?.length;
-  if (!cargoUsed(m) && !stocksCargo(order.stops[idx])) {
-    let best = Infinity;
-    order.stops.forEach((s, i) => {
-      if (!stocksCargo(s)) return;
-      const r = findPath(world, here, s.city, m.transport);
-      if (r && r.days < best) { best = r.days; idx = i; }
-    });
-  }
   if (idx < 0) idx = order.stops.findIndex((s) => (s.sell || []).some((x) => m.cargo[x.good] > 0));
   if (idx < 0) {
     let best = Infinity;
@@ -499,8 +490,17 @@ export function setOrder(world, mid, order) {
   }
   m.order.next = Math.max(0, idx);
   waitRoomNote(world, m);
-  if (order.hold) { m.order.paused = true; return { ok: true }; }
-  if (!m.travel) runOrder(world, m);
+  const empty = !cargoUsed(m);
+  const traveling = !!m.travel;
+  if (order.hold) m.order.paused = true;
+  else if (!traveling) runOrder(world, m);
+  const next = m.order.stops[m.order.next];
+  const headingThere = m.travel?.to === next.city || ((traveling || order.hold) && next.city !== here);
+  if (empty && !cargoUsed(m) && headingThere && next.sell?.length && !next.buy?.length && !next.load?.length) {
+    const warning = `積荷が空のまま${world.cities[next.city].name}へ向かう便です。先に仕入れる所から始めると早く荷を届けられます。`;
+    emit(world, { type: 'orderStartNote', merchant: m.id, city: next.city, text: warning });
+    return { ok: true, warning };
+  }
   return { ok: true };
 }
 

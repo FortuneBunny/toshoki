@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/core/index.js';
-import { modal, renderSide, settingsDialog } from '../src/ui/panels.js';
+import { modal, orderDialog, renderSide, settingsDialog } from '../src/ui/panels.js';
 import { openTrade } from '../src/ui/tradeDialog.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { setMusic } from '../src/ui/music.js';
@@ -96,6 +96,35 @@ function browser(t, hash = '') {
 }
 
 const escape = (document) => document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+
+test('空荷で売り先へ向かう便の知らせを定期便の窓で読める', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s3', { seed: 42 });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const m = world.player.merchants[0];
+  m.city = 'hachi';
+  const stops = [
+    { city: 'toumitsu', sell: [{ good: 'wheat', min: 0 }] },
+    { city: 'natsume', buy: [{ good: 'wheat', qty: 5, max: 10 }] },
+  ];
+  assert.ok(G.setOrder(world, m.id, { stops, hold: true }).ok);
+  let started = 0;
+  const app = {
+    world, state: { modals: 1 },
+    afterOrder() { started++; },
+    modalClosed() { this.state.modals--; },
+  };
+  orderDialog(app, m.id);
+  document.body.find((e) => e.tag === 'button' && e.textContent === '定期便を開始').click();
+  assert.equal(started, 1);
+  assert.equal(m.travel?.to, 'toumitsu');
+  assert.match(document.body.textContent, /積荷が空のまま.*へ向かう便です/);
+  escape(document);
+  assert.doesNotMatch(document.body.textContent, /積荷が空のまま/);
+  assert.equal(app.state.modals, 0);
+});
 
 test('設定を切り替えても設定の窓が時間を止める', (t) => {
   const { document } = browser(t);

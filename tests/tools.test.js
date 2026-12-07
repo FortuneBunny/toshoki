@@ -265,6 +265,23 @@ test('CLIは定期便の火入れ成功を見送りに数えない', async (t) =
   assert.match(failed.stdout, /定期便の見送り 1件.*火は入らなかった/);
 });
 
+test('CLIの order add は空荷で売り先へ向かう便を一度知らせる', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = join(dir, 'run.json');
+  const w = G.createWorld('s3', { seed: 42 });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  w.player.merchants[0].city = 'hachi';
+  await writeFile(target, G.serialize(w));
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', target])).stdout;
+  const out = await cli('order', 'add', 'toumitsu sell:wheat', 'natsume buy:wheat*5@10');
+  assert.equal(out.match(/積荷が空のまま/g)?.length, 1);
+  assert.equal(G.deserialize(await readFile(target, 'utf8')).player.merchants[0].travel?.to, 'toumitsu');
+  assert.doesNotMatch(await cli('order'), /積荷が空のまま/);
+});
+
 test('CLIは明示した最低売値を使い、商人を指定した wait も長老の援助で止まる', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

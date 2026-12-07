@@ -71,9 +71,9 @@ export function applyModifiers(world) {
 }
 
 // 同じ作物に、逆の出来事を重ねない。
-function opposingCropEvent(world, city, goods, harvest) {
+function opposingCropEvent(world, city, good, harvest) {
   return world.modifiers.some((m) => m.city === city.id && m.kind === 'prod' && m.until > world.day &&
-    (harvest ? m.mult < 1 : m.mult > 1) && m.goods.some((g) => goods.includes(g)));
+    (harvest ? m.mult < 1 : m.mult > 1) && m.goods.includes(good));
 }
 
 const weddingPrice = 1.25;
@@ -84,10 +84,10 @@ const EVENT_TYPES = [
   {
     id: 'famine', weight: 3,
     fire(world, city) {
-      const staples = Object.keys(city.produces).filter((id) => GOODS[id].kind === 'food');
-      if (!staples.length || opposingCropEvent(world, city, staples, false)) return null;
+      const staples = Object.keys(city.produces).filter((id) => GOODS[id].kind === 'food' && !opposingCropEvent(world, city, id, false));
+      if (!staples.length) return null;
       world.modifiers.push({ city: city.id, kind: 'prod', goods: staples, mult: 0.25, until: world.day + 40 });
-      return { type: 'famine', bad: true, text: `${city.name}で飢饉。食料の値が跳ね上がるだろう`, goods: staples };
+      return { type: 'famine', bad: true, text: `${city.name}で飢饉。${staples.map((id) => GOODS[id].name).join('・')}の値が跳ね上がるだろう`, goods: staples };
     },
   },
   {
@@ -96,7 +96,7 @@ const EVENT_TYPES = [
       const ids = Object.keys(city.produces);
       if (!ids.length) return null;
       const id = pick(world, ids);
-      if (opposingCropEvent(world, city, [id], true)) return null;
+      if (opposingCropEvent(world, city, id, true)) return null;
       world.modifiers.push({ city: city.id, kind: 'prod', goods: [id], mult: 2.5, until: world.day + 30 });
       return { type: 'harvest', text: `${city.name}で${GOODS[id].name}が大豊作。安く仕入れる好機`, goods: [id] };
     },
