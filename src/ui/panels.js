@@ -403,8 +403,8 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
   const goods = world.scenario.goods;
   // 下書き: 既存の定期便 → 直近の取引 → 今いる町と隣町
   // 上限買値・最低売値は今の相場から入れる（基準値から入れていたので、相場が上がると買わずに素通りした。第15回テスト）
-  const avgBuy = (cid, g, q = 20) => { const c = world.cities[cid]; return c ? G.quote(world, c, g, Math.max(1, q)) / Math.max(1, q) : GOODS[g].base; };
-  const avgSell = (cid, g, q = 20) => { const c = world.cities[cid]; return c && G.cityWants(c, g) ? G.quote(world, c, g, -Math.max(1, q)) / Math.max(1, q) : 0; };
+  const avgBuy = (cid, g, q = 20) => { const c = world.cities[cid]; const n = Math.max(1, q); return (c ? G.quote(world, c, g, n) / n : GOODS[g].base) * G.talentPrice(m, g, true); };
+  const avgSell = (cid, g, q = 20) => { const c = world.cities[cid]; const n = Math.max(1, q); return c && G.cityWants(c, g) ? G.sellValue(world, m, c, g, n) / n : 0; };
   // 上限買値: 今の買値の15%増しか、売る町の今の売値の9割（赤字にならない線）の高いほう
   const maxFor = (cid, g, q, to) => Math.ceil(Math.max(avgBuy(cid, g, q) * 1.15, to ? avgSell(to, g, q) * 0.9 : 0) * 10) / 10;
   // 最低売値は、仕入れ値（同じ便で買う町の今の値）を割らない値
@@ -510,11 +510,11 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       const c = world.cities[st.city];
       const canBuy = c ? goods.filter((g) => (c.stock[g] || 0) >= 1 && !st.buy.some((x) => x.good === g)) : [];
       const canSell = c ? goods.filter((g) => G.cityWants(c, g) && !st.sell.some((x) => x.good === g)).sort((a, b) => (buyerOf(b, i) ? 1 : 0) - (buyerOf(a, i) ? 1 : 0)) : [];
-      if (canBuy.length) add(box, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '＋買う品:'), canBuy.map((g) => h('button', { class: 'btn tiny', onclick: () => { st.buy.push({ good: g, qty: 20, max: maxFor(st.city, g, 20, sellerOf(g, i)) }); draw(); } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(G.unitBuy(world, c, g), 1)}`))));
+      if (canBuy.length) add(box, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '＋買う品:'), canBuy.map((g) => h('button', { class: 'btn tiny', onclick: () => { st.buy.push({ good: g, qty: 20, max: maxFor(st.city, g, 20, sellerOf(g, i)) }); draw(); } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(avgBuy(st.city, g, 1), 1)}`))));
       // 次の停泊地へ、今の乗り物で行けるか（画面だけのテスト7回目の Opus: 荷車で行けないことが、便が止まってから分かった）
       const nx = stops[(i + 1) % stops.length]?.city;
       if (nx && nx !== st.city && !G.findPath(world, st.city, nx, m.transport)) add(box, h('div', { class: 'bad', style: { fontSize: '12px' } }, `⚠ ${G.TRANSPORTS[m.transport]?.name || '今の乗り物'}では、次の${world.cities[nx]?.name}へ行けない（通れる道がない）。道を敷くか、乗り物を替える`));
-      if (canSell.length) add(box, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '＋売る品:'), canSell.slice(0, 10).map((g) => h('button', { class: `btn tiny ${buyerOf(g, i) ? '' : 'ghost'}`, onclick: () => { st.sell.push({ good: g, min: minFor(g, buyerOf(g, i)) }); draw(); } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(G.unitSell(world, c, g), 1)}`))));
+      if (canSell.length) add(box, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '＋売る品:'), canSell.slice(0, 10).map((g) => h('button', { class: `btn tiny ${buyerOf(g, i) ? '' : 'ghost'}`, onclick: () => { st.sell.push({ good: g, min: minFor(g, buyerOf(g, i)) }); draw(); } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(avgSell(st.city, g, 1), 1)}`))));
       add(body, box);
     });
     // 停泊地も、知っている町のボタンで足す

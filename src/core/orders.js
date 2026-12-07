@@ -6,13 +6,14 @@ import { canBuyTransportAt, buyTransport } from './actions.js';
 import { GOODS } from '../data/goods.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
-import { executeTrade, moveWarehouse, talentPrice } from './trade.js';
+import { executeTrade, moveWarehouse, sellValue, talentPrice } from './trade.js';
 import { quote, cityWants } from './market.js';
 import { cargoUsed, cargoCap, startTravel, findPath, edgeDays, foodNeeded } from './caravan.js';
 import { gangCrossings, safeDepartDay } from './gangs.js';
 import { PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, altEntry, noteAltMiss } from './shifts.js';
+import { portRoom } from './markets.js';
 
 export function arriveAt(world, m) {
   observe(world, m.city);
@@ -127,11 +128,12 @@ export function runOrder(world, m, { depart = true } = {}) {
       o.hold = o.hold || {};
       const held = o.hold[s.good] !== undefined && world.day - o.hold[s.good] >= B.orderHoldDays;
       const floor = held ? (s.min || 0) : Math.max(s.min || 0, m.cost[s.good] || 0);
-      let n = Math.min(have, fairRoom(world, city, s.good));
-      while (n > 0 && quote(world, city, s.good, -n) / n < floor) n = Math.floor(n * 0.7);
+      let n = Math.floor(Math.min(have, fairRoom(world, city, s.good), portRoom(world, m, city, s.good)));
+      if (n <= 0) continue;
+      while (n > 0 && sellValue(world, m, city, s.good, n) / n < floor) n = Math.floor(n * 0.7);
       if (n <= 0) {
         if (floor > (s.min || 0) && o.hold[s.good] === undefined) o.hold[s.good] = world.day;
-        notes.push(`${GOODS[s.good].name}は売値 ${(quote(world, city, s.good, -1)).toFixed(2)} が${floor > (s.min || 0) ? `仕入れ値 ${floor.toFixed(2)}` : `最低売値 ${s.min}`} を下回るので売らずに持ち越し`);
+        notes.push(`${GOODS[s.good].name}は売値 ${sellValue(world, m, city, s.good, 1).toFixed(2)} が${floor > (s.min || 0) ? `仕入れ値 ${floor.toFixed(2)}` : `最低売値 ${s.min}`} を下回るので売らずに持ち越し`);
         // 同じ町で2回続けて持ち越したら、町の買う量を添えて知らせる（細い町で最低売値を高くして売れず、その間に工房の仕入れで銀が尽きた。24回目の Opus）
         const k = `${city.id}:${s.good}`;
         o.carried = o.carried || {};
@@ -163,10 +165,15 @@ export function runOrder(world, m, { depart = true } = {}) {
         let n = Math.min(room, want, Math.max(0, Math.floor((city.stock[b.good] || 0) - keepForTown)));
         // 手元に残す銀（定期便ごと。最初は50）。砂漠の食料だけは残す銀を割っても買う
         const budget = world.player.silver - (PROVISIONS.includes(b.good) || pass === 1 ? 0 : (o.reserve ?? 0));
-        while (n > 0 && (quote(world, city, b.good, n) / n > (b.max || Infinity) || quote(world, city, b.good, n) > budget)) n = Math.floor(n * 0.7);
+        const price = talentPrice(m, b.good, true);
+        while (n > 0) {
+          const cost = quote(world, city, b.good, n) * price;
+          if (cost / n <= (b.max || Infinity) && cost <= budget) break;
+          n = Math.floor(n * 0.7);
+        }
         if (n <= 0) {
           if (want > 0) {
-            const unit = quote(world, city, b.good, 1);
+            const unit = quote(world, city, b.good, 1) * price;
             notes.push(!(city.stock[b.good] >= 1) ? `${GOODS[b.good].name}は${city.name}に在庫がない` : unit > (b.max || Infinity) ? `${GOODS[b.good].name}は買値 ${unit.toFixed(2)} が上限 ${b.max} を超えるので買わない` : room <= 0 ? `${GOODS[b.good].name}は積載がいっぱい` : keepForTown > 0 && (city.stock[b.good] || 0) - keepForTown < 1 ? `${GOODS[b.good].name}は${city.name}が食べる2日分しかないので買わない` : `${GOODS[b.good].name}は銀が足りず買えない`);
             if (pass === 0 && unit <= world.player.silver && unit <= (b.max || Infinity) && room > 0) poor = true;
           }

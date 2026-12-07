@@ -127,6 +127,44 @@ test('定期便は積み下ろしの品名と積む上限を確かめる', () =>
   assert.ok(set({ load: ['wheat*0', 'dates*2'], unload: ['honey'] }).ok);
 });
 
+test('定期便は売り戻しの値下げで仕入れ値を割る品を持ち越す', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  const city = w.cities[m.city];
+  const good = 'rawsugar';
+  w.player.repLevel = 8;
+  city.rush = 3;
+  city.stock[good] = 20;
+  assert.ok(G.trade(w, m.id, [{ good, qty: 1 }]).ok);
+  const sale = G.sellValue(w, m, city, good, 1);
+  assert.ok(sale < m.cost[good] && m.cost[good] < G.quote(w, city, good, -1));
+  const silver = w.player.silver;
+  const stops = [{ city: city.id, sell: [{ good, min: 0 }] }, { city: 'natsume' }];
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  G.runOrder(w, m, { depart: false });
+  assert.equal(m.cargo[good], 1);
+  assert.equal(w.player.silver, silver);
+  assert.ok(G.drainEvents(w).some((e) => e.type === 'orderNote' && e.text.includes(`売値 ${sale.toFixed(2)} が仕入れ値`)));
+});
+
+test('値切り上手の定期便は値引き後の買値で上限と予算を判定する', () => {
+  for (const limitedBy of ['max', 'budget']) {
+    const w = G.createWorld('s2', { seed: 1, v3: true });
+    const m = w.player.merchants[0];
+    const city = w.cities[m.city];
+    const good = 'rawsugar';
+    m.talent = 'haggler';
+    city.stock[good] = 20;
+    const base = G.quote(w, city, good, 1);
+    const cost = base * 0.95;
+    w.player.silver = limitedBy === 'budget' ? cost : base;
+    const stops = [{ city: city.id, buy: [{ good, qty: 1, max: limitedBy === 'max' ? cost : base }] }, { city: 'natsume' }];
+    assert.ok(G.setOrder(w, m.id, { stops, reserve: 0 }).ok);
+    assert.equal(m.cargo[good], 1, limitedBy);
+    assert.equal(m.cost[good], cost);
+  }
+});
+
 test('手持ちの銀が少ない定期便も買えるだけ砂漠の食料を買う', () => {
   const w = G.createWorld('s8', { seed: 1, v3: true });
   const m = w.player.merchants[0];
