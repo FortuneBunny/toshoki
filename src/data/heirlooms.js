@@ -32,9 +32,18 @@ export const resultHeirloom = (world) => world.player.heirloom || world.retiredH
 // 予定は世界を作る日に決まる。知らせは1日目から届く。
 export const noticeDay = (world, day) => Math.max(1, day - (world.player.mods?.noticeLead || 0));
 
+export function noticeLeadText(world, original, announced) {
+  const days = Math.max(1, original) - announced;
+  return world.player.heirloom === 'hayamimi' && days > 0 ? `（早耳で${days}日早く）` : '';
+}
+
+export function heirloomUnavailable(scenarioId, key) {
+  return scenarioId === 'free' && key === 'hayamimi' ? 'フリープレイには早まる予告がない' : '';
+}
+
 export function selectableHeirlooms(scenarioId, campaign) {
   if (scenarioId !== 'free' && !campaign.cleared[scenarioId]) return [];
-  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k));
+  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k) && !heirloomUnavailable(scenarioId, k));
 }
 
 export function recordCampaignResult(campaign, world) {

@@ -27,7 +27,7 @@ export { BUILDINGS } from '../data/buildings.js';
 export { BALANCE } from '../data/balance.js';
 export { SCENARIOS, SCENARIO_ORDER } from '../data/scenarios.js';
 export { TALENTS, TALENT_IDS } from '../data/talents.js';
-export { HEIRLOOMS, heirloomText, heirloomFor, selectableHeirlooms, recordCampaignResult, migrateCampaignHeirlooms, resultHeirloom } from '../data/heirlooms.js';
+export { HEIRLOOMS, heirloomText, heirloomFor, selectableHeirlooms, heirloomUnavailable, noticeLeadText, recordCampaignResult, migrateCampaignHeirlooms, resultHeirloom } from '../data/heirlooms.js';
 export { validateOrder, baseStops, runOrder } from './orders.js';
 export { knownBlights, blightActive, blightStateText } from './blights.js';
 export { knownMarkets, marketActive, marketOn, marketStateText, portRoomLeft, portRoom, shipText as marketShipText, trialLeft, portWhy, marketDepart } from './markets.js';

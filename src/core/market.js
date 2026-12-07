@@ -36,12 +36,14 @@ export function cityWants(city, id) {
 
 const workshopInputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recipes || []).flatMap((r) => Object.keys(r.in))));
 const workshopOutputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recipes || []).flatMap((r) => Object.keys(r.out))));
+export const isRawWorkshopInput = (id) => workshopInputs.has(id) && !workshopOutputs.has(id);
+export const outsideSellSpread = (world, city) => city && (!city.founded || city.rivalPost) ? (world.player.mods?.outsideSellSpread ?? 1) : 1;
+export const isRushSweet = (city, id) => city.rush > 0 && GOODS[id].kind === 'sweet';
 
 export function spreadFor(world, sellCity) {
   const lv = world.player.repLevel || 0;
   const cut = Math.min(0.8, lv * B.repSpreadCut);
-  const outside = sellCity && (!sellCity.founded || sellCity.rivalPost);
-  return B.spread * (1 - cut) * (world.player.mods?.spread ?? 1) * (outside ? (world.player.mods?.outsideSellSpread ?? 1) : 1);
+  return B.spread * (1 - cut) * (world.player.mods?.spread ?? 1) * outsideSellSpread(world, sellCity);
 }
 
 // qty > 0 は町から買う、qty < 0 は町へ売る。合計額（買いは支払い、売りは受け取り）を返す。
@@ -70,8 +72,8 @@ export function unitSell(world, city, id) {
 export function sellBonus(world, city, id, player = true) {
   const mods = player ? world.player.mods : null;
   let m = 1;
-  if (city.rush > 0 && GOODS[id].kind === 'sweet') m *= 1.15 * (mods?.rushSweetSell ?? 1);
-  if (mods?.rawInputSell && workshopInputs.has(id) && !workshopOutputs.has(id)) m *= mods.rawInputSell;
+  if (isRushSweet(city, id)) m *= 1.15 * (mods?.rushSweetSell ?? 1);
+  if (mods?.rawInputSell && isRawWorkshopInput(id)) m *= mods.rawInputSell;
   m *= 1 + (mods?.sell || 0);
   return m;
 }

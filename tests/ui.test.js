@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/core/index.js';
-import { modal, settingsDialog } from '../src/ui/panels.js';
+import { modal, renderSide, settingsDialog } from '../src/ui/panels.js';
 import { openTrade } from '../src/ui/tradeDialog.js';
+import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { setMusic } from '../src/ui/music.js';
 
 class Element extends EventTarget {
@@ -261,16 +262,21 @@ test('BGMは何秒も遅れた音を一度に鳴らさない', (t) => {
 
 test('達成済みのシナリオだけ家訓の画面を出し、家訓つきのランクを別に残す', async (t) => {
   const { document, timeouts } = browser(t, '#play=s2&v3');
-  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['shousai'] }));
+  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['shousai', 'hayamimi'] }));
   await import('../src/ui/app.js?heirloom-results');
   const app = window.__toshoki;
   app.startScenario('s3');
   assert.equal(app.world.scenarioId, 's3');
   assert.equal(document.querySelector('.modal'), undefined);
+  const top = () => document.querySelector('.topbar');
+  assert.doesNotMatch(top().textContent, /家訓/);
   app.startScenario('s2');
   assert.match(document.querySelector('.modal').textContent, /家訓を1つ選ぶ/);
   escape(document);
   app.startScenario('s2', 'kaitaku');
+  top().find((e) => e.tag === 'button' && e.textContent === '家訓 開拓魂').click();
+  assert.match(document.querySelector('.modal').textContent, /開拓魂（.*−50%.*×1.5.*家訓つきの結果は別に残る/);
+  escape(document);
   app.world.finished = { win: true, rank: 'S', day: 12, score: 3000 };
   app.checkFinish();
   [...timeouts.values()].findLast(({ ms }) => ms === 900).fn();
@@ -281,6 +287,86 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
   escape(document);
   app.startScenario('free');
   assert.match(document.querySelector('.modal').textContent, /開拓魂/);
+  const early = document.querySelector('.modal').find((e) => e.classes.has('heirloom') && e.textContent.includes('早耳'));
+  assert.equal(early.attrs['aria-disabled'], 'true');
+  assert.ok(early.classes.has('locked'));
+  assert.match(early.textContent, /フリープレイには早まる予告がない/);
+  early.click();
+  assert.ok(!early.classes.has('sel'));
+});
+
+test('開拓魂の開設と格上げはボタンと確かめの窓で元の費用も出す', async (t) => {
+  const { document } = browser(t, '#play=s2&seed=1');
+  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['kaitaku'] }));
+  await import('../src/ui/app.js?heirloom-cost');
+  const app = window.__toshoki;
+  app.startScenario('s2', 'kaitaku');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  assert.equal(postCostText(w), '0銀');
+  const first = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, first.x, first.y).ok);
+  w.player.silver = 10000;
+  const second = G.foundSites(w, 1)[0];
+  const id = w.player.merchants[0].city;
+  app.state.selCity = id;
+  app.render();
+  const opening = document.querySelector('.topbar').find((e) => e.tag === 'button' && e.textContent.includes('開設'));
+  assert.ok(opening.textContent.includes(postCostText(w)));
+  assert.match(postCostText(w), /開拓魂で半額・もとは/);
+  opening.click();
+  app.foundAt(second.x, second.y);
+  assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w)));
+  escape(document);
+  const upgrade = document.body.find((e) => e.tag === 'button' && e.textContent.includes('に格上げ'));
+  assert.ok(upgrade.textContent.includes(postCostText(w, id)));
+  assert.match(postCostText(w, id), /開拓魂で半額・もとは/);
+  upgrade.click();
+  assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w, id)));
+});
+
+test('家訓の売値と手数料は取引に、開拓魂の手数料と職人気質の利点は町にも出る', (t) => {
+  const { document } = browser(t);
+  const panel = document.createElement('div');
+  for (const [heirloom, id, good, note] of [
+    ['kaitaku', 'toumitsu', 'cane', '手数料×1.5（開拓魂）'],
+    ['shokunin', 'toumitsu', 'cane', '材料の売値 −20%（職人気質）'],
+    ['amamikyou', 'toumitsu', 'rawsugar', 'ラッシュ中の甘味の売値 +25%（甘味狂）'],
+    ['hayamimi', 'toumitsu', 'cane', 'ふつうの売値 −3%（早耳）'],
+  ]) {
+    const world = G.createWorld('s3', { v3: true, heirloom });
+    const city = world.cities[id];
+    const m = world.player.merchants[0];
+    m.city = id;
+    m.cargo[good] = 2;
+    city.rush = heirloom === 'amamikyou' ? 2 : 0;
+    city.stock[good] = 10;
+    const app = { world, state: { selCity: id, selMerchant: m.id, modals: 0 }, sfx: { click() {} }, modalClosed() {} };
+    const effect = heirloom === 'kaitaku' ? outsideFeeText(world, city) : sellHeirloomText(world, city, good);
+    assert.equal(effect, note);
+    openTrade(app, m.id);
+    assert.ok(document.querySelector('.modal').textContent.includes(note));
+    escape(document);
+    G.observe(world, id);
+    renderSide(app, panel);
+    if (heirloom === 'kaitaku') {
+      assert.ok(panel.textContent.includes(note));
+      city.founded = true;
+      renderSide(app, panel);
+      assert.ok(!panel.textContent.includes(note));
+      city.rivalPost = '商会';
+      assert.equal(outsideFeeText(world, city), note);
+    }
+    if (heirloom === 'shokunin') {
+      assert.match(panel.textContent, /1日に1回多く動く/);
+      assert.equal(sellHeirloomText(world, city, 'rawsugar'), '');
+    }
+    if (heirloom === 'amamikyou') {
+      assert.equal(sellHeirloomText(world, city, 'wheat'), '');
+      city.rush = 0;
+      assert.equal(sellHeirloomText(world, city, good), '');
+    }
+  }
 });
 
 test('火付け役の量で取引画面に火入れの見込みが出る', (t) => {

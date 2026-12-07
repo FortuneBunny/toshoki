@@ -7,9 +7,10 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
 import { RULES } from '../src/data/help.js';
+import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, SCENARIOS, SCENARIO_ORDER, HEIRLOOMS } = G;
-const heirloomRule = '家訓は達成済みのシナリオかフリープレイだけ。new --heirloom <家訓> --cleared <達成したセーブ> で選ぶ（--cleared は複数指定可）。家訓つきの結果は別に残る。';
+const heirloomRule = '家訓は達成済みのシナリオかフリープレイだけ。new --heirloom <家訓> --cleared <達成したセーブ> で選ぶ（--cleared は複数指定可）。フリープレイでは早耳を選べない。家訓つきの結果は別に残る。';
 const heirloomList = () => Object.entries(HEIRLOOMS).map(([k, x]) => `  ${k}: ${G.heirloomText(k)}（${SCENARIOS[x.unlock].no}. ${SCENARIOS[x.unlock].title} を達成で解放）`).join('\n');
 
 // ---------- 表示の道具 ----------
@@ -309,6 +310,7 @@ function marketText(world, m) {
   const t = TRANSPORTS[m.transport];
   return [
     `■ ${city.name}の市場（${G.tierName(G.cityTier(city))}、人口 ${Math.floor(city.pop)}、糖度 ${Math.round(city.glucose)}${city.rush ? '、🍬ラッシュ中' : ''}${city.crash ? '、💥クラッシュ中' : ''}）  ${m.name} 積載 ${G.cargoUsed(m)}/${G.cargoCap(m)}  銀 ${Math.floor(world.player.silver)}`,
+    ...[outsideFeeText(world, city)].filter(Boolean),
     table(['品物', '積荷(仕入値)', '売値(あなたが売る)', '全部売ると(損益)', '買値(あなたが買う)', '町の在庫', '1日の消費', '基準', '相場の推移'], rows, [2, 3, 4, 5, 6, 7]),
     '※ 売値・買値は1個目の値段。たくさん売るほど売値は下がり、たくさん買うほど買値は上がる。買うときの合計は quote で確認できる。',
   ].join('\n');
@@ -451,8 +453,8 @@ function buildableText(world, id) {
     out.push(`  ${k}（${cv.name}）: ${G.civicCost(world, k)}銀  求める品 ${wants || 'なし'}  成長 +${Math.round(cv.growth * 100)}%・${cv.effect}  ${why ? `✖ ${why}` : '建てられる（civic ' + k + ' confirm）'}`);
   }
   const cc = world.cities[id];
-  if (cc.founded && cc.grade !== undefined) out.push(cc.grade >= 2 ? '格: 大市場（いちばん上）' : `格: ${G.gradeName(cc.grade)}。「${G.gradeName(cc.grade + 1)}」に格上げ: expand confirm（${G.expandCost(world, id)}銀。圏が${G.BALANCE.postGradeRadius[cc.grade + 1]}マスに広がる${cc.grade === 0 ? '。工房と需要施設を建てられるようになる' : '。宮殿を建てられるようになる'}）`);
-  else out.push(`市場の圏を広げる: expand（${G.expandCost(world, id)}銀）`);
+  if (cc.founded && cc.grade !== undefined) out.push(cc.grade >= 2 ? '格: 大市場（いちばん上）' : `格: ${G.gradeName(cc.grade)}。「${G.gradeName(cc.grade + 1)}」に格上げ: expand confirm（${postCostText(world, id)}。圏が${G.BALANCE.postGradeRadius[cc.grade + 1]}マスに広がる${cc.grade === 0 ? '。工房と需要施設を建てられるようになる' : '。宮殿を建てられるようになる'}）`);
+  else out.push(`市場の圏を広げる: expand（${postCostText(world, id)}）`);
   if (G.branchesAllowed(world)) { const why = G.branchCheck(world, id); out.push(`商館: ${why ? `✖ ${why}` : `branch confirm（${G.branchCost(world)}銀。雇える商人 +1）`}`); }
   out.push('置く: place <種類> <座標> confirm（例: place wheat_farm C5 confirm）');
   return out.join('\n');
@@ -784,8 +786,8 @@ function run(world, cmd, pos, opts) {
     case 'sites': {
       const allowed = G.postsAllowed(world);
       if (!allowed) { out.push('このシナリオでは交易所を開けない'); break; }
-      if (world.scenario.pioneer) out.push(`■ 交易所の候補（開いた数 ${G.postsFounded(world)}/${allowed}、次の費用 ${G.postCost(world)}銀。ほかの町から8マス以上。${world.setup ? `最初の交易所は一族の館から${G.HQ_RANGE}マス以内で、集落を圏に入れられる場所。` : ''}圏（${G.BALANCE.postGradeRadius[0]}マス）に入る集落の人と畑が、交易所のものになる）`);
-      else out.push(`■ 交易所の候補（開いた数 ${G.postsFounded(world)}/${allowed}、次の費用 ${G.postCost(world)}銀。道か水辺から2マス以内、ほかの町から14マス以上）。交易所は人口${G.POST_POP}人の集落から始まり、最初の産出は1日2個ほど。食べ物と甘味を届けて育てる拠点`);
+      if (world.scenario.pioneer) out.push(`■ 交易所の候補（開いた数 ${G.postsFounded(world)}/${allowed}、次の費用 ${postCostText(world)}。ほかの町から8マス以上。${world.setup ? `最初の交易所は一族の館から${G.HQ_RANGE}マス以内で、集落を圏に入れられる場所。` : ''}圏（${G.BALANCE.postGradeRadius[0]}マス）に入る集落の人と畑が、交易所のものになる）`);
+      else out.push(`■ 交易所の候補（開いた数 ${G.postsFounded(world)}/${allowed}、次の費用 ${postCostText(world)}。道か水辺から2マス以内、ほかの町から14マス以上）。交易所は人口${G.POST_POP}人の集落から始まり、最初の産出は1日2個ほど。食べ物と甘味を届けて育てる拠点`);
       if (world.scenario.pioneer) {
         // 町のないシナリオ: 圏に入る集落と古い建物
         for (const s of G.foundSites(world, 12)) {
@@ -804,14 +806,15 @@ function run(world, cmd, pos, opts) {
         const why = G.siteCheck(world, x, y);
         if (!why && world.scenario.pioneer) {
           const pv = G.sitePreview(world, x, y);
-          out.push(`${x},${y} に交易所を開く: ${G.postCost(world)}銀。圏に入る集落: ${pv.hamlets.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `。古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}。人口${pv.pop}人から始まる。確定するには: found ${pos[0]} confirm`);
+          out.push(`${x},${y} に交易所を開く: ${postCostText(world)}。圏に入る集落: ${pv.hamlets.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `。古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}。人口${pv.pop}人から始まる。確定するには: found ${pos[0]} confirm`);
           break;
         }
-        out.push(why ? `✖ ${why}` : `${x},${y} に交易所を開く: ${G.postCost(world)}銀。採れそうな品: ${G.siteGoods(world, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。確定するには: found ${pos[0]} confirm`);
+        out.push(why ? `✖ ${why}` : `${x},${y} に交易所を開く: ${postCostText(world)}。採れそうな品: ${G.siteGoods(world, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。確定するには: found ${pos[0]} confirm`);
         break;
       }
+      const costText = postCostText(world);
       const r = after(G.foundPost(world, x, y));
-      out.push(`開いた: ${world.cities[r.id].name}(${r.id})（${r.cost}銀）`);
+      out.push(`開いた: ${world.cities[r.id].name}(${r.id})（${costText}）`);
       break;
     }
     case 'port': {
@@ -871,13 +874,16 @@ function run(world, cmd, pos, opts) {
       const pv = G.preview(world, m.id, lines);
       out.push(...notes.splice(0));
       const city = world.cities[m.city];
+      const fee = outsideFeeText(world, city);
+      if (fee && pv.rows.some((r) => r.qty < 0)) out.push(fee);
       if (!pv.rows.length) out.push('取引する数量が0（all は「積載の空き・在庫・手持ちの銀」の一番少ない所で止まる。どれかが足りない）');
       for (const r of pv.rows) {
         // 1個目と最後の1個の値段（まとめて買うほど値上がり、売るほど値下がりする）
         const first = Math.abs(G.quote(world, city, r.good, r.qty > 0 ? 1 : -1));
         const n = Math.abs(r.qty);
         const last = n > 1 ? Math.abs(G.quote(world, city, r.good, r.qty) - G.quote(world, city, r.good, r.qty > 0 ? r.qty - 1 : r.qty + 1)) : first;
-        out.push(`  ${r.qty > 0 ? '買' : '売'} ${gname(r.good)} ×${n}  ${r.total > 0 ? '+' : ''}${fmt(r.total)} 銀（1個あたり ${fmt(Math.abs(r.total / r.qty))}。1個目 ${fmt(first)} → 最後の1個 ${fmt(last)}）`);
+        const effect = r.qty < 0 ? sellHeirloomText(world, city, r.good) : '';
+        out.push(`  ${r.qty > 0 ? '買' : '売'} ${gname(r.good)} ×${n}  ${r.total > 0 ? '+' : ''}${fmt(r.total)} 銀（1個あたり ${fmt(Math.abs(r.total / r.qty))}。1個目 ${fmt(first)} → 最後の1個 ${fmt(last)}）${effect ? ` ${effect}` : ''}`);
       }
       out.push(`合計 ${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)} 銀 → 取引後の銀 ${Math.floor(world.player.silver + pv.silverDelta)}  積載 ${pv.cargoAfter}/${G.cargoCap(m)}`);
       if (!pv.ok) out.push('✖ ' + pv.errors.join(' / '));
@@ -1238,8 +1244,10 @@ function run(world, cmd, pos, opts) {
     }
     case 'expand': {
       const at = hereCity(world, opts);
-      if (pos[0] !== 'confirm') { const ca = world.cities[at]; out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${G.expandCost(world, at)}銀。確定するには: expand confirm`) : `${ca.name}の市場の圏を1マス広げる: ${G.expandCost(world, at)}銀。確定するには: expand confirm`); break; }
-      out.push(`広げた（${after(G.expandMarket(world, at)).cost}銀）`);
+      if (pos[0] !== 'confirm') { const ca = world.cities[at]; out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${postCostText(world, at)}。確定するには: expand confirm`) : `${ca.name}の市場の圏を1マス広げる: ${postCostText(world, at)}。確定するには: expand confirm`); break; }
+      const costText = postCostText(world, at);
+      after(G.expandMarket(world, at));
+      out.push(`広げた（${costText}）`);
       break;
     }
     case 'workshops': {
@@ -1296,6 +1304,8 @@ function main(argv) {
       if (hk && !Object.hasOwn(HEIRLOOMS, hk)) { const found = Object.entries(HEIRLOOMS).find(([, v]) => v.name === hk); if (found) hk = found[0]; }
       if (hk && !Object.hasOwn(HEIRLOOMS, hk)) throw new Error(`不明な家訓: ${hk}\n${heirloomList()}`);
       if (hk) {
+        const why = G.heirloomUnavailable(sc, hk);
+        if (why) throw new Error(`${HEIRLOOMS[hk].name}は選べない。${why}`);
         const cleared = {};
         const unlocked = [];
         for (const path of opts.cleared || []) {

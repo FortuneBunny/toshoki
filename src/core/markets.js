@@ -4,7 +4,7 @@
 // 市で上限なしに売れるのは、よそから運んできた積荷だけ。その港の倉庫から積み直した分は、ふだんの空きに数える（倉庫に貯めて、たまたま市に当たった便で全部売る手を塞ぐ）
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
 import { GOODS } from '../data/goods.js';
-import { noticeDay } from '../data/heirlooms.js';
+import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -190,7 +190,7 @@ function marketCard(world, x, sc) {
   const days = sc.from ? findPath(world, sc.from, sc.city, 'dhow')?.days : null;
   const ready = baseWants(world.cities[sc.city], sc.good);
   return {
-    when: `${x.start}〜${x.end - 1}日目（${x.start - world.day}日後から${sc.days}日間）`,
+    when: `${x.start}〜${x.end - 1}日目（${x.start - world.day}日後から${sc.days}日間）${noticeLeadText(world, x.start - sc.lead, x.announce)}`,
     where: nm(sc.city),
     what: `${sc.from ? `${nm(sc.from)}から直に来た船の` : 'よそから運んだ'}${g}を、上限なしで約${Math.round(sc.price * 10) / 10}倍で買う`,
     you: `${ready ? '' : sc.trial && x.id === 1 ? `今の${nm(sc.city)}はまだ${g}を買い取らないが、この最初の市だけは試しに合わせて${sc.trial}袋まで買う。` : `⚠ 今の${nm(sc.city)}は、まだ${g}を買い取らない（都市に育ててから）。`}${days != null ? `今の風ならダウ船で${nm(sc.from)}から約${days}日 → ${x.start - days}日目ごろに出る（出航の目安の日に知らせる）` : ''}`,
@@ -210,7 +210,7 @@ export function updateMarkets(world) {
     const c = world.cities[x.city]?.name || x.city;
     const g = GOODS[x.good].name;
     // 売れない市（まだ都市でない港の2回目から）は、時間を止めずに知らせるだけ（5回目の Sol: 見送るしかない市の予告を閉じる作業が続いた）
-    if (world.day === x.announce) emit(world, { type: 'portMarket', big: true, city: x.city, market: x.id, minor: !marketOpenFor(world, x, sc), text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}に${g}の大口の商人が来る。ふだんの${c}は${g}を少しずつしか買わない（倉の空きは1日に約${sc.rate}個戻る）が、市の間は、${who}${g}を上限なしで約${Math.round(sc.price * 10) / 10}倍の値で買う（ただし、たくさん売るほど値は下がる。2隻目は1隻目よりずっと安い）。市に合わせて、${g}を積んだ船を着かせよ。${notYetText(world, sc, x)}${supplyText(world)}${sailText(world)}`, card: marketCard(world, x, sc) });
+    if (world.day === x.announce) emit(world, { type: 'portMarket', big: true, city: x.city, market: x.id, minor: !marketOpenFor(world, x, sc), text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}に${g}の大口の商人が来る。ふだんの${c}は${g}を少しずつしか買わない（倉の空きは1日に約${sc.rate}個戻る）が、市の間は、${who}${g}を上限なしで約${Math.round(sc.price * 10) / 10}倍の値で買う（ただし、たくさん売るほど値は下がる。2隻目は1隻目よりずっと安い）。市に合わせて、${g}を積んだ船を着かせよ。${notYetText(world, sc, x)}${supplyText(world)}${sailText(world)}`, card: marketCard(world, x, sc) });
     sailNote(world, x, sc);
     if (world.day === x.start) emit(world, { type: 'portMarketStart', city: x.city, text: `${c}に${g}の大口の商人が来た（${x.end - 1}日目まで）。${who}${g}は上限なしで売れる` });
     readyNote(world, x, sc);

@@ -3,6 +3,7 @@ import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
 import { RULES } from '../data/help.js';
+import { outsideFeeText, postCostText } from './heirloomText.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, HEIRLOOMS, SCENARIOS, SCENARIO_ORDER } = G;
 
@@ -48,6 +49,7 @@ function upgradeBlock(app, c) {
   const next = c.grade + 1;
   if (next > 2) return null;
   const cost = G.expandCost(world, c.id);
+  const costText = postCostText(world, c.id);
   const capped = c.pop >= G.housingCap(c, G.cityTier(c)) * 0.98;
   const [cx, cy] = world.grid?.cityTiles?.[c.id] || [0, 0];
   const now = G.cityRadius(c, G.cityTier(c));
@@ -60,7 +62,7 @@ function upgradeBlock(app, c) {
   return h('div', { class: `upgrade-box ${capped ? 'hot' : ''}` },
     h('div', {}, capped ? h('b', { class: 'amber' }, '⚠ 家を建てる空き地がなく、人口が頭打ち。格上げで圏を広げよう') : h('b', {}, `「${G.gradeName(next)}」に格上げできる`)),
     h('div', { class: 'dim', style: { fontSize: '12px' } }, `圏 ${now}→${r}マス。${next === 1 ? '工房と需要施設（宮殿のほか）を建てられる。' : '宮殿も建てられる。'}${gains.length ? `圏に入る: ${gains.join('、')}` : ''}`),
-    h('button', { class: `btn small ${capped ? 'primary' : ''}`, disabled: !!why || undefined, title: why, onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ（${cost}銀）`, `市場の圏が${r}マスに広がります。${gains.length ? `${gains.join('、')}が圏に入ります。` : ''}`, () => app.run(() => G.expandMarket(world, c.id), 'build')) }, `「${G.gradeName(next)}」に格上げ ${fmt(cost)}銀`),
+    h('button', { class: `btn small ${capped ? 'primary' : ''}`, disabled: !!why || undefined, title: why, onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ ${costText}`, `市場の圏が${r}マスに広がります。${gains.length ? `${gains.join('、')}が圏に入ります。` : ''}`, () => app.run(() => G.expandMarket(world, c.id), 'build')) }, `「${G.gradeName(next)}」に格上げ ${costText}`),
     why ? h('span', { class: 'faint', style: { fontSize: '11px', marginLeft: '6px' } }, why) : null);
 }
 
@@ -80,6 +82,7 @@ function makeBlock(app, c) {
   if (!goods.length) return null;
   const gradeOk = G.postGrade(c) >= 1;
   return h('div', {}, h('div', { class: 'section' }, '工房で作れる品'),
+    world.player.heirloom === 'shokunin' ? h('div', { class: 'good' }, '職人気質で1日に1回多く動く') : null,
     gradeOk ? null : h('div', { class: 'amber', style: { fontSize: '12px' } }, `工房は「${G.gradeName(1)}」に格上げすると建てられる`),
     h('div', { style: { fontSize: '12px', lineHeight: 1.6 } }, goods.map((g) => {
       const ways = G.howToMake(world, g);
@@ -133,6 +136,8 @@ function cityPanel(app, id) {
   // 相場
   if (k) {
     add(box, h('div', { class: 'section' }, age === 0 ? '相場（今）' : '相場（噂で聞いた値だけ）'));
+    const fee = outsideFeeText(world, c);
+    if (fee) add(box, h('div', { class: 'dim' }, `ここで売ると${fee}`));
     const t = h('table', { class: 'prices-table' }, h('tr', {}, h('th', {}, '品物'), h('th', {}, '中値'), h('th', {}, '在庫'), h('th', {}, '推移')));
     for (const gid of world.scenario.goods) {
       const p = k.prices?.[gid];
@@ -262,7 +267,7 @@ function cityPanel(app, id) {
 
 function recipeText(def, world) {
   const type = Object.keys(BUILDINGS).find((k) => BUILDINGS[k] === def);
-  return G.recipeList(world, type).map((r) => G.recipeLine(r)).join(' / ') + `（1日${def.batches}回、維持費${def.upkeep}/日）`;
+  return G.recipeList(world, type).map((r) => G.recipeLine(r)).join(' / ') + `（1日${def.batches + (world.player.mods?.batchBonus || 0)}回、維持費${def.upkeep}/日）${world.player.heirloom === 'shokunin' ? '。職人気質で1日に1回多く動く' : ''}`;
 }
 
 function adviceBlock(world, c) {
@@ -589,7 +594,7 @@ export function shiftDialog(app, sid) {
     G.fairRound(world) ? h('p', { class: 'dim', style: { fontSize: '12px' } }, `🎪${G.fairRound(world).text}。`) : null,
     h('p', { class: 'dim', style: { fontSize: '12px' } }, `その期間だけ便の売り先を${fair}に回すと、安値を避けて高く売れる。全部の便を回すと、隊商市でも値が崩れる（売れていく速さに限りがある）。下の日付は、臨時の便に切り替わる期間（着く日が市の期間に入るよう、行く日数だけ前にずらしてある）。期間中に町に着くと切り替わり、${g}を積んでいれば市へ直に向かう（積んでいなければ積む町に戻ってから）。市が閉じる前に着けない町、市が立つより2日以上早く着いてしまう町では切り替わらない。何人を回すか、回さずにそのままにするかを決める。臨時の便は期間が過ぎると、いつもの便に戻る。`),
     list);
-  const md = modal(app, `📣 予告: ${fair}に隊商市`, body, (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn', onclick: close }, '閉じる')]);
+  const md = modal(app, `📣 予告: ${fair}に隊商市${G.noticeLeadText(world, x.rumor ?? x.announce, x.announce)}`, body, (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn', onclick: close }, '閉じる')]);
 }
 
 function copyOrderDialog(app, mid) {
@@ -617,6 +622,7 @@ export function ledgerDialog(app) {
     return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
   });
   const body = h('div', {},
+    world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom), h('br'), '家訓つきの結果は別に残る。') : null,
     h('dl', { class: 'kv' },
       h('dt', {}, '資産'), h('dd', { class: 'num' }, `${fmt(parts.total)} 銀`,
         h('div', { class: 'dim', style: { fontSize: '12px' } }, [['銀', parts.silver], ['積荷', parts.cargo], ['倉庫の品', parts.warehouses], ['輸送手段', parts.transports], ['工房', parts.workshops], ['商館', parts.branches]].filter(([, v]) => v >= 1).map(([n, v]) => `${n} ${fmt(v)}`).join(' ＋ '),

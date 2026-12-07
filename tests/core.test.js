@@ -1863,7 +1863,7 @@ test('解放した古い家訓だけ移し、達成のランクを残す', () =>
   assert.equal(campaign.lastHeirloom, 'hayamimi');
   assert.deepEqual(G.selectableHeirlooms('s8', campaign), []);
   assert.deepEqual(G.selectableHeirlooms('s4', campaign), campaign.unlocked);
-  assert.deepEqual(G.selectableHeirlooms('free', campaign), campaign.unlocked);
+  assert.deepEqual(G.selectableHeirlooms('free', campaign), ['kaitaku', 'shokunin', 'amamikyou']);
 });
 
 test('古い家訓の効果だけ消し、技術と積荷は残して家訓つきの結果にする', () => {
@@ -1940,6 +1940,32 @@ test('職人気質は工房が1回多く動き、加工品以外の材料の売�
   assert.deepEqual(after.prices, [before.prices[0] * 0.8, ...before.prices.slice(1)]);
 });
 
+test('開拓魂の外売りは手売りの見込みと定期便の判定・受け取り額が同じ', () => {
+  const w = G.createWorld('s2', { v3: true, heirloom: 'kaitaku' });
+  const m = w.player.merchants[0];
+  const c = w.cities[m.city];
+  const good = 'wheat';
+  const qty = 8;
+  m.cargo[good] = qty;
+  const lines = [{ good, qty: -qty }];
+  const outside = G.previewTrade(w, m, lines).silverDelta;
+  c.founded = true;
+  const inside = G.previewTrade(w, m, lines).silverDelta;
+  c.founded = false;
+  assert.ok(inside > outside);
+  // 境目を1個目の売値より上に置くと、外売りでは1個も売れない。
+  const sell = { good, min: G.sellValue(w, m, c, good, 1) + 0.01 };
+  const other = Object.keys(w.cities).find((id) => id !== m.city);
+  m.order = { stops: [{ city: m.city, sell: [sell] }, { city: other }], next: 0 };
+  G.runOrder(w, m, { depart: false });
+  assert.equal(m.cargo[good], qty);
+  sell.min = outside / qty;
+  m.order.next = 0;
+  G.runOrder(w, m, { depart: false });
+  assert.equal(m.cargo[good], undefined);
+  assert.equal(w.stats.revenue, outside);
+});
+
 test('甘味狂はラッシュ中の甘味の値と育ちの上乗せだけを増やし、反動を6日延ばす', () => {
   const w = G.createWorld('s5', { v3: true, heirloom: 'amamikyou' });
   const c = w.cities.saito;
@@ -1954,6 +1980,7 @@ test('甘味狂はラッシュ中の甘味の値と育ちの上乗せだけを�
   G.advance(w, 1, silent);
   assert.equal(c.crash, G.BALANCE.crashDays + 6);
   assert.ok(w.log.some((e) => e.type === 'crash' && e.text.includes(`（${G.BALANCE.crashDays + 6}日）`)));
+  assert.match(w.log.find((e) => e.type === 'crash').text, /甘味狂で6日長い/);
   plain.cities.saito.rush = 0;
   assert.equal(G.sellBonus(w, c, 'honey'), G.sellBonus(plain, plain.cities.saito, 'honey'));
 });
@@ -1979,13 +2006,26 @@ test('早耳は市と大祭の予定を保ち、予告だけを1日目まで10�
     assert.equal(known(w).length, 0);
     w.day++;
     update(w);
-    assert.ok(G.drainEvents(w).some((e) => e.type === event));
+    const notice = G.drainEvents(w).find((e) => e.type === event);
+    assert.match(notice.text, new RegExp(`早耳で${before[key][0].announce - first.announce}日早く`));
+    if (event === 'portMarket') assert.match(notice.card.when, /早耳で\d+日早く/);
     assert.equal(known(G.deserialize(G.serialize(w)))[0].announce, first.announce);
     const c = Object.values(w.cities)[0], g = w.scenario.goods[0];
     const plain = before.cities[c.id];
     assert.ok(Math.abs(G.unitSell(w, c, g) - G.unitSell(before, plain, g) * 0.97) < 1e-10);
     assert.equal(G.unitBuy(w, c, g), G.unitBuy(before, plain, g));
   }
+});
+
+test('フリープレイには早耳で早まる予告の予定がない', () => {
+  for (const v3 of [false, true]) {
+    const w = G.createWorld('free', { v3 });
+    for (const key of ['festivals', 'portMarket', 'shifts']) assert.equal(w.scenario[key], undefined);
+    for (const key of ['festivals', 'markets', 'shifts']) assert.equal(w[key]?.length || 0, 0);
+  }
+  const campaign = { cleared: { s7: 'A' }, unlocked: ['kaitaku', 'hayamimi'] };
+  assert.deepEqual(G.selectableHeirlooms('free', campaign), ['kaitaku']);
+  assert.ok(G.selectableHeirlooms('s7', campaign).includes('hayamimi'));
 });
 
 test('火付け役は手売りと定期便の火入れに同じ半分の量を使う', () => {
@@ -2013,6 +2053,10 @@ test('火付け役は手売りと定期便の火入れに同じ半分の量を�
       assert.ok(G.trade(w, m.id, lines, { ignite: true }).ok);
     }
     assert.equal(c.ignite === w.day, fires);
+    const notice = w.log.find((e) => e.type === 'ignite');
+    if (fires) {
+      assert.ok(notice.text.includes(`${m.name}（火付け役）が蜂蜜${need}個で火を入れた（ふつうは${G.igniteNeed(c, 'honey')}個から）`));
+    } else assert.equal(notice, undefined);
   }
   for (const id of ['s2', 's3', 's5', 's6', 's7', 's8', 'free']) {
     assert.ok(Array.from({ length: 10 }, (_, i) => G.hireCandidates(G.createWorld(id, { seed: i + 1 }))).flat().some((c) => c.talent === 'igniter'), id);

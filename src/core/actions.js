@@ -256,10 +256,10 @@ export function demolish(world, cityId, x, y) {
   return { ok: true };
 }
 
-export function expandCost(world, cityId) {
+export function expandCost(world, cityId, { beforeHeirloom = false } = {}) {
   const c = world.cities[cityId];
   // 交易所は、広げる代わりに格上げする（交易所 → 市場 → 大市場）
-  if (c.founded && c.grade !== undefined) return c.grade >= 2 ? null : Math.round(B.postUpgradeCost[c.grade + 1] * (world.player.mods?.postCost ?? 1));
+  if (c.founded && c.grade !== undefined) return c.grade >= 2 ? null : Math.round(B.postUpgradeCost[c.grade + 1] * (beforeHeirloom ? 1 : (world.player.mods?.postCost ?? 1)));
   return Math.round(600 * Math.pow(2, c.district.radiusBonus || 0) * (1 + cityTier(c) * 0.5));
 }
 

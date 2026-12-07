@@ -150,12 +150,12 @@ export function postGrade(city) {
 }
 export const gradeName = (g) => B.postGradeNames[g];
 
-export function postCost(world) {
+export function postCost(world, { beforeHeirloom = false } = {}) {
   // 町のないシナリオの最初の交易所は、一族の館の前に無料で開く
   if (world.setup?.stage === 'post') return 0;
   // 町のないシナリオでは、無料の1つ目を数えない（2つ目が400銀から）
   const n = Math.max(0, postsFounded(world) - (world.scenario.pioneer ? 1 : 0));
-  return Math.round((world.scenario.postCost ?? POST_COST) * (1 + n * 0.5) * (world.player.mods?.postCost ?? 1));
+  return Math.round((world.scenario.postCost ?? POST_COST) * (1 + n * 0.5) * (beforeHeirloom ? 1 : (world.player.mods?.postCost ?? 1)));
 }
 
 export function foundPost(world, x, y, name = null) {

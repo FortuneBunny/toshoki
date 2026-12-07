@@ -226,7 +226,9 @@ export function igniteCheck(world, city, good, n, merchant) {
   if (igniteWhy(world, city, {}, merchant)) return;
   const kinds = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && (city.stock[g] || 0) >= 1);
   city.ignite = world.day;
-  emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${city.name}に火が入った！明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）` });
+  const used = merchant?.talent === 'igniter' ? world.scenario.goods.find((g) => GOODS[g].kind === 'sweet' && city.igniteBuf.q[g] >= igniteNeed(city, g, merchant)) : null;
+  const who = used ? `${city.name}で${merchant.name}（火付け役）が${GOODS[used].name}${city.igniteBuf.q[used]}個で火を入れた（ふつうは${igniteNeed(city, used)}個から）。` : `${city.name}に火が入った！`;
+  emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${who}明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）` });
 }
 
 // 今の届け方が続いたら、糖度が線を越えるまで何日か（糖度は目標値へ1日 glucoseFollow ずつ近づく）
@@ -252,7 +254,7 @@ function rushCycle(world, city) {
       const t = city.rushTake || { qty: 0, silver: 0 };
       const p0 = city.rushPop0 ?? city.pop;
       city.crashPop0 = city.pop;
-      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${B.rushDays}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${crashDays(world)}日）: 甘味の需要が落ち込み、町は育たない` });
+      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${B.rushDays}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${crashDays(world)}日）${world.player.mods?.extraCrashDays ? `。甘味狂で${world.player.mods.extraCrashDays}日長い` : ''}。甘味の需要が落ち込み、町は育たない` });
     }
     return;
   }

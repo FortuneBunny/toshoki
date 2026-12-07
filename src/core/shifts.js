@@ -4,7 +4,7 @@
 // 固定の便は、いつもの売り場で安く売り続けるか、隊商市の町をいつも回る遠回りをするかになる。
 // 予告を読んで、その期間だけ便を回した人が速くなる（柱1）。期間だけ切り替える「期間予約」は orders.js
 import { GOODS } from '../data/goods.js';
-import { noticeDay } from '../data/heirlooms.js';
+import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { quote } from './market.js';
@@ -168,7 +168,7 @@ export function updateShifts(world) {
   for (const x of world.shifts || []) {
     const g = GOODS[x.good].name;
     if (world.day === x.announce) {
-      emit(world, { type: 'shift', big: true, city: x.fair, shift: x.id, text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${nm(world, x.low)}で${g}があふれ、安くしか売れなくなる（値が下がるだけで、買える在庫が増えるわけではない。値はふだんの約${Math.round(sc.low.price * 100)}%、買う数は約${Math.round(sc.low.demand * 100)}%）${sc.lowOthers ? `（ほかのいつもの売り場も、値が約${Math.round((1 - sc.lowOthers.price) * 100)}%下がり、買う数が約${Math.round((1 - sc.lowOthers.demand) * 100)}%減る）` : ''}。始まりと同時に、${nm(world, x.fair)}に隊商市が立ち、${fairEnd(x) - x.start}日間（${fairEnd(x) - 1}日目まで）${g}を高く買う（毎日約${sc.fair.demand}個ずつ売れていく。まとめて売ると値が下がる${sc.fair.priceMax ? `。値は基準の${sc.fair.priceMax}倍まで上がる` : ''}）。${wantText(x)}${fairPriceText(world, x)}。${caravanText(world, x)}市は安値より早く閉じる。商人ごとの着く日は予告の画面で分かる。定期便の「臨時の便（期間予約）」で、先に売り先を変えておける` });
+      emit(world, { type: 'shift', big: true, city: x.fair, shift: x.id, text: `【予告】${noticeLeadText(world, x.rumor ?? x.announce, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${nm(world, x.low)}で${g}があふれ、安くしか売れなくなる（値が下がるだけで、買える在庫が増えるわけではない。値はふだんの約${Math.round(sc.low.price * 100)}%、買う数は約${Math.round(sc.low.demand * 100)}%）${sc.lowOthers ? `（ほかのいつもの売り場も、値が約${Math.round((1 - sc.lowOthers.price) * 100)}%下がり、買う数が約${Math.round((1 - sc.lowOthers.demand) * 100)}%減る）` : ''}。始まりと同時に、${nm(world, x.fair)}に隊商市が立ち、${fairEnd(x) - x.start}日間（${fairEnd(x) - 1}日目まで）${g}を高く買う（毎日約${sc.fair.demand}個ずつ売れていく。まとめて売ると値が下がる${sc.fair.priceMax ? `。値は基準の${sc.fair.priceMax}倍まで上がる` : ''}）。${wantText(x)}${fairPriceText(world, x)}。${caravanText(world, x)}市は安値より早く閉じる。商人ごとの着く日は予告の画面で分かる。定期便の「臨時の便（期間予約）」で、先に売り先を変えておける` });
     }
     if (world.day === x.start) {
       // 隊商市は、よその商人の白糖も少し持って始まる（空の市場は値が基準の3倍近くになり、隊商市の町をいつも通る固定の便が強すぎた）

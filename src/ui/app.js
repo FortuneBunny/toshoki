@@ -8,6 +8,7 @@ import { setMusic, setMusicMood, regionFor } from './music.js';
 import { openDistrict } from './district.js';
 import * as fx from './juice.js';
 import * as G from '../core/index.js';
+import { postCostText } from './heirloomText.js';
 
 const { GOODS, TRANSPORTS } = G;
 const store = safeStorage();
@@ -87,7 +88,7 @@ G.migrateCampaignHeirlooms(app.campaign);
 // シナリオを始める。解放済みの家訓があれば、1つだけ選んでから始める
 app.startScenario = (id, heirloom, campaign = app.campaign) => {
   const unlocked = G.selectableHeirlooms(id, campaign);
-  if (heirloom === undefined && unlocked.length) return heirloomPicker(id, unlocked, campaign);
+  if (heirloom === undefined && (unlocked.length || campaign.unlocked.some((k) => G.heirloomUnavailable(id, k)))) return heirloomPicker(id, unlocked, campaign);
   if (!unlocked.includes(heirloom)) heirloom = null;
   // 開発・テスト用: #play=free&seed=7 でシードを決められる
   const seed = Number(location.hash.match(/seed=(\d+)/)?.[1]) || Math.floor(Math.random() * 1e9);
@@ -106,9 +107,10 @@ function heirloomPicker(id, unlocked, campaign) {
     for (const k of Object.keys(G.HEIRLOOMS)) {
       const x = G.HEIRLOOMS[k];
       const ok = unlocked.includes(k);
-      add(grid, h('div', { class: `heirloom ${chosen === k ? 'sel' : ''} ${ok ? '' : 'locked'}`, onclick: () => { if (ok) { chosen = k; draw(); } } },
-        h('b', {}, ok ? x.name : '？？？'),
-        ok ? [h('div', { class: 'good' }, `＋ ${x.plus}`), h('div', { class: 'bad' }, `－ ${x.minus}`)] : h('div', { class: 'faint' }, `「${G.SCENARIOS[x.unlock].title}」を達成で解放`)));
+      const why = G.heirloomUnavailable(id, k);
+      add(grid, h('div', { class: `heirloom ${chosen === k ? 'sel' : ''} ${ok ? '' : 'locked'}`, 'aria-disabled': ok ? undefined : 'true', onclick: () => { if (ok) { chosen = k; draw(); } } },
+        h('b', {}, ok || why ? x.name : '？？？'),
+        ok ? [h('div', { class: 'good' }, `＋ ${x.plus}`), h('div', { class: 'bad' }, `－ ${x.minus}`)] : h('div', { class: 'faint' }, why || `「${G.SCENARIOS[x.unlock].title}」を達成で解放`)));
     }
   };
   draw();
@@ -515,7 +517,7 @@ app.startFound = () => {
   app.state.found = { sites: G.foundSites(W, W.setup ? 12 : 8) };
   setSpeed(0);
   if (W.setup) { app.setupToast?.remove(); app.setupToast = fx.toast('一族の館の近く（黄色の枠の中）に、最初の交易所を置こう（無料）。緑の印は、集落を圏に入れられる場所', { icon: 'ui/workshop', sticky: true }); }
-  else fx.toast(`交易所を開く場所を選ぶ（緑の印がおすすめ。${W.scenario.pioneer ? '集落や古い建物のそば' : '道か水辺から2マス以内'}）。費用 ${G.postCost(W)}銀・Esc でやめる`, { icon: 'ui/workshop' });
+  else fx.toast(`交易所を開く場所を選ぶ（緑の印がおすすめ。${W.scenario.pioneer ? '集落や古い建物のそば' : '道か水辺から2マス以内'}）。費用 ${postCostText(W)}・Esc でやめる`, { icon: 'ui/workshop' });
   app.render();
 };
 function foundAt(x, y) {
@@ -538,7 +540,7 @@ function foundAt(x, y) {
       h('p', { class: 'muted' }, `人口${pv.pop}人から始まる。${pv.later.hamlets.length || pv.later.wilds.length ? `「市場」に格上げすると、${[hamText(pv.later.hamlets), pv.later.wilds.map((w) => G.CIVICS[w.type].name).join('、')].filter(Boolean).join('、')}も入る。` : ''}違う食べ物を届けると育つ`),
     ];
   } else what = h('p', { class: 'muted' }, `採れそうな品: ${G.siteGoods(W, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。食べ物と甘味を届けると育つ`);
-  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, `${G.postCost(W)}銀`), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), what),
+  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), what),
   () => {
     const r = app.run(() => G.foundPost(W, x, y), 'build');
     if (r.ok) {
@@ -590,9 +592,16 @@ function renderTop(force = false) {
       app.els.silver, app.els.rep, app.els.streak, app.els.date, app.els.speed,
       G.postsAllowed(app.world) ? (app.els.posts = h('button', { class: 'btn ghost small', title: '地図のどこかに新しい町を開く', onclick: () => app.startFound() }, '')) : null,
       G.techList(app.world).length ? h('button', { class: 'btn ghost small', title: '技術を買う', onclick: () => { setSpeed(0); techDialog(app); } }, '技術') : null,
+      pl.heirloom ? h('button', { class: 'btn ghost small', title: G.heirloomText(pl.heirloom), onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, `家訓 ${G.HEIRLOOMS[pl.heirloom].name}`) : null,
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, '帳簿'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); helpDialog(app); } }, '遊び方'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); settingsDialog(app); } }, '設定'));
+  }
+  if (app.els.posts) {
+    const count = G.postsFounded(w);
+    const limit = G.postsAllowed(w);
+    const cost = pl.heirloom === 'kaitaku' && !w.setup && count < limit ? `・開設 ${postCostText(w)}` : '';
+    app.els.posts.textContent = `交易所 ${count}/${limit}${cost}`;
   }
   const dc = G.dailyCost(w, { guards: true });
   app.els.cost.textContent = dc > 0 ? ` −${fmt(dc, 1)}/日` : '';
@@ -736,7 +745,6 @@ app.render = () => {
     const cid = m ? (m.travel ? m.travel.to : m.city) : null;
     setMusicMood(regionFor(app.world, cid), Object.values(app.world.cities).some((c) => c.rush > 0));
   }
-  if (app.els.posts && app.world) app.els.posts.textContent = `交易所 ${G.postsFounded(app.world)}/${G.postsAllowed(app.world)}`;
   if (!app.world) return;
   renderTop();
   renderGoals();

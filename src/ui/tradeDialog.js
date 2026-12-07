@@ -5,6 +5,7 @@ import * as fx from './juice.js';
 import { h, add, clear, goodIcon, icon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
+import { outsideFeeText, sellHeirloomText } from './heirloomText.js';
 
 const { GOODS, CATEGORIES } = G;
 
@@ -94,10 +95,13 @@ export function openTrade(app, merchantId) {
     const lv = world.player.repLevel;
     const k = world.player.knowledge[m.city];
     const hist = k?.history?.[id] || [];
+    const fee = kind === 'sell' ? outsideFeeText(world, city) : '';
+    const effect = kind === 'sell' ? sellHeirloomText(world, city, id) : '';
     return `<b>${g.name}</b>（基準 ${g.base} 銀）<br>
       町の在庫 ${stock} / 町が持ちたい量 ${Math.round(target)}<br>
       → 在庫が少ないほど高く、多いほど安い<br>
-      手数料 ${(spread * 100).toFixed(1)}%${lv ? `（評判Lv${lv}で割引）` : ''}<br>
+      手数料 ${(spread * 100).toFixed(1)}%${lv ? `（評判Lv${lv}で割引）` : ''}${fee ? `・${fee}` : ''}<br>
+      ${effect ? `${effect}<br>` : ''}
       ${kind === 'sell' && m.cost[id] ? `仕入れ値 ${fmt(m.cost[id], 1)} 銀<br>` : ''}
       ${hist.length > 1 ? `最近の相場: ${hist.slice(-8).map((x) => fmt(x[1], 1)).join(' → ')}` : ''}`;
   }
@@ -119,6 +123,8 @@ export function openTrade(app, merchantId) {
     const wanted = goods.filter((id) => G.cityWants(city, id) || (city.stock[id] || 0) >= 1);
     const unwanted = goods.filter((id) => !wanted.includes(id) && (m.cargo[id] || 0) > 0);
     const shown = onlyTradeable ? wanted.filter((id) => (m.cargo[id] || 0) > 0 || (city.stock[id] || 0) >= 1) : wanted;
+    const fee = outsideFeeText(world, city);
+    const effects = [...new Set(shown.filter((id) => G.cityWants(city, id)).map((id) => sellHeirloomText(world, city, id)).filter(Boolean))];
 
     const header = h('header', {},
       icon(`transport/${m.portrait}`, 'icon-lg'),
@@ -142,6 +148,7 @@ export function openTrade(app, merchantId) {
     const why = Object.keys(m.cargo).map((id) => [id, G.portWhy(world, m, city, id)]).filter(([, t]) => t);
     const whyBox = why.length ? h('div', { class: 'amber', style: { fontSize: '12px', margin: '4px 0' } }, why.map(([id, t]) => h('div', {}, `⚠ ${GOODS[id].name}: ${t}`))) : null;
     const table = h('div', {});
+    if (fee || effects.length) add(table, h('div', { class: 'trade-hint' }, [fee ? `売るときの${fee}` : '', ...effects].filter(Boolean).join('・')));
     add(table, h('div', { class: 'trow head' },
       h('span'), h('span', {}, '品物'), h('span', { class: 'r' }, '積荷'), h('span', { class: 'r' }, '売値'), h('span', { class: 'r' }, ''),
       h('span', { style: { textAlign: 'center' } }, '数量'), h('span'), h('span', { class: 'r' }, '買値'), h('span', { class: 'r' }, '在庫'), h('span', { class: 'r' }, '推移')));
@@ -251,6 +258,7 @@ export function openTrade(app, merchantId) {
       h('h4', {}, h('span', {}, `買う`), h('span', { class: 'bad num' }, buys.length ? fmt(buys.reduce((s, l) => s + rowTotal(l.good), 0)) : '')),
       buys.length ? buys.map((l) => h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `×${l.qty}（平均${fmt(-rowTotal(l.good) / l.qty, 1)}）`))) : h('div', { class: 'faint' }, 'なし'),
       h('h4', {}, h('span', {}, `売る`), h('span', { class: 'good num' }, sells.length ? `+${fmt(sells.reduce((s, l) => s + rowTotal(l.good), 0))}` : '')),
+      fee ? h('div', { class: 'dim' }, `手数料 ${(G.spreadFor(world, city) * 100).toFixed(1)}%・${fee}`) : null,
       sells.length ? sells.map((l) => h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `×${-l.qty}（平均${fmt(rowTotal(l.good) / -l.qty, 1)}）`))) : h('div', { class: 'faint' }, 'なし'),
       sells.length ? h('div', { class: expectProfit >= 0 ? 'good' : 'bad' }, `見込み利益 ${expectProfit >= 0 ? '+' : ''}${fmt(expectProfit)} 銀`) : null,
       h('h4', {}, h('span', {}, '積載'), h('span', { class: 'num' }, `${pv.cargoAfter} / ${cap}`)),
