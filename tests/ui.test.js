@@ -76,7 +76,7 @@ function browser(t, hash = '') {
   const observers = new Set();
   const frames = new Set();
   const globals = {
-    Node: Element, document, window: new EventTarget(), localStorage,
+    Node: Element, document, window: new EventTarget(), localStorage, innerWidth: 1024, innerHeight: 768,
     location: new URL('http://localhost/index.html' + hash),
     MutationObserver: class { observe() {} },
     ResizeObserver: class { observe() { observers.add(this); } disconnect() { observers.delete(this); } },
@@ -147,6 +147,45 @@ test('交易の片側に品がなくても0に戻せる', (t) => {
   };
   check('wheat', 1, 'r', ['›', '0']);
   check('dates', -1, 'l', ['0', '‹']);
+});
+
+test('町で買い戻した分だけなら、火入れボタンを押せず理由が出る', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s5', { seed: 42, v3: true });
+  const city = world.cities.saito;
+  const m = world.player.merchants[0];
+  m.city = city.id;
+  world.player.silver = 5000;
+  Object.assign(city, { glucose: 200, sweetLevel: 0.9 });
+  city.stock.honey = 50;
+  city.stock.rawsugar = 50;
+  const qty = G.igniteNeed(city, 'honey', m);
+  assert.ok(G.trade(world, m.id, [{ good: 'honey', qty }]).ok);
+  openTrade({ world, sfx: { click() {} }, modalClosed() {} }, m.id);
+  const input = document.body.querySelector('input[aria-label="蜂蜜の数量"]');
+  input.value = String(-qty);
+  input.dispatchEvent(new Event('change'));
+  const fire = document.body.find((e) => e.tag === 'button' && e.textContent === '🔥火を入れて売る');
+  assert.ok(Object.hasOwn(fire.attrs, 'disabled'));
+  assert.match(document.body.textContent, /この町で買った分は火入れに数えない/);
+  assert.equal(m.cargo.honey, qty);
+});
+
+test('画面で次の知らせまで進めると、長老の援助が来た日に止まる', async (t) => {
+  const f = browser(t, '#play=s4&v3');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?aid');
+  const app = window.__toshoki;
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  app.world.player.silver = 0;
+  const day = app.world.day;
+  app.skip();
+  now += 250;
+  loop();
+  assert.equal(app.world.day, day + 1);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /長老から援助が届いた/);
 });
 
 test('地図を開き直すと前のタイマーと見張りが片付く。結果を待つ間にタイトルへ戻れる', async (t) => {

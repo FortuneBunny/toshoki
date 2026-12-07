@@ -12,7 +12,7 @@ import { cargoUsed, cargoCap, startTravel, findPath, edgeDays, foodNeeded } from
 import { gangCrossings, safeDepartDay } from './gangs.js';
 import { PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
-import { knownShifts, fairRoom, fairEnd, altEntry, noteAltMiss } from './shifts.js';
+import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
 import { portRoom } from './markets.js';
 
 export function arriveAt(world, m) {
@@ -107,8 +107,9 @@ export function runOrder(world, m, { depart = true } = {}) {
       notes.push(`便で扱わない${GOODS[good].name}を売り払った`);
     }
     // 予告された隊商市の町に、市が立つ前に着いたら、立つまで待つ（12日まで）。途中の町で臨時の便に切り替わると早く着き、素通りした（21回目の Opus）
+    const openFair = (good) => fairRoom(world, city, good) >= 1 && knownShifts(world).some((x) => x.fair === city.id && x.good === good && fairActive(world, x));
     const early = knownShifts(world).find((x) => x.fair === city.id && world.day < x.start && x.start - world.day <= 12 && (stop.sell || []).some((v) => v.good === x.good && (m.cargo[x.good] || 0) >= 1));
-    if (early) {
+    if (early && !(stop.sell || []).some((s) => (m.cargo[s.good] || 0) > (s.keep || 0) && openFair(s.good))) {
       if (!o.holding) emit(world, { type: 'orderNote', merchant: m.id, city: m.city, text: `${m.name}（定期便）: ${city.name}の隊商市が立つ${early.start}日目まで待つ` });
       o.holding = true;
       return;
@@ -122,12 +123,12 @@ export function runOrder(world, m, { depart = true } = {}) {
       // 隊商市への臨時の便を予約していて、まだ切り替わっていないなら、その品は市のために残す
       // （予約してから切り替わるまでの間に、いつもの売り場で売り切って、空荷で市に着いた。32回目の Sol）
       const saved = (o.alts || []).find((a) => a.shift && a.id !== o.altOn && a.until > world.day && (world.shifts || []).some((x) => x.id === a.shift && x.good === s.good && x.fair !== city.id && world.day < fairEnd(x)));
-      if (saved) { notes.push(`${GOODS[s.good].name}は予約した隊商市のために売らずに残す（${saved.from}日目から臨時の便）`); continue; }
-      // 仕入れ値も割らない（最低売値を低く入れると赤字売りが続いた。16回目の Sonnet）。
+      if (saved && !openFair(s.good)) { notes.push(`${GOODS[s.good].name}は予約した隊商市のために売らずに残す（${saved.from}日目から臨時の便）`); continue; }
+      // 最低売値を自分で決めたときは、その値で売る。
       // ただし、仕入れ値の縛りで60日売れないままなら、最低売値だけで売る（積荷が埋まって便が止まらないように）
       o.hold = o.hold || {};
       const held = o.hold[s.good] !== undefined && world.day - o.hold[s.good] >= B.orderHoldDays;
-      const floor = held ? (s.min || 0) : Math.max(s.min || 0, m.cost[s.good] || 0);
+      const floor = held || s.explicitMin ? (s.min || 0) : Math.max(s.min || 0, m.cost[s.good] || 0);
       let n = Math.floor(Math.min(have, fairRoom(world, city, s.good), portRoom(world, m, city, s.good)));
       if (n <= 0) continue;
       while (n > 0 && sellValue(world, m, city, s.good, n) / n < floor) n = Math.floor(n * 0.7);
@@ -335,7 +336,10 @@ export function validateOrder(world, order) {
       if (extra !== undefined || (cap !== undefined && (!cap.trim() || !Number.isSafeInteger(Number(cap)) || Number(cap) < 0))) return '積む上限は0以上の整数';
     }
     // 個数は整数にそろえる（小数の「残す数」で、ごくわずかずつ売れたため。13回目の Sol の指摘）
-    for (const x of s.sell || []) if (x.keep !== undefined) { if (!(x.keep >= 0)) return '残す数は0以上'; x.keep = Math.ceil(x.keep); }
+    for (const x of s.sell || []) {
+      if (x.explicitMin && (!Number.isFinite(x.min) || x.min < 0)) return '最低売値は0以上の数で指定する';
+      if (x.keep !== undefined) { if (!(x.keep >= 0)) return '残す数は0以上'; x.keep = Math.ceil(x.keep); }
+    }
     for (const x of s.buy || []) { if (!(x.qty > 0)) return '買う数は1以上'; x.qty = Math.floor(x.qty) || 1; }
     if (s.waitFor) { if (!(s.waitFor.qty > 0)) return '待つ数は1以上'; s.waitFor.qty = Math.ceil(s.waitFor.qty); }
   }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as G from '../src/core/index.js';
@@ -175,4 +175,44 @@ test('CLIの町と定期便と見積もりは火付け役の量を使う', async
   assert.match(await cli('city', c.id), new RegExp(`蜂蜜なら${need}個`));
   assert.match(await cli('order'), new RegExp(`🔥火入れ${need}個以上`));
   assert.match(await cli('quote', 'sell', 'honey', String(need), '--fire'), /この売りで火が入る/);
+  c.glucose = 117;
+  await writeFile(target, G.serialize(w));
+  await assert.rejects(cli('trade', 'sell', 'honey', 'all', '--fire'), { stdout: /まだ熟していない/ });
+  const after = G.deserialize(await readFile(target, 'utf8'));
+  assert.equal(after.player.merchants[0].cargo.honey, need);
+  assert.equal(after.player.silver, w.player.silver);
+});
+
+test('CLIは明示した最低売値を使い、商人を指定した wait も長老の援助で止まる', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = join(dir, 'run.json');
+  const w = G.createWorld('s4', { seed: 42 });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const m = w.player.merchants[0];
+  m.city = 'ryokumon';
+  m.cargo.wheat = 5;
+  m.cost.wheat = 100;
+  assert.ok(G.sellValue(w, m, w.cities[m.city], 'wheat', 5) / 5 > 1);
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', target])).stdout;
+  const load = async () => G.deserialize(await readFile(target, 'utf8'));
+  await writeFile(target, G.serialize(w));
+  await assert.rejects(cli('order', 'add', 'ryokumon sell:wheat@abc', 'hari', '--hold'), { stdout: /最低売値は0以上/ });
+  for (const [floor, remaining] of [['', 5], ['@999', 5], ['@1', 0]]) {
+    await writeFile(target, G.serialize(w));
+    await cli('order', 'add', `ryokumon sell:wheat${floor}`, 'hari', '--hold');
+    const state = await load();
+    const merchant = state.player.merchants[0];
+    G.runOrder(state, merchant, { depart: false });
+    assert.equal(merchant.cargo.wheat || 0, remaining);
+  }
+  m.cargo = {};
+  w.player.silver = 0;
+  for (const args of [[], ['-m', String(m.id)]]) {
+    await writeFile(target, G.serialize(w));
+    assert.match(await cli('wait', '8', ...args), /長老から援助が届いた/);
+    assert.equal((await load()).day, 1);
+  }
 });

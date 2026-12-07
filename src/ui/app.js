@@ -203,7 +203,7 @@ app.pickDestination = (mid, { toggle = true } = {}) => {
   const days = {};
   for (const id of Object.keys(app.world.cities)) {
     if (id === m.city) continue;
-    const r = G.findPath(app.world, m.city, id, m.transport);
+    const r = G.routeInfo(app.world, m.id, id);
     if (r) days[id] = r.days;
   }
   app.state.selMerchant = mid;
@@ -255,7 +255,7 @@ function setSpeed(s) {
 // 次の知らせまで進める（画面だけのテスト4回目: 止めたい日に止められず、待ちすぎた・期限まで飛んだ。33回目の相談）
 // 止まるのは、行動を変える必要があるときだけ。定期便の到着では止まらない。30日で必ず止めて、その間をまとめる
 const SKIP_DAYS = 30;
-const SKIP_STOP = new Set(['gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'victory', 'defeat']);
+const SKIP_STOP = new Set(['gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'victory', 'defeat', 'aid']);
 // 止めた理由の短い名前（知らせの本文は別に出るので、同じ文を二度出さない）
 const SKIP_WHY = { gang: '強盗団の予告', gangSoon: '強盗団が5日後から', portMarket: '港の市の予告', portMarketSail: '出航の目安の日', portMarketStart: '港の市の始まり', grandFest: '大祭の予告', grandFestStart: '大祭の始まり', grandFestMissed: '大祭を逃した', goalRelax: '目標が変わった', blight: '不作の予告', shift: '売り場の交代の予告', gangHeld: '強盗団に捕まった', tierUp: '町の段階が上がった', tierDown: '町の段階が下がった', contract: '新しい大口注文', debt: '銀が尽きた', orderStuck: '定期便が止まった', settled: '開拓団が住みついた', settlersLost: '開拓団を失った', popMilestone: '町の人口の節目', gangDodged: '強盗団を避けた', portMarketReady: '市で売れる船がいる', rushRipe: '町が熟した', ignite: '火が入った', rush: 'シュガーラッシュ', crash: 'ラッシュの決算', crashEnd: '反動の終わり', victory: '目標の達成', defeat: '期限', arrive: '商人が着いた', robbed: '盗賊に襲われた', starve: '食料が切れた' };
 function skipStop(w, evs) {
@@ -333,7 +333,8 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       case 'harvest': case 'windfall': fx.toast(e.text, { kind: 'rare', icon: e.type === 'windfall' ? 'ui/sugar-crystal' : 'terrain/field' }); sfx.rare(); break;
       case 'rumor': break;
       case 'arrive': sfx.arrive(); break;
-      case 'unlock': case 'transport': case 'hire': case 'build': case 'road': case 'aid': case 'donate': case 'place': case 'civic': case 'expand': case 'branch': case 'settlers': case 'settled': fx.toast(e.text, { icon: 'ui/star' }); break;
+      case 'aid': if (!app.state.skip) setSpeed(0); fx.toast(e.text, { icon: 'ui/star' }); break;
+      case 'unlock': case 'transport': case 'hire': case 'build': case 'road': case 'donate': case 'place': case 'civic': case 'expand': case 'branch': case 'settlers': case 'settled': fx.toast(e.text, { icon: 'ui/star' }); break;
       case 'orderStuck': case 'debt': fx.toast(e.text, { kind: 'bad' }); sfx.bad(); break;
       case 'milestone': fx.toast(e.text, { icon: 'ui/star' }); sfx.rare(); break;
       case 'portMarketReady': fx.toast(e.text, { kind: 'rare', icon: 'ui/star' }); sfx.rare(); break;
@@ -655,7 +656,7 @@ function renderMerchants() {
     const used = G.cargoUsed(m);
     const cap = G.cargoCap(m);
     const held = m.travel && w.day < (m.travel.gangHeldUntil ?? -Infinity) ? `。🗡強盗団に足止め中、${m.travel.gangHeldUntil}日目まで` : m.travel && G.travelGangCrossings(w, m).some((x) => x.caught) ? '。🗡⚠この旅で強盗団の区域に入る' : '';
-    const where = m.travel ? `→ ${w.cities[m.travel.to].name}（あと${Math.max(1, Math.ceil(m.travel.totalDays - m.travel.elapsed))}日${held}）` : `${w.cities[m.city].name}に滞在`;
+    const where = m.travel ? `→ ${w.cities[m.travel.to].name}（あと${G.remainingTravelDays(m)}日${held}）` : `${w.cities[m.city].name}に滞在`;
     const cargo = Object.entries(m.cargo);
     const card = h('div', { class: `mcard ${app.state.selMerchant === m.id ? 'sel' : ''}`, onclick: () => { app.state.selMerchant = m.id; if (!m.travel) app.state.selCity = m.city; app.render(); } },
       h('img', { class: 'portrait', src: `assets/svg/transport/${m.portrait}.svg`, alt: '' }),
@@ -850,7 +851,7 @@ function hoverRouteTo(id) {
   }
   if (!st.pick || !app.world) return;
   const m = G.getMerchant(app.world, st.pick.mid);
-  st.hoverRoute = id && m && !m.travel && id !== m.city ? G.findPath(app.world, m.city, id, m.transport) : null;
+  st.hoverRoute = id && m && !m.travel && id !== m.city ? G.routeInfo(app.world, m.id, id) : null;
   app.map.update(app.world, st);
 }
 

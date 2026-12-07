@@ -12,7 +12,7 @@ import { updateCity, dailyDemand, cityTier } from './city.js';
 import { targetStock, midPrice } from './market.js';
 import { applyModifiers, updateEvents, emit } from './events.js';
 import { observe, observePresent } from './knowledge.js';
-import { stepTravel } from './caravan.js';
+import { stepTravel, seasonOf, SEASON_NAMES } from './caravan.js';
 import { updateProduction } from './production.js';
 import { updateRivals, rivalWorkshops } from './rival.js';
 import { planShifts } from './shifts.js';
@@ -301,6 +301,9 @@ export function tick(world) {
   // 町のないシナリオで、まだ最初の交易所を置いていない間は、時間が進まない
   if (world.setup) return;
   world.day += 1;
+  if (world.scenarioId === 's6' && world.day % 180 === 0 && world.edges.some((e) => e.monsoon)) {
+    emit(world, { type: 'monsoon', text: `${SEASON_NAMES[seasonOf(world)]}に切り替わった` });
+  }
   applyModifiers(world);
   scriptedUnlocks(world);
   rivalTechs(world);

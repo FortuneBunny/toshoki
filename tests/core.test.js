@@ -4,10 +4,139 @@ import * as G from '../src/core/index.js';
 import { GANGS_S4 } from '../src/data/scenarios.js';
 import { updateFestivals } from '../src/core/festivals.js';
 import { updateMarkets } from '../src/core/markets.js';
-import { updateShifts } from '../src/core/shifts.js';
+import { applyShifts, updateShifts } from '../src/core/shifts.js';
 import { updateProduction } from '../src/core/production.js';
 
 const silent = { stopOn: new Set() };
+
+function startScenario(id) {
+  const w = G.createWorld(id, { seed: 42 });
+  if (G.setupStage(w) === 'family') G.chooseFamily(w, G.familyList(w)[0].id);
+  if (w.setup) {
+    const site = G.foundSites(w, 1)[0];
+    assert.ok(G.foundPost(w, site.x, site.y).ok);
+  }
+  return w;
+}
+
+test('季節風の切り替わり前に出航するときも、案内・出発・実際の日数がそろう', () => {
+  for (const [day, talent, expected] of [[179, null, 16], [179, 'sailor', 14], [180, null, 7], [180, 'sailor', 6]]) {
+    const w = startScenario('s6');
+    w.day = day;
+    w.cities.byakudan.pop = 4500;
+    const x = { id: 1, city: 'byakudan', good: 'spice', announce: 165, start: 195, end: 201 };
+    w.markets = [x];
+    const m = G.addMerchant(w, { city: 'koshou', transport: 'dhow' });
+    m.talent = talent;
+    updateMarkets(w);
+    if (day === 179) {
+      const note = G.drainEvents(w).find((e) => e.type === 'portMarketSail');
+      assert.match(note?.text, /195日目ごろ.*【船乗り】なら193日目ごろ/);
+      assert.match(note.text, /180日目に風向きが変わる/);
+    }
+    if (day === 180) {
+      const plan = G.marketDepart(w, m, 'byakudan', G.routeInfo(w, m.id, 'byakudan').days);
+      assert.equal(plan?.day, x.start - expected);
+    }
+    assert.equal(G.routeInfo(w, m.id, 'byakudan').days, expected);
+    assert.equal(G.travel(w, m.id, 'byakudan').days, expected);
+    const events = [];
+    while (m.travel && w.day <= day + expected) {
+      assert.equal(G.remainingTravelDays(m), day + expected - w.day);
+      events.push(...G.advance(w, 1, silent).events);
+    }
+    assert.equal(m.arriveDay, day + expected);
+    const wind = events.filter((e) => e.type === 'monsoon');
+    assert.deepEqual(wind.map((e) => e.day), day === 179 ? [180] : []);
+    if (wind.length) assert.match(wind[0].text, /冬の季節風（西へ）に切り替わった/);
+  }
+});
+
+test('火入れの条件を満たさない取引では積荷も銀も動かない', () => {
+  const w = startScenario('s5');
+  const c = w.cities.saito;
+  const m = w.player.merchants[0];
+  m.city = c.id;
+  c.sweetLevel = 0.9;
+  for (const g of w.scenario.goods.filter((g) => G.GOODS[g].kind === 'sweet')) c.stock[g] = 0;
+  m.cargo.rawsugar = 20;
+  const silver = w.player.silver;
+  const lines = [{ good: 'rawsugar', qty: -20 }];
+  for (const [glucose, reason] of [[117, /まだ熟していない/], [200, /甘味が1種類/]]) {
+    c.glucose = glucose;
+    const r = G.trade(w, m.id, lines, { ignite: true });
+    assert.equal(r.ok, false);
+    assert.match(r.error, reason);
+    assert.equal(m.cargo.rawsugar, 20);
+    assert.equal(w.player.silver, silver);
+    assert.equal(c.stock.rawsugar, 0);
+  }
+  c.stock.honey = 1;
+  const mixed = G.trade(w, m.id, [...lines, { good: 'honey', qty: 1 }], { ignite: true });
+  assert.equal(mixed.ok, false);
+  assert.match(mixed.error, /甘味が1種類/);
+  assert.equal(c.stock.honey, 1);
+  assert.equal(m.cargo.rawsugar, 20);
+  assert.ok(G.trade(w, m.id, lines).ok);
+  assert.equal(m.cargo.rawsugar, undefined);
+});
+
+test('町で止めた定期便の実残高から護衛代は引かれず、長老の援助が来た日に止まる', () => {
+  const w = startScenario('s4');
+  const m = w.player.merchants[0];
+  m.city = 'ryokumon';
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: m.city, waitFor: { good: 'wheat', qty: 1 } }, { city: 'hari' }], guards: 3 }).ok);
+  assert.equal(G.pauseOrderAtNext(w, m.id).now, true);
+  const cost = G.dailyCost(w);
+  const before = w.player.silver;
+  G.advance(w, 1, silent);
+  assert.equal(before - w.player.silver, cost);
+  w.player.silver = 0;
+  const adv = G.advance(w, 8);
+  assert.equal(adv.day, 2);
+  assert.ok(adv.events.some((e) => e.type === 'aid' && e.day === 2));
+  assert.equal(w.player.silver, 200 - cost);
+  assert.ok(!G.advance(w, 2).events.some((e) => e.type === 'aid'));
+});
+
+test('次の隊商市に残す荷も、開いている隊商市では残り枠まで売る', () => {
+  const w = startScenario('s3');
+  w.day = 95;
+  const m = w.player.merchants[0];
+  m.city = 'hachi';
+  m.cargo.whitesugar = 20;
+  const base = { low: 'toumitsu', good: 'whitesugar', want: 25, sold: 0 };
+  const x = { ...base, id: 1, fair: 'hachi', start: 90, announce: 75, end: 108, fairEnd: 101, sold: 15 };
+  const next = { ...base, id: 2, fair: 'natsume', start: 101, announce: 85, end: 130 };
+  w.shifts = [x, next];
+  applyShifts(w);
+  const sell = [{ good: 'whitesugar', min: 0 }];
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: m.city, sell }, { city: 'toumitsu', sell }], hold: true }).ok);
+  assert.ok(G.setOrderAlt(w, m.id, { stops: [{ city: 'toumitsu' }, { city: next.fair, sell }], from: 98, until: 110, shift: next.id }).ok);
+  G.runOrder(w, m, { depart: false });
+  assert.equal(x.sold, 25);
+  assert.equal(m.cargo.whitesugar, 10);
+  m.city = 'toumitsu';
+  G.runOrder(w, m, { depart: false });
+  assert.equal(m.cargo.whitesugar, 10);
+  assert.ok(G.drainEvents(w).some((e) => e.city === m.city && e.type === 'orderNote' && e.text.includes('売らずに残す')));
+});
+
+test('空荷の定期便は、近い売り先よりも先に仕入れ先や積み込み先へ行く', () => {
+  const w = startScenario('s3');
+  w.day = 19;
+  const m = w.player.merchants[0];
+  const sell = { city: 'toumitsu', sell: [{ good: 'wheat', min: 0 }] };
+  const buy = { city: 'natsume', buy: [{ good: 'wheat', qty: 5, max: 10 }] };
+  m.city = 'hachi';
+  assert.ok(G.routeInfo(w, m.id, sell.city).days < G.routeInfo(w, m.id, buy.city).days);
+  assert.ok(G.setOrder(w, m.id, { stops: [sell, buy] }).ok);
+  assert.equal(m.travel?.to, buy.city);
+  const n = G.addMerchant(w, { city: sell.city });
+  const load = { city: 'suitou', load: ['wheat'] };
+  assert.ok(G.setOrder(w, n.id, { stops: [sell, load] }).ok);
+  assert.equal(n.travel?.to, load.city);
+});
 
 test('買い取りの空きが少ない港で、売れ残る分まで荷台を空けられない', () => {
   const w = G.createWorld('s6', { seed: 7 });
@@ -1609,9 +1738,10 @@ test('港の市の売れない理由・出発の画面の着く日・売れな�
   const x2 = w2.markets[0];
   while (w2.day < x2.announce + 1) G.advance(w2, 1, { stopOn: new Set() });
   const m2 = w2.player.merchants[0];
-  m2.city = 'koshou';
-  const md = G.marketDepart(w2, m2, 'byakudan', 16);
-  assert.ok(md && md.early && md.day === x2.start - 16 && /日目まで|あと/.test(md.text));
+  Object.assign(m2, { city: 'koshou', transport: 'dhow' });
+  const days = G.routeInfo(w2, m2.id, 'byakudan').days;
+  const md = G.marketDepart(w2, m2, 'byakudan', days);
+  assert.ok(md && md.early && md.day === x2.start - days && /日目まで|あと/.test(md.text));
   // 2回目からの市は、白檀港がまだ都市でなければ、止めない（minor）・出航の目安も出さない
   const later = [];
   while (w2.day < (w2.markets[1]?.end ?? 0)) later.push(...G.advance(w2, 1, { stopOn: new Set() }).events);
@@ -1775,7 +1905,10 @@ test('火入れ（35回目の相談）: 売り戻しでは火が入らない・�
       const { w, c, a, m } = mk();
       const n = G.igniteNeed(c, a) + 2;
       assert.ok(G.trade(w, m.id, [{ good: a, qty: n }]).ok);
-      assert.ok(G.trade(w, m.id, [{ good: a, qty: -n }], { ignite: true }).ok);
+      const sale = G.trade(w, m.id, [{ good: a, qty: -n }], { ignite: true });
+      assert.equal(sale.ok, false);
+      assert.match(sale.error, /この町で買った分は火入れに数えない/);
+      assert.equal(m.cargo[a], n);
       assert.equal(c.ignite, undefined, '買って売り戻すだけでは火が入らない');
     }
     // 定期便の fire
@@ -2050,7 +2183,7 @@ test('火付け役は手売りと定期便の火入れに同じ半分の量を�
       assert.ok(G.setOrder(w, m.id, { stops: [{ city: c.id, sell: [{ good: 'honey', fire: true }] }, { city: 'satou' }], hold: true }).ok);
       G.runOrder(w, m, { depart: false });
     } else {
-      assert.ok(G.trade(w, m.id, lines, { ignite: true }).ok);
+      assert.equal(G.trade(w, m.id, lines, { ignite: true }).ok, fires);
     }
     assert.equal(c.ignite === w.day, fires);
     const notice = w.log.find((e) => e.type === 'ignite');

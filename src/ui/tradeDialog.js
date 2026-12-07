@@ -310,7 +310,6 @@ export function openTrade(app, merchantId) {
     const before = world.player.silver;
     const r = G.trade(world, m.id, lines(), { ignite });
     if (!r.ok) { app.error(r.error); return; }
-    if (ignite && city.ignite !== world.day) app.error('火は入らなかった（量か、町にある甘味の種類が足りない）');
     // 演出は地図の上の町から出す（閉じたダイアログのボタンの位置だと、右の欄の文字に重なった）
     const c = world.cities[m.city];
     const [tx, ty] = app.map?.screenPos ? app.map.screenPos(c.x, c.y) : [btn.left + btn.width / 2, btn.top];

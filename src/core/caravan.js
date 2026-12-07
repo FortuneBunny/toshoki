@@ -27,6 +27,20 @@ export function neighbors(world, cityId) {
 }
 
 const isShip = (id) => TRANSPORTS[id].modes.includes('sea');
+const sailingSpeed = (m) => m.talent === 'sailor' && isShip(m.transport) ? 1.15 : 1;
+const sailingDays = (total, m) => Math.ceil((total - 1e-9) / sailingSpeed(m));
+
+export function tripDays(route, m) {
+  return isShip(m.transport) ? sailingDays(route.total, m) : route.days;
+}
+
+export function remainingTravelDays(m) {
+  const t = m.travel;
+  const days = isShip(m.transport)
+    ? sailingDays(t.steps.slice(t.i).reduce((a, b) => a + b, -t.part), m)
+    : Math.ceil(t.totalDays - t.elapsed);
+  return Math.max(1, days);
+}
 
 function inStorm(world, x, y) {
   for (const s of world.storms || []) if (s.until > world.day && Math.hypot(s.x - x, s.y - y) <= s.r) return true;
@@ -150,7 +164,7 @@ export function startTravel(world, m, to) {
   if (!route) return { ok: false, error: `${TRANSPORTS[m.transport].name}では${world.cities[to].name}へ行けない` };
   m.travel = { path: [m.city, to], to, from: m.city, tiles: route.tiles, steps: route.steps, i: 0, part: 0, totalDays: route.total, elapsed: 0 };
   m.city = null;
-  return { ok: true, days: route.days };
+  return { ok: true, days: tripDays(route, m) };
 }
 
 // 今いるマス（移動中）
@@ -241,8 +255,7 @@ export function stepTravel(world, m) {
   const [x, y] = travelTile(m);
   const k = gridKey(x, y);
   // 才能: 船乗りは1日に進む量が増える。砂漠の民は砂嵐でも遅れにくい
-  let budget = 1;
-  if (m.talent === 'sailor' && isShip(m.transport)) budget = 1.15;
+  let budget = sailingSpeed(m);
   if (m.talent === 'desert' && grid.terrain[k] === T.SAND && inStorm(world, x, y)) budget = 1.6;
   // 食料が要るのは、街道のない砂地だけ（街道には井戸と隊商宿がある）
   if (needsFood(grid, k) && eatProvisions(world, m)) budget /= B.starveSlow;

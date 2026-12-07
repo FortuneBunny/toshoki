@@ -282,7 +282,7 @@ function merchantLine(world, m) {
   const t = TRANSPORTS[m.transport];
   const cargo = Object.entries(m.cargo).map(([id, q]) => `${GOODS[id].name}${q}`).join(' ') || '空';
   const where = m.travel
-    ? `移動中 → ${world.cities[m.travel.to].name}（あと約${Math.max(1, Math.ceil(m.travel.totalDays - m.travel.elapsed))}日${m.guards ? `、護衛${m.guards}` : ''}${world.day < (m.travel.gangHeldUntil ?? -Infinity) ? `、強盗団に足止め中・${m.travel.gangHeldUntil}日目まで` : ''}${G.travelGangCrossings(world, m).length ? `。🗡 ${G.gangCrossText(world, G.travelGangCrossings(world, m))}` : ''}）`
+    ? `移動中 → ${world.cities[m.travel.to].name}（あと約${G.remainingTravelDays(m)}日${m.guards ? `、護衛${m.guards}` : ''}${world.day < (m.travel.gangHeldUntil ?? -Infinity) ? `、強盗団に足止め中・${m.travel.gangHeldUntil}日目まで` : ''}${G.travelGangCrossings(world, m).length ? `。🗡 ${G.gangCrossText(world, G.travelGangCrossings(world, m))}` : ''}）`
     : `${world.cities[m.city].name}(${m.city})に滞在`;
   const order = (m.order ? (m.order.paused ? ' [定期便:停止中]' : m.order.altOn ? ` [臨時の便〜${m.order.alts.find((a) => a.id === m.order.altOn)?.until}日目]` : ' [定期便]') : '') + G.orderShiftWarnings(world, m).map((w) => w.covered ? ` [${w.text}]` : ` ⚠${w.text}`).join('') + (m.settlers ? ` [開拓団${m.settlers.n}人→${world.cities[m.settlers.to].name}]` : '');
   return `#${m.id} ${m.name}${m.talent ? `【${G.TALENTS[m.talent].name}】` : ''} ${t.name} ${G.cargoUsed(m)}/${G.cargoCap(m)}  ${where}${order}  積荷: ${cargo}  累計損益 ${Math.round(m.lifetime)}`;
@@ -534,7 +534,7 @@ function parseStop(str, world) {
     const [kind, list] = p.split(':');
     for (const raw of (list || '').split(',').filter(Boolean)) {
       const item = raw.replace(/^[^@*]+/, (g) => goodArg(g));
-      if (kind === 'sell') { const [good, min] = item.split('@'); stop.sell.push({ good, min: min ? Number(min) : 0 }); }
+      if (kind === 'sell') { const [good, min] = item.split('@'); stop.sell.push({ good, min: min ? Number(min) : 0, ...(min ? { explicitMin: true } : {}) }); }
       else if (kind === 'buy') { const [gq, max] = item.split('@'); const [good, qty] = gq.split('*'); stop.buy.push({ good, qty: Number(qty || 999), max: max ? Number(max) : Infinity }); }
       else if (kind === 'keep') { const [good, qty] = item.split('*'); stop.sell.filter((x) => x.good === good).forEach((x) => { x.keep = Number(qty || 0); }); stop.keepList = [...(stop.keepList || []), { good, qty: Number(qty || 0) }]; }
       else if (kind === 'fire') (stop.fireList ||= []).push(item);
@@ -839,7 +839,7 @@ function run(world, cmd, pos, opts) {
       if (G.knownGangs(world).length) {
         // 移動中なら、今の旅のあとに出たときの見積もり（32回目の Opus: 移動中に route を打つと出なかった）
         const from = m.travel ? m.travel.to : m.city;
-        const day = m.travel ? world.day + Math.max(1, Math.ceil(m.travel.totalDays - m.travel.elapsed)) + 1 : world.day + 1;
+        const day = m.travel ? world.day + G.remainingTravelDays(m) + 1 : world.day + 1;
         const rr = G.findPath(world, from, r.path.at(-1), m.transport);
         const hs = rr ? G.gangCrossings(world, m, rr.tiles, rr.steps, { day }) : [];
         out.push(`  🗡 ${m.travel ? `今の旅のあと（${world.cities[from].name}を${day - 1}日目に出ると）` : '今出ると'}、${hs.length ? G.gangCrossText(world, hs) : '予告された強盗団の区域は通らない'}`);
@@ -952,7 +952,7 @@ function run(world, cmd, pos, opts) {
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
       const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat'].includes(e.type))) break; } return { events: evs }; })()
+        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid'].includes(e.type))) break; } return { events: evs }; })()
         : G.advance(world, n);
       out.push(...compactEvents(adv.events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）
@@ -1279,7 +1279,7 @@ function run(world, cmd, pos, opts) {
 
 function needIdle(world, opts) {
   const m = pickMerchant(world, opts);
-  if (m.travel) throw new Error(`${m.name}は移動中（${world.cities[m.travel.to].name}まで あと約${Math.max(1, Math.ceil(m.travel.totalDays - m.travel.elapsed))}日。${m.order ? `定期便の商人は町に着くとすぐ出発するので、操作したいなら order pause ${m.travel.to} -m ${m.id} で止める` : `wait <日数> -m ${m.id} で着くまで進める`}）`);
+  if (m.travel) throw new Error(`${m.name}は移動中（${world.cities[m.travel.to].name}まで あと約${G.remainingTravelDays(m)}日。${m.order ? `定期便の商人は町に着くとすぐ出発するので、操作したいなら order pause ${m.travel.to} -m ${m.id} で止める` : `wait <日数> -m ${m.id} で着くまで進める`}）`);
   return m;
 }
 

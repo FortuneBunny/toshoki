@@ -13,7 +13,7 @@ import { executeTrade, previewTrade, moveWarehouse, sellValue } from './trade.js
 import { fairRoom, noteShiftSale } from './shifts.js';
 import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
-import { cargoUsed, cargoCap, findPath, canDepart } from './caravan.js';
+import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { gridKey, P } from './grid.js';
 import { buildingInputs } from './production.js';
 import { placeCheck, placeableTiles, addBuilding, cityRadius, coordName, civicWants, civicsIn } from './district.js';
@@ -72,12 +72,9 @@ export function travel(world, mid, to, { guards = 0 } = {}) {
 export function routeInfo(world, mid, to) {
   const m = getMerchant(world, mid);
   const from = m.travel ? m.travel.to : m.city;
-  let r = findPath(world, from, to, m.transport);
+  const r = findPath(world, from, to, m.transport);
   if (!r) return null;
-  // 才能: 船乗りは日数が縮む
-  const ship = TRANSPORTS[m.transport].modes.includes('sea');
-  if (m.talent === 'sailor' && ship) r = { ...r, days: Math.max(1, Math.round(r.total / 1.15)) };
-  return { ...r, danger: r.edges.reduce((s, e) => Math.max(s, e.danger), 0), desertDays: r.desertDays || 0 };
+  return { ...r, days: tripDays(r, m), danger: r.danger || 0, desertDays: r.desertDays || 0 };
 }
 
 export function canBuyTransportAt(world, city, type) {
@@ -483,9 +480,18 @@ export function setOrder(world, mid, order) {
     // 強盗団の「待つ」は、便を組み直しても残す（画面だけのテスト6回目の Opus: 押し直しのたびに戻った）
     gangWait: order.gangWait ?? m.order?.gangWait ?? [], gangAvoid: order.gangAvoid ?? m.order?.gangAvoid ?? false };
   emit(world, { type: 'order', merchant: m.id, big: true, text: `${m.name}の定期便を設定した。あとは自動で回る${mergedNote ? '（同じ町が続く停泊地は1つにまとめた。最後に出発地を書かなくても、最初の町へ戻って繰り返す）' : ''}` });
-  // 始める停泊地: 今いる町（移動中なら行き先）が停泊地ならそこ。違えば、積荷を売る停泊地、なければ一番近い停泊地
+  // 空荷なら、まず品を買うか積む町を選ぶ。
   const here = m.travel ? m.travel.to : m.city;
   let idx = order.stops.findIndex((s) => s.city === here);
+  const stocksCargo = (s) => s?.buy?.some((b) => b.qty > 0) || s?.load?.length;
+  if (!cargoUsed(m) && !stocksCargo(order.stops[idx])) {
+    let best = Infinity;
+    order.stops.forEach((s, i) => {
+      if (!stocksCargo(s)) return;
+      const r = findPath(world, here, s.city, m.transport);
+      if (r && r.days < best) { best = r.days; idx = i; }
+    });
+  }
   if (idx < 0) idx = order.stops.findIndex((s) => (s.sell || []).some((x) => m.cargo[x.good] > 0));
   if (idx < 0) {
     let best = Infinity;
@@ -572,7 +578,7 @@ export function upgradeRoad(world, edgeId) {
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）
 // 銀が底をついたこと（debt）では止めない（status と記録で分かる。止まりすぎて操作が増えるため）
-const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
+const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'aid']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
 export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
   const collected = [];
   for (let i = 0; i < days; i++) {

@@ -92,9 +92,11 @@ export function previewIgnite(world, merchant, rows) {
   const city = world.cities[merchant.city];
   const sold = Object.fromEntries(rows.filter((r) => r.qty < 0 && GOODS[r.good].kind === 'sweet').map((r) => [r.good, -r.qty]));
   const returned = Object.fromEntries(Object.entries(sold).map(([good, n]) => [good, Math.min(n, Math.floor(recentBought(world, city, good)))]));
-  const why = igniteWhy(world, city, sold, merchant, returned);
-  if (why) return why;
-  return Object.entries(sold).some(([good, n]) => n > returned[good]) ? null : '火入れに使える甘味を売っていない';
+  const stock = { ...city.stock };
+  for (const { good, qty } of rows) if (qty > 0) stock[good] -= qty;
+  const why = igniteWhy(world, { ...city, stock }, sold, merchant, returned)
+    ?? (Object.entries(sold).some(([good, n]) => n > returned[good]) ? null : '火入れに使える甘味を売っていない');
+  return why && Object.values(returned).some((n) => n > 0) ? `${why}。この町で買った分は火入れに数えない` : why;
 }
 
 export function executeTrade(world, m, lines, { auto = false, ignite = false } = {}) {
@@ -103,6 +105,13 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
   const pv = previewTrade(world, m, lines);
   if (!pv.ok) return pv;
   const city = world.cities[m.city];
+  if (ignite && !auto) {
+    const why = previewIgnite(world, m, pv.rows);
+    if (why) {
+      city.igniteFail = { day: world.day, why };
+      return { ...pv, ok: false, errors: [`火入れを見送った（${why}）`] };
+    }
+  }
   const fx = [];
   let profit = 0;
   let sold = 0;

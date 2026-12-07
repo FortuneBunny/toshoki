@@ -8,7 +8,7 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { findPath, seasonOf, SEASON_NAMES } from './caravan.js';
+import { findPath, tripDays, seasonOf, SEASON_NAMES } from './caravan.js';
 import { cityWants } from './market.js';
 import { dailyDemand, growthPlan } from './city.js';
 
@@ -91,11 +91,11 @@ export function marketDepart(world, m, to, days) {
   const at = world.day + days;
   const open = marketOpenFor(world, x, sc);
   const early = at < x.start;
-  const day = early ? x.start - days : null;
+  const day = early && open ? marketSailDay(world, x, sc, m, world.day + 1) : null;
   const g = GOODS[sc.good].name;
   const text = !open ? `⚠ ${at}日目ごろ着く。市（${x.start}〜${x.end - 1}日目）は開くが、今の${world.cities[sc.city].name}はまだ${g}を買い取らないので、着いても売れない（都市に育ててから）`
-    : early ? `⚠ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の前。市の扱いになるのは市の間に着いた船だけ。${day}日目（あと${day - world.day}日）に出ると初日ごろに着く`
-    : `⚓ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の間。${g}は${sc.trial && x.id === 1 && !baseWants(world.cities[sc.city], sc.good) ? `試しの市で合わせて${sc.trial}袋まで` : '上限なしで'}約${Math.round(sc.price * 10) / 10}倍で売れる（風で1〜2日ずれることがある）`;
+    : early ? `⚠ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の前。市の扱いになるのは市の間に着いた船だけ。${day == null ? '今の船で市の間に着く出航日はない' : `${day}日目（あと${day - world.day}日）に出ると市の間に着く`}`
+    : `⚓ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の間。${g}は${sc.trial && x.id === 1 && !baseWants(world.cities[sc.city], sc.good) ? `試しの市で合わせて${sc.trial}袋まで` : '上限なしで'}約${Math.round(sc.price * 10) / 10}倍で売れる`;
   return { x, at, open, early, day, text };
 }
 
@@ -156,19 +156,38 @@ export function shipText(world) {
   return from ? `${world.cities[from]?.name || from}から直に来て、市の間に着いた船の` : 'よそから運んできた';
 }
 
-// 季節ごとの航海の日数（31回目の Opus: route は今いる町と今の風の日数しか出ず、胡椒港に着くまで逆算できなかった）
+const dhow = { transport: 'dhow' };
+
+function sailArrival(world, sc, merchant, day = world.day) {
+  const today = world.day;
+  world.day = day;
+  try {
+    const route = findPath(world, sc.from, sc.city, merchant.transport);
+    return route ? day + tripDays(route, merchant) : Infinity;
+  } finally { world.day = today; }
+}
+
+function marketSailDay(world, x, sc, merchant, firstDay) {
+  for (let day = firstDay; day < x.end; day++) {
+    const arrival = sailArrival(world, sc, merchant, day);
+    if (arrival >= x.start && arrival < x.end) return day;
+  }
+  return null;
+}
+
+// 季節ごとの航海の日数
 function sailText(world) {
   const sc = world.scenario.portMarket;
   if (!sc.from) return '';
   const d0 = world.day;
   const days = [0, 1].map((k) => {
-    world.day = Math.floor(d0 / 360) * 360 + k * 180 + 1;
-    try { return findPath(world, sc.from, sc.city, 'dhow')?.days; } finally { world.day = d0; }
+    const day = Math.floor(d0 / 360) * 360 + k * 180 + 1;
+    return sailArrival(world, sc, dhow, day) - day;
   });
-  if (days.some((v) => v == null)) return '';
+  if (days.some((v) => !Number.isFinite(v))) return '';
   const next = (Math.floor(d0 / 180) + 1) * 180;
   const nm = (id) => world.cities[id]?.name || id;
-  return `ダウ船で${nm(sc.from)}から${nm(sc.city)}まで、${SEASON_NAMES[0]}なら約${days[0]}日、${SEASON_NAMES[1]}なら約${days[1]}日（今は${SEASON_NAMES[seasonOf(world)].replace(/（.*/, '')}、${next}日目から${SEASON_NAMES[1 - seasonOf(world)].replace(/（.*/, '')}）`;
+  return `ダウ船で${nm(sc.from)}から${nm(sc.city)}まで、出航日の風で${SEASON_NAMES[0]}なら約${days[0]}日、${SEASON_NAMES[1]}なら約${days[1]}日（今は${SEASON_NAMES[seasonOf(world)].replace(/（.*/, '')}、${next}日目から${SEASON_NAMES[1 - seasonOf(world)].replace(/（.*/, '')}）。【船乗り】は早く着く`;
 }
 // 仕入れ先の量（32回目の相談: 差は1回の市に売れる量で決まるのに、量が予告から読めなかった）
 function supplyText(world) {
@@ -187,13 +206,13 @@ const notYetText = (world, sc, x) => (baseWants(world.cities[sc.city], sc.good) 
 function marketCard(world, x, sc) {
   const nm = (id) => world.cities[id]?.name || id;
   const g = GOODS[sc.good].name;
-  const days = sc.from ? findPath(world, sc.from, sc.city, 'dhow')?.days : null;
+  const day = sc.from ? marketSailDay(world, x, sc, dhow, world.day) : null;
   const ready = baseWants(world.cities[sc.city], sc.good);
   return {
     when: `${x.start}〜${x.end - 1}日目（${x.start - world.day}日後から${sc.days}日間）${noticeLeadText(world, x.start - sc.lead, x.announce)}`,
     where: nm(sc.city),
     what: `${sc.from ? `${nm(sc.from)}から直に来た船の` : 'よそから運んだ'}${g}を、上限なしで約${Math.round(sc.price * 10) / 10}倍で買う`,
-    you: `${ready ? '' : sc.trial && x.id === 1 ? `今の${nm(sc.city)}はまだ${g}を買い取らないが、この最初の市だけは試しに合わせて${sc.trial}袋まで買う。` : `⚠ 今の${nm(sc.city)}は、まだ${g}を買い取らない（都市に育ててから）。`}${days != null ? `今の風ならダウ船で${nm(sc.from)}から約${days}日 → ${x.start - days}日目ごろに出る（出航の目安の日に知らせる）` : ''}`,
+    you: `${ready ? '' : sc.trial && x.id === 1 ? `今の${nm(sc.city)}はまだ${g}を買い取らないが、この最初の市だけは試しに合わせて${sc.trial}袋まで買う。` : `⚠ 今の${nm(sc.city)}は、まだ${g}を買い取らない（都市に育ててから）。`}${day != null ? `ダウ船は${day}日目に${nm(sc.from)}を出ると市の間に着く。【船乗り】は早く着く` : ''}`,
   };
 }
 
@@ -248,14 +267,16 @@ function endText(world, sc) {
 // 出航の目安の日: 今日仕入れ先を出ると、ダウ船で市の間に着く最初の日に知らせる（画面だけのテスト4回目の Sol: 市の始まりで止まっても、出航には遅い）
 function sailNote(world, x, sc) {
   if (!sc.from || x.sailNoted || world.day <= x.announce || world.day >= x.end || !marketOpenFor(world, x, sc)) return;
-  const days = findPath(world, sc.from, sc.city, 'dhow')?.days;
-  if (days == null) return;
-  const at = world.day + days;
-  if (at < x.start) return;
+  const at = sailArrival(world, sc, dhow);
+  if (at < x.start || at >= x.end) return;
   x.sailNoted = true;
-  if (at >= x.end) return;
+  const sailorAt = sailArrival(world, sc, { ...dhow, talent: 'sailor' });
+  const left = x.end - 1 - at;
+  const nextWind = world.day + 180 - world.day % 180;
+  const window = world.day + left >= nextWind ? `。${nextWind}日目に風向きが変わるので、出航日が変わるときは日数を確かめよう`
+    : left > 0 ? `。あと${left}日のうちに出せば間に合う` : '';
   const nm = (id) => world.cities[id]?.name || id;
-  emit(world, { type: 'portMarketSail', big: true, city: sc.from, market: x.id, text: `⚓ 出航の目安: 今日${nm(sc.from)}を出たダウ船は、${at}日目ごろ${nm(sc.city)}に着く（市は${x.start}〜${x.end - 1}日目）。${GOODS[sc.good].name}を積んだ船は、${x.end - 1 - at > 0 ? `あと${x.end - 1 - at}日のうちに出せば間に合う` : '今日出さないと間に合わない'}` });
+  emit(world, { type: 'portMarketSail', big: true, city: sc.from, market: x.id, text: `⚓ 出航の目安: 今日${nm(sc.from)}を出たダウ船は、${at}日目ごろ${nm(sc.city)}に着く（市は${x.start}〜${x.end - 1}日目）。【船乗り】なら${sailorAt}日目ごろ${window}` });
 }
 
 // 町の「これから」に出す行
