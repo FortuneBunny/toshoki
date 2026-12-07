@@ -173,7 +173,8 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
     for (const c of Object.values(world.cities)) updateCity(world, c);
   }
   // 準備期間の出来事は数えない
-  for (const c of Object.values(world.cities)) { c.rush = 0; c.crash = 0; c.rushCount = 0; c.peakPop = c.pop; }
+  // 熟した印も消す（初日から、糖度が目安に届かない町が「熟した」と出た。画面だけのテスト9回目の Sol）
+  for (const c of Object.values(world.cities)) { c.rush = 0; c.crash = 0; c.rushCount = 0; c.peakPop = c.pop; delete c.ripeNoted; delete c.ignite; }
   world.stats.rushes = 0;
   world.events = [];
   world.log = [];

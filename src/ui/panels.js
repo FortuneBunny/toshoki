@@ -223,6 +223,9 @@ function cityPanel(app, id) {
       const warn = G.spendWarning(world, cost);
       add(acts, h('button', { class: 'btn small', onclick: () => app.confirm(`${c.name}に寄進する（${cost}銀）`, `${warn ? `⚠ ${warn}。` : ''}井戸と市場を寄付します。${G.BALANCE.donateDays}日間、成長が${Math.round((G.BALANCE.donateGrowth - 1) * 100)}%早まります（糖度が足りて成長しているときだけ）。`, () => app.run(() => G.donate(world, id), 'build')) }, `寄進 ${cost}銀`));
     } else add(acts, h('span', { class: 'chip' }, `寄進の効果 あと${c.donatedUntil - world.day}日`));
+  }
+  // 工房: 商人がいなくても、定期便が回っていれば建てられる（決まりと同じ。画面だけのテスト9回目の Opus: 定期便だけの町で建て方が見つからなかった）
+  if (G.hasPresence(world, id)) {
     for (const b of (world.scenario.buildings || []).filter((x) => BUILDINGS[x]?.recipes)) {
       if (world.player.buildings.some((x) => x.city === id && x.type === b)) continue;
       const def = BUILDINGS[b];

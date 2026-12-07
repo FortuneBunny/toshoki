@@ -610,9 +610,13 @@ function renderTop(force = false) {
   app.els.streak.lastChild.textContent = ` ${pl.streak}`;
   app.els.streak.classList.toggle('hot', pl.streak >= 3);
   app.els.date.textContent = G.dateString(w.day);
-  clear(app.els.speed);
-  ['⏸', '▶', '▶▶', '▶▶▶'].forEach((label, i) => add(app.els.speed, h('button', { class: `btn small ${app.state.speed === i && !app.state.skip ? 'on' : ''}`, title: i ? `${i}倍速（${i}キー）` : '一時停止（スペース）', onclick: () => { sfx.click(); app.state.skip = null; setSpeed(i); } }, label)));
-  add(app.els.speed, h('button', { class: `btn small ${app.state.skip ? 'on' : ''}`, title: `次の知らせまで進める（Nキー）。予告・手で動かす商人の到着・町の育ち・注文などで止まる。定期便の到着では止まらない。${SKIP_DAYS}日で必ず止まる`, onclick: () => { sfx.click(); if (app.state.skip) setSpeed(0); else app.skip(); } }, '⏭'));
+  // 速さのボタンは一度だけ作り、光る印だけ付け替える（毎日作り直していたので、速く進めている間は押した⏸が消えて止まらなかった。画面だけのテスト9回目の Opus）
+  if (app.els.speed.children.length !== 5) {
+    clear(app.els.speed);
+    ['⏸', '▶', '▶▶', '▶▶▶'].forEach((label, i) => add(app.els.speed, h('button', { class: 'btn small', title: i ? `${i}倍速（${i}キー）` : '一時停止（スペース）', onclick: () => { sfx.click(); app.state.skip = null; setSpeed(i); } }, label)));
+    add(app.els.speed, h('button', { class: 'btn small', title: `次の知らせまで進める（Nキー）。予告・手で動かす商人の到着・町の育ち・注文などで止まる。定期便の到着では止まらない。${SKIP_DAYS}日で必ず止まる`, onclick: () => { sfx.click(); if (app.state.skip) setSpeed(0); else app.skip(); } }, '⏭'));
+  }
+  [...app.els.speed.children].forEach((b, i) => b.classList.toggle('on', i < 4 ? app.state.speed === i && !app.state.skip : !!app.state.skip));
 }
 
 function renderGoals() {
