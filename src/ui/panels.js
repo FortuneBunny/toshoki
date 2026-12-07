@@ -437,7 +437,9 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       recent.forEach((r, i) => { for (const g of Object.keys(r.sell)) if (!stops[i].sell.some((x) => x.good === g)) stops[i].sell.push({ good: g, min: minFor(g) }); });
     } else {
       const here = m.city || m.travel?.to;
-      const nb = G.neighbors(world, here).map((e) => (e.a === here ? e.b : e.a))[0];
+      // 道のまだない交易所では隣の町がないので、一番近い町にする（画面だけのテスト9回目の Sol: 定期便の窓が開かなかった）
+      const near = (id) => Math.hypot(world.cities[id].x - world.cities[here].x, world.cities[id].y - world.cities[here].y);
+      const nb = G.neighbors(world, here).map((e) => (e.a === here ? e.b : e.a))[0] || Object.keys(world.cities).filter((id) => id !== here).sort((a, b) => near(a) - near(b))[0];
       stops = [{ city: here, buy: [], sell: [] }, { city: nb, buy: [], sell: [] }];
     }
   }

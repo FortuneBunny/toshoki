@@ -75,6 +75,7 @@ function routeTiles(world, a, b, transportId) {
 export function findPath(world, from, to, transportId) {
   if (from === to) return { path: [from], edges: [], days: 0, total: 0, tiles: [], steps: [] };
   const grid = world.grid;
+  if (!grid.cityTiles[from] || !grid.cityTiles[to]) return null; // 知らない町
   const storms = (world.storms || []).filter((s) => s.until > world.day).map((s) => `${s.x},${s.y},${s.r}`).join(';');
   const ck = `${from}>${to}:${transportId}:${seasonOf(world)}:${grid.version}:${storms}:${world.player.mods?.speed || 0}`;
   world.routeCache = world.routeCache || new Map();

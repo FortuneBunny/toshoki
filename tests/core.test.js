@@ -2019,3 +2019,11 @@ test('火付け役は手売りと定期便の火入れに同じ半分の量を�
   }
   assert.ok(G.hireCandidates(G.createWorld('s4')).every((c) => c.talent !== 'igniter'));
 });
+
+test('知らない町への経路は、例外でなく null を返す（道のない交易所の定期便の窓）', () => {
+  const w = G.createWorld('s5', { seed: 53 });
+  const s = G.foundSites(w)[0];
+  const r = G.foundPost(w, s.x, s.y);
+  assert.equal(G.findPath(w, r.id, undefined, 'donkey'), null);
+  assert.equal(G.findPath(w, 'nowhere', r.id, 'donkey'), null);
+});

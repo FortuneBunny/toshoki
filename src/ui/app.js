@@ -750,6 +750,8 @@ function loop() {
   const dt = Math.min(0.25, (now - last) / 1000);
   last = now;
   const w = app.world;
+  // 開いている窓より数が多いなら、窓を作る途中で失敗した分なので戻す（定期便の窓の失敗で、時間が止まったままになった。画面だけのテスト9回目の Sol）
+  if (app.state.modals > 0) { const open = document.querySelectorAll('.modal-back').length; if (open < app.state.modals) app.state.modals = open; }
   if (w && app.state.speed > 0 && app.state.modals === 0 && !(w.finished && !w.continueAfterEnd)) {
     acc += dt * (app.state.skip ? SKIP_RATE : SPEEDS[app.state.speed]);
     let ticked = false;
