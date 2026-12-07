@@ -239,9 +239,8 @@ export function stepTravel(world, m) {
   const grid = world.grid;
   const [x, y] = travelTile(m);
   const k = gridKey(x, y);
-  // 才能: 健脚（陸）・船乗り（船）は1日に進む量が増える。砂漠の民は砂嵐でも遅れにくい
+  // 才能: 船乗りは1日に進む量が増える。砂漠の民は砂嵐でも遅れにくい
   let budget = 1;
-  if (m.talent === 'swift' && !isShip(m.transport)) budget = 1.15;
   if (m.talent === 'sailor' && isShip(m.transport)) budget = 1.15;
   if (m.talent === 'desert' && grid.terrain[k] === T.SAND && inStorm(world, x, y)) budget = 1.6;
   // 食料が要るのは、街道のない砂地だけ（街道には井戸と隊商宿がある）

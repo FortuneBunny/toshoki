@@ -108,12 +108,11 @@ const edgeText = (sc) => (sc.edgeDays ? `。ただし居座る期間の始めと
 const boostText = (world, sc, x) => (sc.boost && boostZone(sc.boost, x) ? `。道がふさがる間${sc.boost.after ? `と、去ってから${sc.boost.after}日` : ''}（${x.end + sc.boost.after - 1}日目まで）は、${world.cities[sc.boost.city]?.name}で${GOODS[sc.boost.good].name}が品薄になり、約${sc.boost.mult}倍で売れる` : '');
 
 // 旅が予告ずみの区域を通る日（31回目の Opus: 自分の便が区域を通るか・何日目に入るかが、どの画面にも出なかった）
-// tiles・steps は findPath の経路。i・part は旅の途中から数えるとき。1日に進む量は才能だけを入れる（砂嵐・飢えの遅れは入らない）
+// tiles・steps は findPath の経路。i・part は旅の途中から数えるとき。砂嵐・飢えの遅れは入れない
 // 旅の1日ぶんは、日付が進んだあとに、その日の始めのマスで強盗団を確かめる（caravan.js の stepTravel）。今日出ると、最初に確かめるのは明日
 export function gangCrossings(world, m, tiles, steps, { i = 0, part = 0, day = world.day + 1 } = {}) {
   const known = knownGangs(world);
   if (!known.length || !tiles?.length) return [];
-  const per = m.talent === 'swift' && !['dhow', 'carrack'].includes(m.transport) ? 1.15 : 1;
   const hits = new Map();
   for (let d = day; i < steps.length && d < day + 400; d++) {
     const [x, y] = tiles[Math.min(i, tiles.length - 1)];
@@ -124,7 +123,7 @@ export function gangCrossings(world, m, tiles, steps, { i = 0, part = 0, day = w
       h.safe *= 1 - gangChanceOn(world, g, d);
       hits.set(g.id, h);
     }
-    let budget = per;
+    let budget = 1;
     while (budget > 1e-9 && i < steps.length) {
       const need = steps[i] - part;
       if (budget >= need) { budget -= need; part = 0; i++; } else { part += budget; budget = 0; }

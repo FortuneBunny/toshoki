@@ -4,6 +4,7 @@
 // 市で上限なしに売れるのは、よそから運んできた積荷だけ。その港の倉庫から積み直した分は、ふだんの空きに数える（倉庫に貯めて、たまたま市に当たった便で全部売る手を塞ぐ）
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
 import { GOODS } from '../data/goods.js';
+import { noticeDay } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -28,7 +29,7 @@ export function planMarkets(world) {
   const list = [];
   let start = between(sc.first);
   while (start < (world.scenario.deadline || 600)) {
-    list.push({ id: list.length + 1, city: sc.city, good: sc.good, announce: Math.max(1, start - sc.lead), start, end: start + sc.days });
+    list.push({ id: list.length + 1, city: sc.city, good: sc.good, announce: noticeDay(world, start - sc.lead), start, end: start + sc.days });
     if (!sc.gap) break;
     start += sc.days + between(sc.gap);
   }

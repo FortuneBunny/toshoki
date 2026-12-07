@@ -82,15 +82,13 @@ app.loadSave = () => {
 };
 
 // 古い保存（重ねがけの家訓）から、解放済みの一覧へ移す
-if (app.campaign.heirlooms) {
-  app.campaign.unlocked = [...new Set([...(app.campaign.unlocked || []), ...app.campaign.heirlooms])];
-  delete app.campaign.heirlooms;
-}
+G.migrateCampaignHeirlooms(app.campaign);
 
 // シナリオを始める。解放済みの家訓があれば、1つだけ選んでから始める
-app.startScenario = (id, heirloom) => {
-  const unlocked = (app.campaign.unlocked || []).filter((k) => G.HEIRLOOMS[k]);
-  if (heirloom === undefined && unlocked.length) return heirloomPicker(id, unlocked);
+app.startScenario = (id, heirloom, campaign = app.campaign) => {
+  const unlocked = G.selectableHeirlooms(id, campaign);
+  if (heirloom === undefined && unlocked.length) return heirloomPicker(id, unlocked, campaign);
+  if (!unlocked.includes(heirloom)) heirloom = null;
   // 開発・テスト用: #play=free&seed=7 でシードを決められる
   const seed = Number(location.hash.match(/seed=(\d+)/)?.[1]) || Math.floor(Math.random() * 1e9);
   // 開発用: #play=s2&v3 で、版3の町のある形（自己テストと、古い画面の撮影用）
@@ -99,7 +97,7 @@ app.startScenario = (id, heirloom) => {
   fx.banner(`${w.scenario.no}. ${w.scenario.title}`, heirloom ? `家訓「${G.HEIRLOOMS[heirloom].name}」を胸に` : '目標を確かめて、最初の商いへ', 'ui/logo');
 };
 
-function heirloomPicker(id, unlocked) {
+function heirloomPicker(id, unlocked, campaign) {
   let chosen = app.campaign.lastHeirloom && unlocked.includes(app.campaign.lastHeirloom) ? app.campaign.lastHeirloom : null;
   const grid = h('div', { class: 'heirlooms' });
   const draw = () => {
@@ -115,10 +113,10 @@ function heirloomPicker(id, unlocked) {
   };
   draw();
   app.state.modals++;
-  modal(app, '家訓を1つ選ぶ', h('div', {}, h('div', { class: 'dim', style: { marginBottom: '8px' } }, '一族に伝わる家訓から、ひとつだけ持っていける。どれにも利点と代償がある。'), grid), (close) => [
+  modal(app, '家訓を1つ選ぶ', h('div', {}, h('div', { class: 'dim', style: { marginBottom: '8px' } }, 'フリープレイと達成済みのシナリオで、解放した家訓を1つ選べる。家訓つきの結果は別に残る。'), grid), (close) => [
     h('span', { style: { flex: 1 } }),
     h('button', { class: 'btn ghost', onclick: close }, 'やめる'),
-    h('button', { class: 'btn primary', onclick: () => { close(); app.campaign.lastHeirloom = chosen; writeJSON(KEY_CAMP, app.campaign); app.startScenario(id, chosen); } }, 'この家訓で始める'),
+    h('button', { class: 'btn primary', onclick: () => { close(); app.campaign.lastHeirloom = chosen; writeJSON(KEY_CAMP, app.campaign); app.startScenario(id, chosen, campaign); } }, 'この家訓で始める'),
   ], { onClose: () => { if (!app.world) app.showTitle(); } });
 }
 
@@ -624,7 +622,7 @@ function renderGoals() {
     add(el, h('div', { class: `goal ${g.done ? 'done' : ''} ${g.p > 0.85 && !g.done ? 'near' : ''}` }, g.done ? '✔' : '◇', h('span', {}, g.text.split('（')[0]), h('div', { class: 'bar' }, h('i', { style: { width: `${Math.round(g.p * 100)}%` } })), h('span', { class: 'num dim' }, `${/（今 (\d+)/.test(g.text) ? `今 ${fmt(Number(g.text.match(/（今 (\d+)/)[1]))}・` : ''}${Math.round(g.p * 100)}%`)));
   }
   const left = w.scenario.deadline - w.day;
-  const hints = w.finished ? [] : G.goalHints(w);
+  const hints = w.finished ? [] : G.goalHints(w, G.getMerchant(w, app.state.selMerchant));
   if (hints.length) add(el, h('div', { class: 'goalhint' }, hints.flatMap((x) => [h('span', { role: 'button', class: x.warn ? 'bad' : '', title: 'この町の様子を見る', onclick: () => { app.state.selCity = x.city; app.render(); } }, '▸ ', x.text), x.plan ? h('span', { class: 'plan', role: 'button', title: 'この町の様子を見る', onclick: () => { app.state.selCity = x.city; app.render(); } }, '　💡 ', x.plan) : null].filter(Boolean))));
   // 「(S: 0日)」の意味が分かりにくかった（15回目の Opus）
   const sLeft = Math.floor(w.scenario.deadline * (w.scenario.rankS ?? 0.55)) - w.day;
@@ -803,13 +801,9 @@ function finish() {
   setSpeed(0);
   const w = app.world;
   w.resultShown = true;
-  if (w.finished.win) {
-    const prev = app.campaign.cleared[w.scenarioId];
-    const order = ['C', 'B', 'A', 'S'];
-    if (!prev || order.indexOf(w.finished.rank) > order.indexOf(prev)) app.campaign.cleared[w.scenarioId] = w.finished.rank;
-    writeJSON(KEY_CAMP, app.campaign);
-    w.unlockedHeirloom = app.unlockHeirloom(w.scenarioId);
-  }
+  G.recordCampaignResult(app.campaign, w);
+  if (w.finished.win && !G.resultHeirloom(w)) w.unlockedHeirloom = app.unlockHeirloom(w.scenarioId);
+  writeJSON(KEY_CAMP, app.campaign);
   app.save();
   if (!w.finished.win) sfx.defeat();
   setTimeout(() => { if (app.world === w) { app.state.modals++; resultDialog(app); } }, 900);
@@ -854,8 +848,9 @@ const loadUrl = location.hash.match(/[#&]load=([^&]*)/);
 if (loadUrl) {
   loadFromHash(loadUrl[1]);
 } else if (direct && (G.SCENARIOS[direct[1]] || direct[1] === 'free')) {
-  if (/unlockall/.test(location.hash)) app.campaign.unlocked = Object.keys(G.HEIRLOOMS).slice(0, 4);
-  app.startScenario(direct[1], /unlockall/.test(location.hash) ? undefined : null);
+  const demo = /unlockall/.test(location.hash);
+  const campaign = demo ? { cleared: { [direct[1]]: 'S' }, unlocked: Object.keys(G.HEIRLOOMS) } : app.campaign;
+  app.startScenario(direct[1], demo ? undefined : null, campaign);
   devOpens();
 }
 else app.showTitle();

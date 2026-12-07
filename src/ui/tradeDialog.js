@@ -90,7 +90,7 @@ export function openTrade(app, merchantId) {
     const g = GOODS[id];
     const stock = Math.floor(city.stock[id] || 0);
     const target = G.targetStock(city, id);
-    const spread = G.spreadFor(world);
+    const spread = G.spreadFor(world, kind === 'sell' ? city : null);
     const lv = world.player.repLevel;
     const k = world.player.knowledge[m.city];
     const hist = k?.history?.[id] || [];
@@ -264,8 +264,7 @@ export function openTrade(app, merchantId) {
     // スマホでは集計が下に隠れるので、ボタンの上に要点だけ出す（Sol の指摘）
     const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
     // 火入れの見込み: 入らないなら、わけを数で出して押せなくする（画面だけのテスト7回目の Sol: 押してから不発と売りが確定した）
-    const sold = Object.fromEntries(lines().filter((l) => l.qty < 0 && GOODS[l.good].kind === 'sweet').map((l) => [l.good, -l.qty]));
-    const fireWhy = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? G.igniteWhy(world, city, sold) : null;
+    const fireWhy = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? G.previewIgnite(world, m, pv.rows) : null;
     const fireNote = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') : null;
     const footer = h('footer', {},
       h('button', { class: 'btn ghost', onclick: () => { for (const k of Object.keys(qty)) qty[k] = 0; render(); } }, 'リセット'),

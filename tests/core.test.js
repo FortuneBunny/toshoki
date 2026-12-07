@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/core/index.js';
 import { GANGS_S4 } from '../src/data/scenarios.js';
+import { updateFestivals } from '../src/core/festivals.js';
+import { updateMarkets } from '../src/core/markets.js';
+import { updateShifts } from '../src/core/shifts.js';
 import { updateProduction } from '../src/core/production.js';
 
 const silent = { stopOn: new Set() };
@@ -56,7 +59,7 @@ test('暇を出す商人は港の空きの分だけ、売り戻しの値段で�
   const m = G.addMerchant(w, { city: city.id, transport: 'dhow' });
   G.addMerchant(w, { city: city.id, transport: 'dhow' });
   m.cargo.spice = 50;
-  m.talent = 'appraiser';
+  w.player.repLevel = 8;
   city.playerBought = { spice: { q: 50, day: w.day } };
   w.portRoom = 10;
   const stock = city.stock.spice || 0;
@@ -101,8 +104,8 @@ test('砂嵐の数が同じでも場所が変われば経路を引き直す', ()
   assert.deepEqual(near, route());
 });
 
-test('倹約は工房と護衛の維持費の表示と引き落としに効く', () => {
-  const w = G.createWorld('s3', { seed: 1, v3: true, heirloom: 'kenyaku' });
+test('工房と護衛の維持費の表示と引き落としがそろう', () => {
+  const w = G.createWorld('s3', { seed: 1, v3: true });
   w.player.silver = 5000;
   assert.ok(G.build(w, 'toumitsu', 'mill').ok);
   w.player.buildings[0].active = false;
@@ -147,16 +150,16 @@ test('定期便は売り戻しの値下げで仕入れ値を割る品を持ち�
   assert.ok(G.drainEvents(w).some((e) => e.type === 'orderNote' && e.text.includes(`売値 ${sale.toFixed(2)} が仕入れ値`)));
 });
 
-test('値切り上手の定期便は値引き後の買値で上限と予算を判定する', () => {
+test('定期便の買値は甘党でも通常どおりで、上限と予算を守る', () => {
   for (const limitedBy of ['max', 'budget']) {
     const w = G.createWorld('s2', { seed: 1, v3: true });
     const m = w.player.merchants[0];
     const city = w.cities[m.city];
     const good = 'rawsugar';
-    m.talent = 'haggler';
+    m.talent = 'sweettooth';
     city.stock[good] = 20;
     const base = G.quote(w, city, good, 1);
-    const cost = base * 0.95;
+    const cost = base;
     w.player.silver = limitedBy === 'budget' ? cost : base;
     const stops = [{ city: city.id, buy: [{ good, qty: 1, max: limitedBy === 'max' ? cost : base }] }, { city: 'natsume' }];
     assert.ok(G.setOrder(w, m.id, { stops, reserve: 0 }).ok);
@@ -502,20 +505,23 @@ test('交易所: 候補地に開くと新しい町ができ、育ち、セーブ
   assert.equal(G.foundPost(G.createWorld('s2', { seed: 1, v3: true }), 40, 40).ok, false, 's2 では開けない');
 });
 
-test('商人の才能: 候補3人から選ぶと才能がつき、値切り上手は買値が安い', () => {
-  const w = G.createWorld('s2', { seed: 1, v3: true });
+test('商人の才能: 同じ種で候補は変わらず、才能なしも選べる', () => {
+  const w = G.createWorld('s2', { seed: 1 });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const st = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, st.x, st.y).ok);
   w.player.silver = 5000;
   const cands = G.hireCandidates(w);
   assert.equal(cands.length, 3);
   assert.deepEqual(G.hireCandidates(w), cands, '同じ状態なら候補は変わらない');
-  const r = G.hireMerchant(w, 'mugi', 2);
+  const r = G.hireMerchant(w, w.player.merchants[0].city, 2);
   assert.ok(r.ok);
   const m = G.getMerchant(w, r.merchant);
   assert.equal(m.talent, cands[2].talent);
-  const plain = G.previewTrade(w, w.player.merchants[0], [{ good: 'wheat', qty: 10 }]).silverDelta;
-  m.talent = 'haggler';
-  const cheap = G.previewTrade(w, m, [{ good: 'wheat', qty: 10 }]).silverDelta;
-  assert.ok(Math.abs(cheap) < Math.abs(plain));
+  assert.equal(m.talent, null);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'hire').text, /才能なし/);
+  assert.deepEqual(cands.map((c) => c.name), ['ユースフ', 'ナシル', 'ザフラ']);
+  assert.deepEqual(G.hireCandidates(G.createWorld('s1')).map((c) => c.talent), [null, null, null]);
 });
 
 test('技術: 先に買えば独占し、ライバルの使用料が入る。ライバルに独占されたら使用料を払う', () => {
@@ -624,7 +630,7 @@ test('同じ売りの行を何度書いても、積んでいる数より多く�
 });
 
 test('評判と才能があっても、同じ町で買って売るだけでは儲からない（12回目 Sol）', () => {
-  for (const talent of ['sweettooth', 'appraiser', 'haggler']) {
+  for (const talent of ['sweettooth', null]) {
     const w = G.createWorld('s8', { seed: 121, v3: true });
     w.player.repLevel = 5;
     w.player.silver = 5000;
@@ -1837,4 +1843,179 @@ test('大祭の最終日に火を入れたラッシュも、大祭のラッシ�
   assert.ok(c.rush > 0);
   assert.equal(c.festRushCount, n0 + 1);
   assert.ok(!G.drainEvents(w).some((e) => e.type === 'grandFestMissed'), '逃したと出さない');
+});
+
+test('古い商人の外した才能はセーブから読み込むと消える', () => {
+  const w = G.createWorld('s2', { v3: true });
+  for (const talent of ['swift', 'haggler', 'appraiser', 'sweettooth']) {
+    w.player.merchants[0].talent = talent;
+    assert.equal(G.deserialize(G.serialize(w)).player.merchants[0].talent, talent === 'sweettooth' ? talent : null);
+  }
+});
+
+test('解放した古い家訓だけ移し、達成のランクを残す', () => {
+  const cleared = { s1: 'S', s2: 'A', s3: 'B', s4: 'A', s5: 'S', s6: 'A', s7: 'B' };
+  const campaign = G.migrateCampaignHeirlooms({
+    cleared, unlocked: ['shousai', 'kenyaku', 'shokunin', 'youjin', 'jinbou', 'kenkyaku'], heirlooms: ['motode', 'shousai'], lastHeirloom: 'motode',
+  });
+  assert.deepEqual(campaign.unlocked, ['kaitaku', 'shokunin', 'amamikyou', 'hayamimi']);
+  assert.deepEqual(campaign.cleared, cleared);
+  assert.equal(campaign.lastHeirloom, 'hayamimi');
+  assert.deepEqual(G.selectableHeirlooms('s8', campaign), []);
+  assert.deepEqual(G.selectableHeirlooms('s4', campaign), campaign.unlocked);
+  assert.deepEqual(G.selectableHeirlooms('free', campaign), campaign.unlocked);
+});
+
+test('古い家訓の効果だけ消し、技術と積荷は残して家訓つきの結果にする', () => {
+  const w = G.createWorld('s7', { v3: true });
+  const pl = w.player;
+  pl.heirloom = 'shokunin';
+  pl.mods = { buildCost: 1.4, batchBonus: 2, provision: 0.7, cartCap: 1.2 };
+  pl.merchants[0].cargo.wheat = 18;
+  const saved = G.deserialize(G.serialize(w));
+  assert.equal(saved.player.heirloom, null);
+  assert.equal(G.resultHeirloom(saved), 'shokunin');
+  assert.deepEqual(saved.player.mods, { batchBonus: 1, provision: 0.7, cartCap: 1.2 });
+  assert.equal(saved.player.silver, pl.silver);
+  assert.equal(saved.player.merchants[0].cargo.wheat, 18);
+  pl.heirloom = 'kenkyaku';
+  pl.mods = { cap: 0.85, speed: 0.12 };
+  pl.merchants[0].capMult = 0.85;
+  const old = G.deserialize(G.serialize(w));
+  assert.deepEqual(old.player.mods, {});
+  assert.equal(old.player.merchants[0].capMult, 1);
+  assert.equal(G.resultHeirloom(G.deserialize(G.serialize(old))), 'kenkyaku');
+  const fresh = G.createWorld('s7', { heirloom: 'shokunin' });
+  assert.deepEqual(G.deserialize(G.serialize(fresh)).player.mods, G.HEIRLOOMS.shokunin.mods);
+});
+
+test('開拓魂は交易所の開設と格上げを半額にし、外で売る手数料だけ増やす', () => {
+  const cost = (heirloom) => {
+    const w = G.createWorld('s2', { heirloom });
+    G.chooseFamily(w, G.familyList(w)[0].id);
+    w.player.silver = 10000;
+    const first = G.foundSites(w, 1)[0];
+    assert.ok(G.foundPost(w, first.x, first.y).ok);
+    const second = G.foundSites(w, 1)[0];
+    const price = G.postCost(w);
+    const open = G.foundPost(w, second.x, second.y);
+    assert.ok(open.ok);
+    const upgrade = G.expandMarket(w, w.player.merchants[0].city);
+    assert.ok(upgrade.ok);
+    assert.equal(open.cost, price);
+    return [price, upgrade.cost];
+  };
+  assert.deepEqual(cost('kaitaku'), cost(null).map((n) => Math.round(n / 2)));
+  const w = G.createWorld('s2', { heirloom: 'kaitaku', v3: true });
+  const c = w.cities.kohaku;
+  const buy = G.unitBuy(w, c, 'wheat');
+  const spread = G.spreadFor(w);
+  const outside = G.unitSell(w, c, 'wheat');
+  assert.equal(G.spreadFor(w, c), spread * 1.5);
+  c.founded = true;
+  assert.equal(G.unitBuy(w, c, 'wheat'), buy);
+  assert.equal(G.spreadFor(w, c), spread);
+  assert.ok(G.unitSell(w, c, 'wheat') > outside);
+  c.rivalPost = '商会';
+  assert.equal(G.unitSell(w, c, 'wheat'), outside);
+});
+
+test('職人気質は工房が1回多く動き、加工品以外の材料の売値を下げる', () => {
+  const work = (heirloom) => {
+    const w = G.createWorld('s3', { v3: true, heirloom });
+    w.player.silver = 5000;
+    assert.ok(G.build(w, 'toumitsu', 'mill').ok);
+    const c = w.cities.toumitsu;
+    const b = w.player.buildings[0];
+    b.recipe = '粗糖づくり';
+    b.autoBuy = false;
+    w.player.warehouses.toumitsu.stock.cane = 100;
+    updateProduction(w);
+    return { runs: b.lastMade, buy: G.unitBuy(w, c, 'cane'), prices: ['cane', 'rawsugar', 'dates'].map((g) => G.unitSell(w, c, g)) };
+  };
+  const before = work(null);
+  const after = work('shokunin');
+  assert.equal(after.runs, before.runs + 1);
+  assert.equal(after.buy, before.buy);
+  assert.deepEqual(after.prices, [before.prices[0] * 0.8, ...before.prices.slice(1)]);
+});
+
+test('甘味狂はラッシュ中の甘味の値と育ちの上乗せだけを増やし、反動を6日延ばす', () => {
+  const w = G.createWorld('s5', { v3: true, heirloom: 'amamikyou' });
+  const c = w.cities.saito;
+  const normal = G.growthPerDay(c, w);
+  const plain = G.createWorld('s5', { v3: true });
+  c.rush = 1;
+  plain.cities.saito.rush = 1;
+  const sell = (world, good) => G.unitSell(world, world.cities.saito, good);
+  assert.equal(sell(w, 'honey'), sell(plain, 'honey') * 1.25);
+  assert.equal(sell(w, 'rice'), sell(plain, 'rice'));
+  assert.ok(Math.abs(G.growthPerDay(c, w) - normal - G.BALANCE.rushGrowthBonus * 1.5) < 1e-10);
+  G.advance(w, 1, silent);
+  assert.equal(c.crash, G.BALANCE.crashDays + 6);
+  assert.ok(w.log.some((e) => e.type === 'crash' && e.text.includes(`（${G.BALANCE.crashDays + 6}日）`)));
+  plain.cities.saito.rush = 0;
+  assert.equal(G.sellBonus(w, c, 'honey'), G.sellBonus(plain, plain.cities.saito, 'honey'));
+});
+
+test('早耳は市と大祭の予定を保ち、予告だけを1日目まで10日早める', () => {
+  for (const [id, key, known, update, event] of [
+    ['s5', 'festivals', G.knownFestivals, updateFestivals, 'grandFest'],
+    ['s6', 'markets', G.knownMarkets, updateMarkets, 'portMarket'],
+    ['s7', 'shifts', G.knownShifts, updateShifts, 'shift'],
+    ['s8', 'shifts', G.knownShifts, updateShifts, 'shift'],
+  ]) {
+    const before = G.createWorld(id, { seed: 3 });
+    const w = G.createWorld(id, { seed: 3, heirloom: 'hayamimi' });
+    assert.ok(w[key].length);
+    for (const [i, { announce, rumor, ...rest }] of w[key].entries()) {
+      const { announce: original, ...expected } = before[key][i];
+      assert.equal(announce, Math.max(1, original - 10));
+      if (rumor) assert.equal(rumor, original);
+      assert.deepEqual(rest, expected);
+    }
+    const first = w[key][0];
+    w.day = first.announce - 1;
+    assert.equal(known(w).length, 0);
+    w.day++;
+    update(w);
+    assert.ok(G.drainEvents(w).some((e) => e.type === event));
+    assert.equal(known(G.deserialize(G.serialize(w)))[0].announce, first.announce);
+    const c = Object.values(w.cities)[0], g = w.scenario.goods[0];
+    const plain = before.cities[c.id];
+    assert.ok(Math.abs(G.unitSell(w, c, g) - G.unitSell(before, plain, g) * 0.97) < 1e-10);
+    assert.equal(G.unitBuy(w, c, g), G.unitBuy(before, plain, g));
+  }
+});
+
+test('火付け役は手売りと定期便の火入れに同じ半分の量を使う', () => {
+  for (const [talent, auto, fires] of [[null, false, false], ['igniter', false, true], ['igniter', true, true]]) {
+    const w = G.createWorld('s5', { v3: true });
+    const c = w.cities.saito;
+    c.glucose = 200;
+    c.sweetLevel = 1;
+    c.sweetHist = [1];
+    c.stock.rawsugar = 50;
+    c.stock.honey = 50;
+    const m = w.player.merchants[0];
+    m.city = c.id;
+    m.talent = talent;
+    const need = G.igniteNeed(c, 'honey', { talent: 'igniter' });
+    assert.equal(need, Math.ceil(G.igniteNeed(c, 'honey') / 2));
+    assert.match(G.igniteNeedText(w, c, { talent: 'igniter' }), new RegExp(`蜂蜜${need}個`));
+    m.cargo.honey = need;
+    const lines = [{ good: 'honey', qty: -need }];
+    assert.equal(G.previewIgnite(w, m, G.previewTrade(w, m, lines).rows) === null, fires);
+    if (auto) {
+      assert.ok(G.setOrder(w, m.id, { stops: [{ city: c.id, sell: [{ good: 'honey', fire: true }] }, { city: 'satou' }], hold: true }).ok);
+      G.runOrder(w, m, { depart: false });
+    } else {
+      assert.ok(G.trade(w, m.id, lines, { ignite: true }).ok);
+    }
+    assert.equal(c.ignite === w.day, fires);
+  }
+  for (const id of ['s2', 's3', 's5', 's6', 's7', 's8', 'free']) {
+    assert.ok(Array.from({ length: 10 }, (_, i) => G.hireCandidates(G.createWorld(id, { seed: i + 1 }))).flat().some((c) => c.talent === 'igniter'), id);
+  }
+  assert.ok(G.hireCandidates(G.createWorld('s4')).every((c) => c.talent !== 'igniter'));
 });

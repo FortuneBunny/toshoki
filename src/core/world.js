@@ -68,7 +68,8 @@ export function savedAsV3(data) {
 
 export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false } = {}) {
   // 家訓は1つだけ（古い呼び出しの heirlooms 配列は先頭だけ使う）
-  const chosen = heirloom || heirlooms[0] || null;
+  const key = heirloom || heirlooms[0] || null;
+  const chosen = Object.hasOwn(HEIRLOOMS, key) ? HEIRLOOMS[key] : null;
   const sc = resolveScenario(scenarioId, seed, { v3 });
   if (!sc) throw new Error(`不明なシナリオ: ${scenarioId}`);
   const world = {
@@ -87,8 +88,8 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
       buildings: [],
       warehouses: {},
       rep: 0, repLevel: 0, streak: 0, maxStreak: 0,
-      heirloom: HEIRLOOMS[chosen] ? chosen : null,
-      mods: { ...(HEIRLOOMS[chosen]?.mods || {}) },
+      heirloom: chosen ? key : null,
+      mods: { ...(chosen?.mods || {}) },
     },
     allowedTransports: [...(sc.transports || ['donkey'])],
     rivals: [],

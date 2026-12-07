@@ -258,3 +258,53 @@ test('BGMは何秒も遅れた音を一度に鳴らさない', (t) => {
   assert.ok(started.length >= 1 && started.length <= 3);
   assert.ok(started.every((when) => when >= clock));
 });
+
+test('達成済みのシナリオだけ家訓の画面を出し、家訓つきのランクを別に残す', async (t) => {
+  const { document, timeouts } = browser(t, '#play=s2&v3');
+  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['shousai'] }));
+  await import('../src/ui/app.js?heirloom-results');
+  const app = window.__toshoki;
+  app.startScenario('s3');
+  assert.equal(app.world.scenarioId, 's3');
+  assert.equal(document.querySelector('.modal'), undefined);
+  app.startScenario('s2');
+  assert.match(document.querySelector('.modal').textContent, /家訓を1つ選ぶ/);
+  escape(document);
+  app.startScenario('s2', 'kaitaku');
+  app.world.finished = { win: true, rank: 'S', day: 12, score: 3000 };
+  app.checkFinish();
+  [...timeouts.values()].findLast(({ ms }) => ms === 900).fn();
+  assert.match(document.querySelector('.modal').textContent, /家訓つき（記録は別）/);
+  const campaign = JSON.parse(localStorage.getItem('toshoki.campaign.v1'));
+  assert.equal(campaign.cleared.s2, 'B');
+  assert.equal(campaign.withHeirloom.s2.kaitaku.rank, 'S');
+  escape(document);
+  app.startScenario('free');
+  assert.match(document.querySelector('.modal').textContent, /開拓魂/);
+});
+
+test('火付け役の量で取引画面に火入れの見込みが出る', (t) => {
+  const { document } = browser(t);
+  const w = G.createWorld('s5', { v3: true });
+  const c = w.cities.saito;
+  const m = w.player.merchants[0];
+  m.city = c.id;
+  c.glucose = 200;
+  c.sweetHist = [1];
+  c.stock.rawsugar = 20;
+  c.stock.honey = 20;
+  const qty = G.igniteNeed(c, 'honey', { talent: 'igniter' });
+  m.cargo.honey = qty;
+  const app = { world: w, state: { modals: 0 }, sfx: { click() {} }, modalClosed() {} };
+  for (const talent of [null, 'igniter']) {
+    m.talent = talent;
+    openTrade(app, m.id);
+    const input = document.querySelector('input[aria-label="蜂蜜の数量"]');
+    input.value = String(-qty);
+    input.dispatchEvent(new Event('change'));
+    const body = document.body.textContent;
+    if (talent) assert.match(body, /この売りで火が入る/);
+    else assert.match(body, new RegExp(`蜂蜜 ${qty}/${G.igniteNeed(c, 'honey')}個`));
+    escape(document);
+  }
+});

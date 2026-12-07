@@ -148,7 +148,10 @@ function consume(world, city) {
   city.glucose = Math.max(0, Math.min(220, city.glucose));
 }
 
-function growthRate(city) {
+export const crashDays = (world) => B.crashDays + (world.player.mods?.extraCrashDays || 0);
+const rushGrowth = (world) => B.rushGrowthBonus * (world?.player.mods?.rushGrowth ?? 1);
+
+function growthRate(city, world) {
   const G = city.glucose;
   if (city.crash > 0) return B.crashGrowth;
   let r;
@@ -171,7 +174,7 @@ function growthRate(city) {
   if (r > 0 && city.civicSat) for (const [t, s] of Object.entries(city.civicSat)) r *= 1 + CIVICS[t].growth * s;
   // 住める人数の上限: 家が建つ場所がなければ、それ以上は増えない
   if (r > 0 && city.district && city.pop >= housingCap(city, cityTier(city))) r = 0;
-  if (city.rush > 0) r += B.rushGrowthBonus;
+  if (city.rush > 0) r += rushGrowth(world);
   return r * (city.growthMod ?? 1);
 }
 
@@ -185,21 +188,24 @@ export const rushRipe = (world, city) => !!B.rushIgnite && !(city.rush > 0) && !
   : city.glucose >= rushLineOf(world) - B.rushRipeGap && ripeSweet(city) >= B.rushRipeSweet);
 export const ripeSweet = (city) => Math.max(city.sweetLevel || 0, ...(city.sweetHist || []));
 // 火を入れるのに、その甘味をまとめて何個売るか
-export const igniteNeed = (city, good) => Math.max(5, Math.ceil(B.rushIgniteDays * dailyDemand(city, good, false, NOWILD)));
+export function igniteNeed(city, good, merchant) {
+  const amount = Math.max(5, Math.ceil(B.rushIgniteDays * dailyDemand(city, good, false, NOWILD)));
+  return merchant?.talent === 'igniter' ? Math.ceil(amount / 2) : amount;
+}
 // 「火を入れて売る」とき（trade.js の ignite）: 熟した町に、その日まとめて igniteNeed 個以上売り、甘味が rushIgniteKinds 種類以上あれば火が入る
 // 火入れが成り立つか。成り立たなければ、わけを数で返す（画面だけのテスト7回目の Sol: 「量か種類が足りない」では、どちらか分からなかった）。
 // sold: これから売る甘味 {品: 個数}（取引の画面の見込み）。売ったあとに呼ぶときは空
-export function igniteWhy(world, city, sold = {}) {
+export function igniteWhy(world, city, sold = {}, merchant, returned = {}) {
   if (!B.rushIgnite) return '火入れのない決まり';
   if (city.ignite != null) return '火はもう入っている（明日ラッシュ）';
   if (city.rush > 0 || city.crash > 0) return 'ラッシュか反動の最中';
   if (!rushRipe(world, city)) return `まだ熟していない（糖度${Math.round(city.glucose)}/${rushLineOf(world) - B.rushRipeGap}・甘味の摂取${Math.round(ripeSweet(city) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）`;
   const buf = city.igniteBuf?.day === world.day ? city.igniteBuf.q : {};
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
-  const q = (g) => (buf[g] || 0) + (sold[g] || 0);
-  if (!sweets.some((g) => q(g) >= igniteNeed(city, g))) {
+  const q = (g) => (buf[g] || 0) + (sold[g] || 0) - (returned[g] || 0);
+  if (!sweets.some((g) => q(g) >= igniteNeed(city, g, merchant))) {
     const tried = sweets.filter((g) => q(g) > 0);
-    return `量が足りない（どれか1品を、その日まとめて: ${(tried.length ? tried : sweets).slice(0, 3).map((g) => `${GOODS[g].name} ${q(g)}/${igniteNeed(city, g)}個`).join('・')}）`;
+    return `量が足りない（どれか1品を、その日まとめて: ${(tried.length ? tried : sweets).slice(0, 3).map((g) => `${GOODS[g].name} ${q(g)}/${igniteNeed(city, g, merchant)}個`).join('・')}）`;
   }
   const k = B.rushIgniteKinds ?? 2;
   const kinds = sweets.filter((g) => (city.stock[g] || 0) + (sold[g] || 0) >= 1);
@@ -208,16 +214,16 @@ export function igniteWhy(world, city, sold = {}) {
 }
 
 // 火入れに要るもの（熟した知らせ・町の画面・定期便の🔥火入れに出す。画面だけのテスト8回目の Opus: 「甘味が2種類要る」を、火入れに失敗して初めて知った）
-export function igniteNeedText(world, city) {
+export function igniteNeedText(world, city, merchant) {
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
-  return `火入れに要るもの: 甘味のどれか1品をその日まとめて（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g)}個`).join('・')}）、売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類`;
+  return `火入れに要るもの: 甘味のどれか1品をその日まとめて（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）、売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類`;
 }
 
-export function igniteCheck(world, city, good, n) {
+export function igniteCheck(world, city, good, n, merchant) {
   if (!rushRipe(world, city) || city.ignite != null) return;
   if (city.igniteBuf?.day !== world.day) city.igniteBuf = { day: world.day, q: {} };
   city.igniteBuf.q[good] = (city.igniteBuf.q[good] || 0) + n;
-  if (igniteWhy(world, city)) return;
+  if (igniteWhy(world, city, {}, merchant)) return;
   const kinds = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && (city.stock[g] || 0) >= 1);
   city.ignite = world.day;
   emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${city.name}に火が入った！明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）` });
@@ -232,16 +238,21 @@ export function rushEta(world, city) {
   return Math.max(1, Math.ceil(Math.log((to - line) / (to - g)) / Math.log(1 - B.glucoseFollow)));
 }
 
+function firestarterNotice(world, city) {
+  const merchant = world.player.merchants.find((m) => m.talent === 'igniter');
+  return merchant ? `。火付け役なら、${igniteNeedText(world, city, merchant)}` : '';
+}
+
 function rushCycle(world, city) {
   if (city.rush > 0) {
     city.rush--;
     if (city.rush === 0) {
-      city.crash = B.crashDays;
+      city.crash = crashDays(world);
       // ラッシュの決算: 8日で売った甘味と、人口の増え（34回目の相談: 何が返ったか数えられなかった）
       const t = city.rushTake || { qty: 0, silver: 0 };
       const p0 = city.rushPop0 ?? city.pop;
       city.crashPop0 = city.pop;
-      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${B.rushDays}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${B.crashDays}日）: 甘味の需要が落ち込み、町は育たない` });
+      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${B.rushDays}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${crashDays(world)}日）: 甘味の需要が落ち込み、町は育たない` });
     }
     return;
   }
@@ -258,7 +269,7 @@ function rushCycle(world, city) {
   // 熟したら一度だけ知らせる（自分の交易所と目標の町）
   if (B.rushIgnite) {
     const ripe = rushRipe(world, city);
-    if (ripe && !city.ripeNoted && isMine(world, city)) emit(world, { type: 'rushRipe', city: city.id, mine: true, text: `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}` });
+    if (ripe && !city.ripeNoted && isMine(world, city)) emit(world, { type: 'rushRipe', city: city.id, mine: true, text: `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world, city)}` });
     city.ripeNoted = ripe;
   }
   const crossed = city.glucose >= rushLineOf(world) && (city.sweetLevel || 0) >= B.rushSweetLine;
@@ -297,7 +308,7 @@ export function updateCity(world, city) {
   rushCycle(world, city);
   // 落ち着いた古い町（シナリオの定義の steady）は、人口が動かない。入荷の波がそのまま値の上下に出る
   // （s2 の琥珀京は、届いた食べ物で人口7000まで膨らみ、そのあと飢えた）
-  if (!city.steady) city.pop = Math.max(20, city.pop * (1 + growthRate(city)));
+  if (!city.steady) city.pop = Math.max(20, city.pop * (1 + growthRate(city, world)));
   // 住居の求める品が「1つ欠けまで」そろっていないと、新しい家は建たない（空き家は出る）
   const dw = dwellingStatus(city, cityTier(city));
   // 知らせるのは60日に1回まで（行ったり来たりで何度も出ないように）
@@ -363,8 +374,8 @@ export function growthPlan(world, city, target) {
   if (!target || city.pop >= target || city.steady) return null;
   const tier = cityTier(city);
   const days = (r) => (r > 0 ? Math.ceil(Math.log(target / city.pop) / Math.log(1 + r)) : Infinity);
-  const rateAt = (g) => { const keep = city.glucose; city.glucose = g; try { return growthRate(city); } finally { city.glucose = keep; } };
-  const now = growthRate(city);
+  const rateAt = (g) => { const keep = city.glucose; city.glucose = g; try { return growthRate(city, world); } finally { city.glucose = keep; } };
+  const now = growthRate(city, world);
   const picks = dietAdvice(world, city).filter((a) => a.kind === 'food' || !(city.crash > 0)).slice(0, 2);
   const base = Math.max(city.glucose, city.glucoseTarget ?? city.glucose);
   // 伸びしろは上限の値なので、実際に上がるのはその6割ほど（毎日その量を届ける試しで、139の見込みが104で止まった）
@@ -392,17 +403,17 @@ export function growthPlanText(world, city, target) {
 
 // 町のこれから（版4: 読む材料は相場の古さではなく、町の糖度の流れ）。相場の横に出す短い印
 // kind: rush / crash / rushSoon / up / down / hungry
-export function cityOutlook(world, city) {
+export function cityOutlook(world, city, merchant) {
   const out = [];
   const line = rushLineOf(world);
   // 自分の交易所では、ラッシュの育ちの得と、反動の損を並べる（34回目の相談: s4 のオアシスで、甘味を重ねるか絞るかを選べるように）
   const crashCost = B.crashGrowth < 0 ? `人口が1日${(B.crashGrowth * 100).toFixed(1)}%減る` : '町が育たない';
-  const cost = city.founded ? `。ラッシュの${B.rushDays}日は育ちが1日+${(B.rushGrowthBonus * 100).toFixed(1)}%、続くクラッシュの${B.crashDays}日は${crashCost}` : '';
-  if (city.rush > 0) out.push({ kind: 'rush', text: `🍬ラッシュ中（あと${city.rush}日）。甘味がよく売れる。終わるとクラッシュ${city.founded ? `（${B.crashDays}日、${crashCost}）` : ''}` });
+  const cost = city.founded ? `。ラッシュの${B.rushDays}日は育ちが1日+${(rushGrowth(world) * 100).toFixed(1)}%、続くクラッシュの${crashDays(world)}日は${crashCost}` : '';
+  if (city.rush > 0) out.push({ kind: 'rush', text: `🍬ラッシュ中（あと${city.rush}日）。甘味がよく売れる。終わるとクラッシュ${city.founded ? `（${crashDays(world)}日、${crashCost}）` : ''}` });
   else if (city.crash > 0) out.push({ kind: 'crash', text: `💥クラッシュ中（あと${city.crash}日）。甘味が売れにくく、町も育たない${city.founded && B.crashGrowth < 0 ? '（人口が少しずつ減る）' : ''}` });
   else if (B.rushIgnite && rushRipe(world, city)) {
     const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
-    out.push({ kind: 'rushSoon', text: `🔥熟した（糖度${Math.round(city.glucose)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると（${sweets.slice(0, 3).map((g) => `${GOODS[g].name}なら${igniteNeed(city, g)}個`).join('・')}）${(B.rushIgniteKinds ?? 2) > 1 ? `、甘味が${B.rushIgniteKinds ?? 2}種類そろっていれば` : ''}翌日ラッシュが始まる。ふつうに売っても起きない${cost}` });
+    out.push({ kind: 'rushSoon', text: `🔥熟した（糖度${Math.round(city.glucose)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると（${sweets.slice(0, 3).map((g) => `${GOODS[g].name}なら${igniteNeed(city, g, merchant)}個`).join('・')}）${(B.rushIgniteKinds ?? 2) > 1 ? `、甘味が${B.rushIgniteKinds ?? 2}種類そろっていれば` : ''}翌日ラッシュが始まる。ふつうに売っても起きない${cost}` });
   } else if (B.rushIgnite && city.glucose >= line - 45 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {
     out.push({ kind: 'rushSoon', text: `🍬もうすぐ熟す（糖度${Math.round(city.glucose)}/${line - B.rushRipeGap}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）。熟すと、「火を入れて売る」で甘味をまとめて売った翌日にラッシュを起こせる` });
   } else if (city.glucose >= line - 15 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {
@@ -446,9 +457,9 @@ export function cityOutlook(world, city) {
   return out;
 }
 
-export function growthPerDay(city) {
+export function growthPerDay(city, world) {
   if (city.steady) return 0; // 人口が動かない古い町
-  return growthRate(city);
+  return growthRate(city, world);
 }
 
 // その品を作っている町（多い順）。住居の求める品などの「どこで手に入るか」の案内に使う

@@ -3,10 +3,11 @@
 // 甘味を流し続ける固定の便は、ラッシュの起きる日がたまたまになり、大祭の直前に起きると、続くクラッシュで大祭を逃す。
 // 予告を読む人は、大祭の前に甘味を止めて、期間に合わせてまとめて届ける
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
+import { noticeDay } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { rushRipe } from './city.js';
+import { crashDays, rushRipe } from './city.js';
 import { dietLine } from './advice.js';
 
 // シナリオの定義: festivals: { city, first: [最初の開始日の幅], gap: [休みの幅], lead: 予告の日数, days: 続く日数 }
@@ -24,7 +25,7 @@ export function planFestivals(world) {
   const list = [];
   let start = between(sc.first);
   while (start < (world.scenario.deadline || 600)) {
-    list.push({ id: list.length + 1, city: sc.city, announce: Math.max(1, start - sc.lead), start, end: start + sc.days });
+    list.push({ id: list.length + 1, city: sc.city, announce: noticeDay(world, start - sc.lead), start, end: start + sc.days });
     start += sc.days + between(sc.gap);
   }
   world.festivals = list;
@@ -57,7 +58,7 @@ export function festRushSuffix(world, cityId, fest) {
     if (fest) return '（大祭のラッシュ。目標に数える）';
     if (g.anyAfter && world.day >= g.anyAfter) return `（${g.anyAfter}日目を過ぎたので、大祭の外のラッシュも目標に数える）`;
     const next = (world.festivals || []).find((x) => x.city === cityId && x.start > world.day && x.announce <= world.day);
-    const clash = next && next.start - world.day < B.rushDays + B.crashDays ? `。反動のクラッシュが、${next.start - world.day}日後の大祭に重なる` : '';
+    const clash = next && next.start - world.day < B.rushDays + crashDays(world) ? `。反動のクラッシュが、${next.start - world.day}日後の大祭に重なる` : '';
     return `（大祭の期間ではないので、目標には数えない${next ? `。次の大祭まで${next.start - world.day}日` : ''}${clash}）`;
   }
   return fest ? '（大祭のラッシュ）' : '';
@@ -78,7 +79,7 @@ export function updateFestivals(world) {
   }
   for (const x of world.festivals || []) {
     const c = nm(world, x.city);
-    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${countText(world, x.city)}。ラッシュのあとには、甘味を受けつけないクラッシュ（約${B.crashDays}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
+    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${countText(world, x.city)}。ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
     const city = world.cities[x.city];
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
     // 大祭の間に届いた最高の糖度と甘味の摂取（逃したわけに、実際の値を出す。34回目の Opus）
@@ -101,7 +102,7 @@ export function festGluForecast(world, city, x) {
 // 大祭を逃したわけ（事後の1行）
 function missReason(world, city, x) {
   const d = city.lastRushDay;
-  if (d != null && d < x.start && d + B.rushDays + B.crashDays > x.start) return `${d}日目のラッシュの反動（クラッシュ）が大祭に重なった。次は、${B.rushIgnite ? '大祭の前には火を入れずに待て' : '大祭の前に甘味の便を止めて待て'}`;
+  if (d != null && d < x.start && d + B.rushDays + crashDays(world) > x.start) return `${d}日目のラッシュの反動（クラッシュ）が大祭に重なった。次は、${B.rushIgnite ? '大祭の前には火を入れずに待て' : '大祭の前に甘味の便を止めて待て'}`;
   if (city.crash > 0 || (city.rush > 0 && d < x.start)) return 'ラッシュかその反動の最中で、大祭の間に新しいラッシュが起きなかった';
   const line = world.scenario.rushLine ?? B.rushLine;
   if (B.rushIgnite) {
@@ -124,8 +125,8 @@ export function festivalNotes(world, city) {
     out.push({ kind: festivalActive(world, x) ? 'up' : 'shift', text: `🎆大祭 ${festivalStateText(world, x)}。${countText(world, city.id) || 'この間に始まったラッシュは祝いが大きい'}${B.rushIgnite && !festivalActive(world, x) && !rushRipe(world, city) ? `。${festGluForecast(world, city, x)}` : ''}` });
     // 今ラッシュが起きると、反動が大祭に重なる（29回目の相談の Opus）
     const left = x.start - world.day;
-    if (B.rushIgnite) { if (left > 0 && left < B.rushDays + B.crashDays && rushRipe(world, city)) out.push({ kind: 'down', text: `⚠今火を入れると、クラッシュ（${B.crashDays}日）が${left}日後の大祭に重なる。火を入れるのは大祭に入ってから（熟した町は、売らなければ起きない）` }); }
-    else if (left > 0 && left < B.rushDays + B.crashDays && !(city.crash > 0) && !(city.rush > 0)) out.push({ kind: 'down', text: `⚠今ラッシュが起きると、クラッシュ（${B.crashDays}日）が${left}日後の大祭に重なる。甘味の便を止めて、大祭に合わせよ` });
+    if (B.rushIgnite) { if (left > 0 && left < B.rushDays + crashDays(world) && rushRipe(world, city)) out.push({ kind: 'down', text: `⚠今火を入れると、クラッシュ（${crashDays(world)}日）が${left}日後の大祭に重なる。火を入れるのは大祭に入ってから（熟した町は、売らなければ起きない）` }); }
+    else if (left > 0 && left < B.rushDays + crashDays(world) && !(city.crash > 0) && !(city.rush > 0)) out.push({ kind: 'down', text: `⚠今ラッシュが起きると、クラッシュ（${crashDays(world)}日）が${left}日後の大祭に重なる。甘味の便を止めて、大祭に合わせよ` });
   }
   return out;
 }

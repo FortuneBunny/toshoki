@@ -26,7 +26,7 @@ function bestPlan(world, r, m) {
       const n = Math.min(stock, Math.floor(cap / GOODS[id].weight), Math.floor(r.silver / Math.max(1, midPrice(here, id) * 1.2)));
       if (n < 3) continue;
       const cost = quote(world, here, id, n);
-      const gain = quote(world, dest, id, -n) * (r.skill ?? 0.85);
+      const gain = quote(world, dest, id, -n, false) * (r.skill ?? 0.85);
       const perDay = (gain - cost) / Math.max(1, route.days);
       if (perDay > 0 && (!best || perDay > best.perDay)) best = { to, id, n, perDay, days: route.days };
     }
@@ -44,7 +44,7 @@ function bestSale(world, m, good, n) {
     if (k <= 0) continue;
     const route = findPath(world, m.city, to, m.transport);
     if (!route) continue;
-    const perDay = quote(world, world.cities[to], good, -k) / Math.max(1, route.days);
+    const perDay = quote(world, world.cities[to], good, -k, false) / Math.max(1, route.days);
     if (!best || perDay > best.perDay) best = { to, perDay, days: route.days };
   }
   return best;
@@ -60,7 +60,7 @@ function readerTarget(world, r) {
   if (!out || !rm) return null;
   let best = null;
   for (const x of knownShifts(world)) {
-    if (x.good !== out || x.readerSent || world.day >= fairEnd(x)) continue;
+    if (world.day < (x.rumor ?? x.announce) || x.good !== out || x.readerSent || world.day >= fairEnd(x)) continue;
     const route = findPath(world, r.workshop.city, x.fair, rm.transport);
     if (!route || world.day + route.days >= fairEnd(x)) continue;
     if (!best || x.start < best.x.start) best = { x, days: route.days };
@@ -141,7 +141,7 @@ export function updateRivals(world) {
           // 隊商市は、残りの総量までしか買わない。売れ残りは積んだまま、次に売れる町へ運ぶ（s7 の試作 (a)）
           const room = fairRoom(world, city, id);
           const n = Math.min(n0, room);
-          const gain = n > 0 && cityWants(city, id) ? quote(world, city, id, -n) : 0;
+          const gain = n > 0 && cityWants(city, id) ? quote(world, city, id, -n, false) : 0;
           if (gain > 0) {
             city.stock[id] = (city.stock[id] || 0) + n;
             r.silver += gain;
@@ -163,7 +163,7 @@ export function updateRivals(world) {
         // rivalMid（32回目の相談）: 予告は読まないが、噂を聞いて、市のちょうど真ん中に着くように玻璃の都で買い付けて出る（前半は読む人のもの）。
         // 噂が立ったら、最初の隊商はほかの旅に出ず、玻璃の都へ戻って買い付けの日を待つ（ほかの旅に出て17日遅れ、予告の日と食い違った。32回目の Sol）
         const mid = world.scenario.shifts.fair.rivalMid;
-        const x = knownShifts(world).find((y) => !y.citySent && world.day < fairEnd(y) && (mid ? world.day >= y.announce : world.day >= y.start));
+        const x = knownShifts(world).find((y) => !y.citySent && world.day < fairEnd(y) && (mid ? world.day >= (y.rumor ?? y.announce) : world.day >= y.start));
         if (x) {
           const to = m.city === fairHome ? x.fair : fairHome;
           const route = findPath(world, m.city, to, m.transport);

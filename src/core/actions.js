@@ -74,9 +74,9 @@ export function routeInfo(world, mid, to) {
   const from = m.travel ? m.travel.to : m.city;
   let r = findPath(world, from, to, m.transport);
   if (!r) return null;
-  // 才能: 健脚・船乗りは日数が縮む
+  // 才能: 船乗りは日数が縮む
   const ship = TRANSPORTS[m.transport].modes.includes('sea');
-  if ((m.talent === 'swift' && !ship) || (m.talent === 'sailor' && ship)) r = { ...r, days: Math.max(1, Math.round(r.total / 1.15)) };
+  if (m.talent === 'sailor' && ship) r = { ...r, days: Math.max(1, Math.round(r.total / 1.15)) };
   return { ...r, danger: r.edges.reduce((s, e) => Math.max(s, e.danger), 0), desertDays: r.desertDays || 0 };
 }
 
@@ -145,12 +145,15 @@ export function hireCandidates(world) {
   // そのシナリオで意味のある才能だけ
   const ships = world.allowedTransports.some((x) => TRANSPORTS[x].modes.includes('sea'));
   const desert = world.edges.some((e) => e.kind === 'desert') || Object.values(world.cities).some((c) => c.tags.includes('desert'));
-  const pool = TALENT_IDS.filter((id) => (id !== 'sailor' || ships) && (id !== 'desert' || desert) && (id !== 'strong' || world.scenario.bandits));
+  const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet').length;
+  const pool = TALENT_IDS.filter((id) => (id !== 'sailor' || ships) && (id !== 'desert' || desert)
+    && (id !== 'strong' || world.scenario.bandits) && (id !== 'sweettooth' || sweets > 0)
+    && (id !== 'igniter' || (B.rushIgnite && sweets >= (B.rushIgniteKinds ?? 2))));
   const out = [];
   const used = new Set(world.player.merchants.map((m) => m.name));
   const names = NAMES.filter(([nm]) => !used.has(nm));
-  while (out.length < 3 && pool.length) {
-    const talent = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
+  while (out.length < 3) {
+    const talent = pool.length ? pool.splice(Math.floor(rnd() * pool.length), 1)[0] : null;
     // 名前を使い切ったら「二世」を付ける（同じ名前が並ばないように）
     let [name, portrait] = names[(out.length + n) % names.length] || NAMES[(out.length + n) % NAMES.length];
     const base = name;
@@ -256,7 +259,7 @@ export function demolish(world, cityId, x, y) {
 export function expandCost(world, cityId) {
   const c = world.cities[cityId];
   // 交易所は、広げる代わりに格上げする（交易所 → 市場 → 大市場）
-  if (c.founded && c.grade !== undefined) return c.grade >= 2 ? null : Math.round(B.postUpgradeCost[c.grade + 1] * (world.player.mods?.buildCost ?? 1));
+  if (c.founded && c.grade !== undefined) return c.grade >= 2 ? null : Math.round(B.postUpgradeCost[c.grade + 1] * (world.player.mods?.postCost ?? 1));
   return Math.round(600 * Math.pow(2, c.district.radiusBonus || 0) * (1 + cityTier(c) * 0.5));
 }
 
@@ -334,7 +337,7 @@ export function hireMerchant(world, cityId, pick = 0) {
   const { name, portrait, talent } = cand;
   const m = addMerchant(world, { name, portrait, city: cityId });
   m.talent = talent;
-  emit(world, { type: 'hire', merchant: m.id, big: true, text: `${name}（${TALENTS[talent].name}）が一族の商人に加わった！` });
+  emit(world, { type: 'hire', merchant: m.id, big: true, text: `${name}（${TALENTS[talent]?.name || '才能なし'}）が一族の商人に加わった！` });
   return { ok: true, merchant: m.id, cost };
 }
 

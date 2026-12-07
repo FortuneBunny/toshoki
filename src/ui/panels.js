@@ -96,6 +96,7 @@ function cityPanel(app, id) {
   const world = app.world;
   const c = world.cities[id];
   const here = world.player.merchants.filter((m) => m.city === id);
+  const merchant = G.getMerchant(world, app.state.selMerchant);
   const k = world.player.knowledge[id];
   const age = G.knowledgeAge(world, id);
   const box = h('div', {});
@@ -105,7 +106,7 @@ function cityPanel(app, id) {
   if (here.length || c.founded || G.isVisited(world, id)) { // 一度訪れた町と自分の交易所は、いつでも今の様子が分かる
     const tier = G.cityTier(c);
     const next = G.BALANCE.tierPops[tier + 1];
-    const look = G.cityOutlook(world, c);
+    const look = G.cityOutlook(world, c, merchant);
     add(box, 
       look.length ? h('div', { class: 'outlook' }, look.map((o) => h('div', { class: `ol ${o.kind}` }, o.text))) : null,
       h('div', { class: 'section' }, '糖度（町の血糖値）'),
@@ -115,7 +116,7 @@ function cityPanel(app, id) {
         h('dt', {}, '人口'), h('dd', {}, `${fmt(c.pop)}${next ? ` / 次の段階 ${fmt(next)}` : ''}`, (() => { const g = G.popGain(c, 30); return g != null ? h('span', { class: g > 0 ? 'good' : g < 0 ? 'bad' : 'dim', style: { fontSize: '11px' } }, `（この30日で${g >= 0 ? '+' : ''}${g}人）`) : null; })()),
         // 食卓の品の備蓄が何日もつか（33回目の相談: 補給が次の便までもつかが見えなかった）
         (() => { const xs = world.scenario.goods.map((g) => [g, G.stockDays(world, c, g)]).filter(([, d]) => d != null); return xs.length && (c.founded || G.goalTargetPop(world, c.id)) ? [h('dt', { title: '今の在庫を、町が毎日食べる量で割った日数' }, '食卓の備蓄'), h('dd', {}, xs.map(([g, d], i) => h('div', { class: d < 5 ? 'bad' : d < 12 ? 'amber' : '' }, `${GOODS[g].name} ${Math.floor(d)}日分`, h('span', { class: 'dim', style: { fontSize: '11px' } }, `（この30日に届いた 1日約${fmt(G.supplyPerDay(world, c, g), 1)}個 / 町が食べる 1日約${fmt(G.eatPerDay(c, g), 1)}個）`), d < 5 ? carriersEl(world, c, g) : null)))] : []; })(),
-        h('dt', {}, '成長'), h('dd', { class: G.growthPerDay(c) >= 0 ? 'good' : 'bad' }, `${(G.growthPerDay(c) * 100).toFixed(2)}% / 日`, G.growthBlocker(world, c) ? h('div', { class: 'dim', style: { fontSize: '11px' } }, `止めているもの: ${G.growthBlocker(world, c)}`) : null, (() => { const t = G.goalTargetPop(world, c.id); const p = t ? G.goalPlanText(world, c, t) : ''; return p ? h('div', { class: 'amber', style: { fontSize: '11px' } }, `💡 ${p}`) : null; })()),
+        h('dt', {}, '成長'), h('dd', { class: G.growthPerDay(c, world) >= 0 ? 'good' : 'bad' }, `${(G.growthPerDay(c, world) * 100).toFixed(2)}% / 日`, G.growthBlocker(world, c) ? h('div', { class: 'dim', style: { fontSize: '11px' } }, `止めているもの: ${G.growthBlocker(world, c)}`) : null, (() => { const t = G.goalTargetPop(world, c.id); const p = t ? G.goalPlanText(world, c, t) : ''; return p ? h('div', { class: 'amber', style: { fontSize: '11px' } }, `💡 ${p}`) : null; })()),
         c.founded && G.settlersAllowed(world) ? h('dt', {}, '開拓団') : null,
         c.founded && G.settlersAllowed(world) ? h('dd', {}, `${c.settlerGroups || 0}/${G.BALANCE.settlerMax}団 住みついた${world.player.merchants.some((m) => m.settlers?.to === id) ? `（運んでいる途中 ${world.player.merchants.filter((m) => m.settlers?.to === id).length}団）` : ''}`, h('div', { class: 'dim', style: { fontSize: '11px' } }, G.settleCheck(world, id) ? `受け入れ ✖ ${G.settleCheck(world, id)}` : '受け入れ ○ 今なら住みつける')) : null,
         h('dt', {}, '住居'), h('dd', {}, `家 ${G.houseCount(c)}軒・住める人数 ${fmt(G.housingCap(c, tier))}${c.pop >= G.housingCap(c, tier) * 0.98 ? '（頭打ち）' : ''}`),
@@ -124,7 +125,7 @@ function cityPanel(app, id) {
       G.civicsIn(c).length ? h('div', {}, h('div', { class: 'section' }, '需要施設'), h('div', { class: 'chips' }, G.civicsIn(c).map((b) => h('span', { class: 'chip', title: `${G.CIVICS[b.type].name}: ${G.civicWants(b.type, world.scenario.goods).map((g) => GOODS[g].name).join('・')}が届くほど成長` }, h('img', { src: `assets/svg/cities/${G.CIVICS[b.type]?.img || b.type}.svg`, class: 'icon-sm', alt: '' }), `${G.CIVICS[b.type].name} 満足度 ${Math.round((c.civicSat?.[b.type] || 0) * 100)}%`)))) : null,
       h('div', { class: 'section' }, '食卓（糖度への寄与）'),
       dietChips(world, c),
-      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${G.BALANCE.rushIgnite ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushLineOf(world) - G.BALANCE.rushRipeGap}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c)}。` : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
+      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${G.BALANCE.rushIgnite ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushLineOf(world) - G.BALANCE.rushRipeGap}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c, merchant)}。` : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
       adviceBlock(world, c));
   } else {
     add(box, h('div', { class: 'faint' }, 'まだ訪れていない町。商人を送ると、そのあとはいつでも相場と様子が分かる。'));
@@ -377,7 +378,7 @@ export function departDialog(app, mid, to) {
           h('span', { class: 'dim' }, `費用 約${guards * G.BALANCE.guardWage * route.days}銀`))) : null,
       // 噂だけで、相場を見たことのない町は「まだ知らない」（「null日前の情報」と出ていた）
       // 着く頃の町を読む材料（版4: 相場はいつも最新。変わるのは、着くまでの町の糖度の流れ）
-      G.isVisited(world, to) ? h('div', { class: 'dim', style: { marginTop: '6px' } }, `${dest.name}の今の様子（着くのは約${route.days}日後）`, h('div', { class: 'outlook' }, G.cityOutlook(world, dest).map((o) => h('div', { class: `ol ${o.kind}` }, o.text)))) : h('div', { class: 'dim' }, `${dest.name}の相場はまだ知らない。着いてから確かめる。`),
+      G.isVisited(world, to) ? h('div', { class: 'dim', style: { marginTop: '6px' } }, `${dest.name}の今の様子（着くのは約${route.days}日後）`, h('div', { class: 'outlook' }, G.cityOutlook(world, dest, m).map((o) => h('div', { class: `ol ${o.kind}` }, o.text)))) : h('div', { class: 'dim' }, `${dest.name}の相場はまだ知らない。着いてから確かめる。`),
       Object.keys(m.cargo).length && k ? h('div', { class: 'chips' }, Object.entries(m.cargo).map(([g, q]) => {
         const p = k.prices?.[g];
         const want = k.wants?.[g] !== false;
@@ -497,7 +498,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       const box = h('div', { class: 'order-stop' });
       add(box, h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), h('select', { onchange: (e) => { st.city = e.target.value; if (!world.player.warehouses[st.city]) { st.unload = []; st.load = []; } draw(); } }, cityOpts(st.city)),
         h('span', { style: { flex: 1 } }), stops.length > 2 ? h('button', { class: 'btn tiny danger', onclick: () => { stops.splice(i, 1); draw(); } }, '削除') : null));
-      (st.sell ||= []).forEach((x, j) => add(box, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
+      (st.sell ||= []).forEach((x, j) => add(box, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
       (st.buy ||= []).forEach((x, j) => add(box, h('div', { class: 'row' }, '買う', h('select', { onchange: (e) => { x.good = e.target.value; x.max = maxFor(st.city, x.good, x.qty, sellerOf(x.good, i)); draw(); } }, goodOpts(x.good)), h('input', { type: 'number', value: x.qty, onchange: (e) => { x.qty = Number(e.target.value); } }), '個まで、上限', h('input', { type: 'number', step: '0.1', value: x.max === Infinity ? '' : x.max, onchange: (e) => { x.max = e.target.value === '' ? Infinity : Number(e.target.value); } }), '銀', h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.buy.splice(j, 1); draw(); } }, '✕'))));
       // 目標の町（育てる・熟させる町）で食べ物を買う行は赤で知らせる（画面だけのテスト8回目の Opus: 自分で組んだ便が祭都から麦を持ち出していて、55日気づかなかった）
       const takeFood = (st.buy || []).filter((x) => GOODS[x.good]?.kind === 'food' && (world.scenario.goals || []).some((g) => g.city === st.city));
@@ -669,17 +670,18 @@ export function resultDialog(app) {
       h('div', { class: 'total-big', style: { margin: '6px 0' } }, `資産 ${fmt(f.score)} 銀`),
       h('div', { class: 'dim' }, `${world.scenario.gangs || world.scenario.portMarket ? `予告を読んで当てた ${world.stats.forecastHits || 0}回（${world.scenario.gangs ? '強盗団を手前で待って避けた' : '港の市の間に着いて売った'}）・` : ''}相場の読み的中 ${world.stats.hits}回・最長連続黒字 ${world.player.maxStreak}・大口注文 ${world.stats.contracts}件・ラッシュ ${world.stats.rushes}回`));
     const un = world.unlockedHeirloom;
-    if (un) {
+    if (un && HEIRLOOMS[un.key]) {
       const x = HEIRLOOMS[un.key];
       add(body, h('div', { class: 'heirloom sel', style: { marginTop: '14px', textAlign: 'left' } },
         h('div', { class: 'amber' }, un.fresh ? '🏯 新しい家訓を解放した' : '🏯 この家訓はすでに解放済み'),
         h('b', {}, x.name), h('div', { class: 'good' }, `＋ ${x.plus}`), h('div', { class: 'bad' }, `－ ${x.minus}`),
-        h('div', { class: 'faint' }, '次からのシナリオで、解放した家訓を1つだけ選んで持っていける')));
+        h('div', { class: 'faint' }, 'フリープレイと達成済みのシナリオで、解放した家訓を1つ選べる')));
     }
   } else {
     add(body, h('img', { class: 'rank-img', src: 'assets/svg/ui/rank-c.svg', alt: 'ランクC' }), h('h2', {}, '期限切れ'),
       h('div', { class: 'dim' }, G.goalsStatus(world).filter((g) => !g.done).map((g) => g.text).join(' / ')));
   }
+  if (G.resultHeirloom(world)) add(body, h('div', { class: 'amber' }, '家訓つき（記録は別）'));
   modal(app, f.win ? '目標達成！' : 'シナリオ失敗', body, (close) => [
     h('button', { class: 'btn ghost', onclick: () => { close(); world.continueAfterEnd = true; app.render(); } }, 'このまま遊び続ける'),
     h('button', { class: 'btn ghost', onclick: () => { close(); app.startScenario(sc.id); } }, 'やり直す'),
@@ -715,7 +717,7 @@ export function titleScreen(app) {
       h('button', { class: 'btn ghost', onclick: () => helpDialog(app) }, '遊び方')),
     list,
     h('label', { class: 'dim', style: { fontSize: '12px' } }, h('input', { type: 'checkbox', checked: app.settings.allScenarios || undefined, onchange: (e) => { app.setSetting('allScenarios', e.target.checked); el.remove(); titleScreen(app).querySelector('.scen-list').classList.remove('hidden'); } }), ' 全てのシナリオを解放する（好きな順に遊ぶ）'),
-    (camp.unlocked || []).length ? h('div', { class: 'dim', style: { fontSize: '12px' } }, `解放した家訓: ${camp.unlocked.filter((k) => HEIRLOOMS[k]).map((k) => HEIRLOOMS[k].name).join('・')}（シナリオの最初に1つ選べる）`) : '');
+    (camp.unlocked || []).length ? h('div', { class: 'dim', style: { fontSize: '12px' } }, `解放した家訓: ${camp.unlocked.filter((k) => HEIRLOOMS[k]).map((k) => HEIRLOOMS[k].name).join('・')}（フリープレイと達成済みのシナリオで1つ選べる）`) : '');
   add(document.body, el);
   return el;
 }
@@ -727,8 +729,8 @@ export function hireDialog(app, cityId, cost, max) {
   const cards = G.hireCandidates(world).map((c, i) => h('div', { class: 'hire-card' },
     h('img', { src: `assets/svg/transport/${c.portrait}.svg`, class: 'portrait', alt: '' }),
     h('div', { class: 'name' }, c.name),
-    h('div', { class: 'talent' }, G.TALENTS[c.talent].name),
-    h('div', { class: 'muted' }, G.TALENTS[c.talent].text),
+    h('div', { class: 'talent' }, G.TALENTS[c.talent]?.name || '才能なし'),
+    h('div', { class: 'muted' }, G.TALENTS[c.talent]?.text || ''),
     h('button', { class: 'btn primary small', onclick: () => { md.close(); app.run(() => G.hireMerchant(world, cityId, i), 'hire'); } }, 'この人を雇う')));
   const md = modal(app, `商人を雇う（${cost}銀・給金 1日${G.BALANCE.merchantWage}銀・最大${max}人）`, h('div', { class: 'hire-cards' }, cards), (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, 'やめる')]);
 }

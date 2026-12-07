@@ -73,7 +73,7 @@ function fireAtStop(world, m, city, stop, notes) {
     notes.push(city.ignite != null ? `熟した${city.name}に${names}をまとめて売り、火を入れた` : `熟した${city.name}に${names}をまとめて売ったが、火は入らなかった（${city.igniteFail?.why || '量か、町にある甘味の種類が足りない'}）`);
     return out;
   }
-  for (const g of goods) out.keep[g] = igniteNeed(city, g);
+  for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
   // 熟す手前（糖度が熟す目安の10手前から）なら待つ
   out.wait = city.glucose >= rushLineOf(world) - B.rushRipeGap - 10;
   return out;

@@ -25,7 +25,7 @@ const MS = MAXM >= 4 ? [2, 3, 3, 4, 4] : [3, 3, 3, 2];
 const PATHS = SCEN === 's3'
   ? [['post', 'toumitsu'], ['post', 'suitou'], ['post', 'hachi'], ['post', 'natsume'], ['toumitsu', 'hachi'], ['suitou', 'natsume'], ['toumitsu', 'natsume'], ['post', 'izumi'], ['suitou', 'izumi'], ['toumitsu', 'izumi']]
   : [...CITIES.map((c) => ['post', c]), ...MARKETS.flatMap((a) => FAIRS.map((b) => [a, b]))];
-const TALENT = ['any', 'sweettooth', 'appraiser', 'swift'];
+const TALENT = ['any', 'sweettooth'];
 
 // ---- 1回の遊び ----
 const postOf = (w) => Object.values(w.cities).find((c) => c.founded)?.id;

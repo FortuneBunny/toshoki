@@ -1,22 +1,51 @@
-// 家訓: シナリオを達成すると、そのシナリオの家訓が解放される。
-// シナリオの最初に、解放済みの家訓から1つだけ選んで持っていける（重ねがけはしない）。
-// どの家訓にも利点と代償がある。強さの上乗せではなく、遊び方の違いにするため。
+// 家訓は達成で解放。フリープレイと達成済みのシナリオで1つ選べる。
 // mods の意味（world.player.mods に入る）:
-//   sell 売値の上乗せ / spread 手数料の倍率 / speed 移動速度の増減 / safety 盗賊に襲われる確率の倍率
-//   upkeep 維持費の倍率 / dailyFee 毎日の支払い / hireCost 雇用費の倍率 / buildCost 工房の建設費の倍率
-//   donateCost 寄進の費用の倍率 / batchBonus 工房の1日の回数の上乗せ / cap 積載の倍率
-//   startSilver 開始時の銀の倍率 / startBonus 開始時の銀の上乗せ
+//   postCost 交易所の開設・格上げ費用の倍率 / outsideSellSpread 自分の交易所以外で売る手数料の倍率
+//   batchBonus 工房の1日の回数の上乗せ / rawInputSell 加工品以外の工房材料の売値の倍率
+//   rushSweetSell ラッシュ中の甘味の売値の倍率 / rushGrowth ラッシュの育ちの上乗せの倍率
+//   extraCrashDays クラッシュに足す日数 / noticeLead 予告を早める日数 / sell ふつうの売値の増減
 export const HEIRLOOMS = {
-  shousai:  { name: '商才',     unlock: 's1', plus: '売値 +5%',                minus: '商人を雇う費用 +30%',       mods: { sell: 0.05, hireCost: 1.3 } },
-  kenyaku:  { name: '倹約',     unlock: 's2', plus: '維持費 -35%',             minus: '開始時の銀 -20%',           mods: { upkeep: 0.65, startSilver: 0.8 } },
-  shokunin: { name: '職人気質', unlock: 's3', plus: '工房が1日に1回多く動く',  minus: '工房の建設費 +40%',         mods: { batchBonus: 1, buildCost: 1.4 } },
-  youjin:   { name: '用心',     unlock: 's4', plus: '盗賊に襲われる確率 -50%', minus: '移動 -6%',                  mods: { safety: 0.5, speed: -0.06 } },
-  jinbou:   { name: '人望',     unlock: 's5', plus: '手数料 -30%',             minus: '寄進の費用 +60%',           mods: { spread: 0.7, donateCost: 1.6 } },
-  kenkyaku: { name: '健脚',     unlock: 's6', plus: '移動 +12%',               minus: '積載 -15%',                 mods: { speed: 0.12, cap: 0.85 } },
-  motode:   { name: '元手',     unlock: 's7', plus: '開始時の銀 +500',         minus: '借りた元手の利子で毎日3銀', mods: { startBonus: 500, dailyFee: 3 } },
+  kaitaku: { name: '開拓魂', unlock: 's1', plus: '交易所の開設・格上げ費用 −50%', minus: '自分の交易所以外で売る手数料 ×1.5', mods: { postCost: 0.5, outsideSellSpread: 1.5 } },
+  shokunin: { name: '職人気質', unlock: 's3', plus: '工房が1日に1回多く動く', minus: '加工品以外の工房材料をそのまま売ると −20%', mods: { batchBonus: 1, rawInputSell: 0.8 } },
+  amamikyou: { name: '甘味狂', unlock: 's5', plus: 'ラッシュ中の甘味の売値 +25%、育ちの上乗せ ×1.5', minus: 'クラッシュが6日長い', mods: { rushSweetSell: 1.25, rushGrowth: 1.5, extraCrashDays: 6 } },
+  hayamimi: { name: '早耳', unlock: 's7', plus: '大祭・隊商市・港の市・売り場の交代の予告が10日早い', minus: 'ふつうの売値 −3%', mods: { noticeLead: 10, sell: -0.03 } },
 };
+
+const LEGACY_UNLOCKS = { shousai: 's1', kenyaku: 's2', shokunin: 's3', youjin: 's4', jinbou: 's5', kenkyaku: 's6', motode: 's7' };
 
 export const heirloomText = (k) => `${HEIRLOOMS[k].name}（${HEIRLOOMS[k].plus}／${HEIRLOOMS[k].minus}）`;
 
 // そのシナリオを達成すると解放される家訓
 export const heirloomFor = (scenarioId) => Object.keys(HEIRLOOMS).find((k) => HEIRLOOMS[k].unlock === scenarioId) || null;
+
+export function migrateCampaignHeirlooms(campaign) {
+  const current = (k) => Object.hasOwn(HEIRLOOMS, k) ? k : heirloomFor(LEGACY_UNLOCKS[k]);
+  campaign.unlocked = [...new Set([...(campaign.unlocked || []), ...(campaign.heirlooms || [])].map(current).filter(Boolean))];
+  campaign.lastHeirloom = current(campaign.lastHeirloom);
+  delete campaign.heirlooms;
+  return campaign;
+}
+
+// 効果が消えた古い家訓も、結果には残す。
+export const resultHeirloom = (world) => world.player.heirloom || world.retiredHeirloom || null;
+
+// 予定は世界を作る日に決まる。知らせは1日目から届く。
+export const noticeDay = (world, day) => Math.max(1, day - (world.player.mods?.noticeLead || 0));
+
+export function selectableHeirlooms(scenarioId, campaign) {
+  if (scenarioId !== 'free' && !campaign.cleared[scenarioId]) return [];
+  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k));
+}
+
+export function recordCampaignResult(campaign, world) {
+  const { scenarioId, finished } = world;
+  const heirloom = resultHeirloom(world);
+  if (heirloom) {
+    campaign.withHeirloom ??= {};
+    const byHeirloom = (campaign.withHeirloom[scenarioId] ??= {});
+    byHeirloom[heirloom] = { ...finished };
+  } else if (finished.win) {
+    const ranks = ['C', 'B', 'A', 'S'];
+    if (ranks.indexOf(finished.rank) > ranks.indexOf(campaign.cleared[scenarioId])) campaign.cleared[scenarioId] = finished.rank;
+  }
+}

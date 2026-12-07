@@ -10,13 +10,9 @@ import { noteShiftSale, fairRoom } from './shifts.js';
 import { portRoom, notePortSale, marketPrice } from './markets.js';
 
 // lines: [{ good, qty }]  qty > 0 は買い、qty < 0 は売り
-// 才能による値段の補正（買い: 値切り上手、売り: 目利き・甘党）
+// 甘党は甘味を高く売れる
 export function talentPrice(m, good, buying) {
-  if (buying) return m.talent === 'haggler' ? 0.95 : 1;
-  let f = 1;
-  if (m.talent === 'appraiser') f *= 1.04;
-  if (m.talent === 'sweettooth' && GOODS[good]?.kind === 'sweet') f *= 1.08;
-  return f;
+  return !buying && m.talent === 'sweettooth' && GOODS[good]?.kind === 'sweet' ? 1.08 : 1;
 }
 
 // 同じ品の行はまとめる（同じ売りの行を何度も書くと、1個を何個にも数えられたため。12回目の Sol の指摘）
@@ -40,15 +36,15 @@ function noteBought(world, city, good, q) {
 }
 
 // 売りの受け取り額。同じ町で最近買った分は、買値より必ず安くなるように上乗せを外す
-// （評判で手数料が下がると、甘党・値切り上手・ラッシュの上乗せで、同じ町の売り買いだけで儲かったため。12回目の Sol の指摘）
+// （評判で手数料が下がると、甘党・ラッシュの上乗せで、同じ町の売り買いだけで儲かったため。12回目の Sol の指摘）
 export function sellValue(world, m, city, good, n) {
   if (n <= 0) return 0;
   const full = quote(world, city, good, -n) * talentPrice(m, good, false) * marketPrice(world, m, city, good);
   const k = Math.min(n, recentBought(world, city, good));
   if (k <= 0) return full;
-  const s = spreadFor(world);
+  const s = spreadFor(world, city);
   const mids = quote(world, city, good, -n) / ((1 - s) * sellBonus(world, city, good));
-  const plain = mids * Math.min(1 - s, 0.94 * (1 + s));
+  const plain = mids * Math.min(1 - s, 0.94 * (1 + spreadFor(world)));
   return full * ((n - k) / n) + Math.min(full, plain) * (k / n);
 }
 
@@ -90,6 +86,15 @@ export function previewTrade(world, m, lines) {
   // 銀が減る取引だけ確かめる（借金のときでも、売って銀を増やすことはできる）
   if (silverDelta < 0 && world.player.silver + silverDelta < 0) errors.push(`銀が足りない（必要 ${Math.ceil(-silverDelta)}、所持 ${Math.floor(world.player.silver)}）`);
   return { ok: errors.length === 0, errors, silverDelta, rows, cargoAfter: used };
+}
+
+export function previewIgnite(world, merchant, rows) {
+  const city = world.cities[merchant.city];
+  const sold = Object.fromEntries(rows.filter((r) => r.qty < 0 && GOODS[r.good].kind === 'sweet').map((r) => [r.good, -r.qty]));
+  const returned = Object.fromEntries(Object.entries(sold).map(([good, n]) => [good, Math.min(n, Math.floor(recentBought(world, city, good)))]));
+  const why = igniteWhy(world, city, sold, merchant, returned);
+  if (why) return why;
+  return Object.entries(sold).some(([good, n]) => n > returned[good]) ? null : '火入れに使える甘味を売っていない';
 }
 
 export function executeTrade(world, m, lines, { auto = false, ignite = false } = {}) {
@@ -169,9 +174,9 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
   // 火入れは「火を入れて売る」ときだけ（35回目の相談の8回目の Sol のボット: ふつうの売りでも火が入り、大祭の前に起きて反動が重なった）。
   // 取引をまとめて見る（35回目の Sol: 1行ずつ見ていて、同じ取引で売った2種類目が数えられなかった）
   if (ignite) {
-    for (const [good, n] of Object.entries(sweetSold)) igniteCheck(world, city, good, n);
+    for (const [good, n] of Object.entries(sweetSold)) igniteCheck(world, city, good, n, m);
     // 入らなかった火入れを覚える（大祭を逃したわけに出す。画面だけのテスト7回目の Sol）
-    if (city.ignite !== world.day) city.igniteFail = { day: world.day, why: igniteWhy(world, city) || '甘味を売らなかった' };
+    if (city.ignite !== world.day) city.igniteFail = { day: world.day, why: igniteWhy(world, city, {}, m) || '甘味を売らなかった' };
   }
   if (sold > 0) {
     world.stats.profit += profit;

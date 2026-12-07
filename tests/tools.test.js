@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as G from '../src/core/index.js';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
@@ -104,4 +108,55 @@ test('ブラウザが見つからなければ理由を出して終了する', as
   await assert.rejects(run(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(noBrowser), 'tools/drive/server.js']), {
     code: 1, stderr: /Chrome または Edge が見つからない/,
   });
+});
+
+test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果に家訓を出す', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const proof = (id) => join(dir, id + '.json');
+  const target = join(dir, 'run.json');
+  for (const id of ['s2', 's3']) {
+    const w = G.createWorld(id, { v3: true });
+    w.finished = { win: true, rank: 'A', day: 120 };
+    await writeFile(proof(id), G.serialize(w));
+  }
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', target])).stdout;
+  const start = (id, ...args) => cli('new', '--scenario', id, '--heirloom', '職人気質', ...args);
+  await assert.rejects(start('s2', '--cleared', proof('s3')), { stdout: /達成済みのシナリオかフリープレイだけ/ });
+  await assert.rejects(start('s2', '--cleared', proof('s2')), { stdout: /まだ解放されていない/ });
+  assert.match(await start('s2', '--cleared', proof('s2'), '--cleared', proof('s3')), /家訓: 職人気質/);
+  assert.match(await start('free', '--cleared', proof('s3')), /家訓: 職人気質/);
+  const w = G.createWorld('s2', { heirloom: 'shokunin' });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const st = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, st.x, st.y).ok);
+  w.finished = { win: true, rank: 'S', day: 100 };
+  w.player.silver = 5000;
+  await writeFile(target, G.serialize(w));
+  assert.match(await cli('status'), /家訓つき（記録は別）/);
+  assert.match(await cli('hire'), /才能なし/);
+  await assert.rejects(start('s2', '--cleared', target, '--cleared', proof('s3')), { stdout: /達成済みのシナリオかフリープレイだけ/ });
+});
+
+test('CLIの町と定期便と見積もりは火付け役の量を使う', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = join(dir, 'run.json');
+  const w = G.createWorld('s5', { v3: true });
+  const c = w.cities.saito;
+  const m = w.player.merchants[0];
+  m.city = c.id;
+  m.talent = 'igniter';
+  c.glucose = 200;
+  c.sweetHist = [1];
+  c.stock.honey = 20;
+  c.stock.rawsugar = 20;
+  const need = G.igniteNeed(c, 'honey', m);
+  m.cargo.honey = need;
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: c.id, sell: [{ good: 'honey', fire: true }] }, { city: 'satou' }], hold: true }).ok);
+  await writeFile(target, G.serialize(w));
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', target, '-m', String(m.id)])).stdout;
+  assert.match(await cli('city', c.id), new RegExp(`蜂蜜なら${need}個`));
+  assert.match(await cli('order'), new RegExp(`🔥火入れ${need}個以上`));
+  assert.match(await cli('quote', 'sell', 'honey', String(need), '--fire'), /この売りで火が入る/);
 });

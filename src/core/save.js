@@ -9,6 +9,8 @@ import { SAVE_VERSION, resolveScenario, savedAsV3 } from './world.js';
 import { generateDistrict, districtProduction, updateHousing } from './district.js';
 import { buildGrid, GRID_W, GRID_H } from './grid.js';
 import { linkPostHops } from './posts.js';
+import { HEIRLOOMS } from '../data/heirlooms.js';
+import { TALENTS } from '../data/talents.js';
 import { BALANCE } from '../data/balance.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
 
@@ -83,9 +85,23 @@ export function deserialize(json) {
   for (const e of data.edges) if (!record(e) || !Object.hasOwn(data.cities, e.a) || !Object.hasOwn(data.cities, e.b)) throw badShape();
   for (const m of data.player.merchants) {
     if (!record(m) || !record(m.cargo) || !record(m.cost) || !data.allowedTransports.includes(m.transport)) throw badShape();
+    if (m.talent != null && !Object.hasOwn(TALENTS, m.talent)) m.talent = null;
     if (m.travel) {
       if (!Object.hasOwn(data.cities, m.travel.to) || !Array.isArray(m.travel.tiles) || !Array.isArray(m.travel.steps)) throw badShape();
     } else if (!Object.hasOwn(data.cities, m.city)) throw badShape();
+  }
+  const pl = data.player;
+  if (pl.heirloom && (!Object.hasOwn(HEIRLOOMS, pl.heirloom) || (pl.heirloom === 'shokunin' && !pl.mods?.rawInputSell))) {
+    data.retiredHeirloom = pl.heirloom;
+    // 技術の補正は残す。銀・積荷・進行中の旅はそのまま。
+    const mods = (pl.mods ??= {});
+    for (const key of ['sell', 'hireCost', 'upkeep', 'startSilver', 'buildCost', 'safety', 'speed', 'spread', 'donateCost', 'cap', 'startBonus', 'dailyFee']) delete mods[key];
+    if (pl.heirloom === 'shokunin') {
+      mods.batchBonus = Math.max(0, (mods.batchBonus || 0) - 1);
+      if (!mods.batchBonus) delete mods.batchBonus;
+    }
+    if (pl.heirloom === 'kenkyaku') for (const m of pl.merchants) m.capMult = 1;
+    pl.heirloom = null;
   }
   const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data) });
   if (!sc?.cities) throw new Error(`不明なシナリオ: ${data.scenarioId}`);

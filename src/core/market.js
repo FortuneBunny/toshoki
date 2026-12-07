@@ -1,4 +1,5 @@
 // 価格の計算。価格は「在庫 ÷ 目標在庫」で決まり、1個売り買いするごとに動く。
+import { BUILDINGS } from '../data/buildings.js';
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { cityTier, dailyDemand } from './city.js';
@@ -33,21 +34,25 @@ export function cityWants(city, id) {
   return false;
 }
 
-export function spreadFor(world) {
+const workshopInputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recipes || []).flatMap((r) => Object.keys(r.in))));
+const workshopOutputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recipes || []).flatMap((r) => Object.keys(r.out))));
+
+export function spreadFor(world, sellCity) {
   const lv = world.player.repLevel || 0;
   const cut = Math.min(0.8, lv * B.repSpreadCut);
-  return B.spread * (1 - cut) * (world.player.mods?.spread ?? 1);
+  const outside = sellCity && (!sellCity.founded || sellCity.rivalPost);
+  return B.spread * (1 - cut) * (world.player.mods?.spread ?? 1) * (outside ? (world.player.mods?.outsideSellSpread ?? 1) : 1);
 }
 
 // qty > 0 は町から買う、qty < 0 は町へ売る。合計額（買いは支払い、売りは受け取り）を返す。
-export function quote(world, city, id, qty) {
-  const s = spreadFor(world);
+export function quote(world, city, id, qty, player = true) {
+  const s = spreadFor(world, qty < 0 && player ? city : null);
   const stock = city.stock[id] || 0;
   let total = 0;
   if (qty > 0) {
     for (let i = 0; i < qty; i++) total += midPrice(city, id, stock - i - 0.5) * (1 + s);
   } else {
-    const bonus = sellBonus(world, city, id);
+    const bonus = sellBonus(world, city, id, player);
     for (let i = 0; i < -qty; i++) total += midPrice(city, id, stock + i + 0.5) * (1 - s) * bonus;
   }
   return total;
@@ -62,9 +67,11 @@ export function unitSell(world, city, id) {
 }
 
 // 大口注文や祭りなどで売値に掛かる倍率
-export function sellBonus(world, city, id) {
+export function sellBonus(world, city, id, player = true) {
+  const mods = player ? world.player.mods : null;
   let m = 1;
-  if (city.rush > 0 && GOODS[id].kind === 'sweet') m *= 1.15;
-  m *= 1 + (world.player.mods?.sell || 0);
+  if (city.rush > 0 && GOODS[id].kind === 'sweet') m *= 1.15 * (mods?.rushSweetSell ?? 1);
+  if (mods?.rawInputSell && workshopInputs.has(id) && !workshopOutputs.has(id)) m *= mods.rawInputSell;
+  m *= 1 + (mods?.sell || 0);
   return m;
 }

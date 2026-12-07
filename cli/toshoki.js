@@ -9,6 +9,7 @@ import * as G from '../src/core/index.js';
 import { RULES } from '../src/data/help.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, SCENARIOS, SCENARIO_ORDER, HEIRLOOMS } = G;
+const heirloomRule = '家訓は達成済みのシナリオかフリープレイだけ。new --heirloom <家訓> --cleared <達成したセーブ> で選ぶ（--cleared は複数指定可）。家訓つきの結果は別に残る。';
 const heirloomList = () => Object.entries(HEIRLOOMS).map(([k, x]) => `  ${k}: ${G.heirloomText(k)}（${SCENARIOS[x.unlock].no}. ${SCENARIOS[x.unlock].title} を達成で解放）`).join('\n');
 
 // ---------- 表示の道具 ----------
@@ -59,6 +60,7 @@ function parseArgs(argv) {
     else if (a === '--force') opts.force = true;
     else if (a === '--hold') opts.hold = true;
     else if (a === '--fire') opts.fire = true;
+    else if (a === '--cleared') (opts.cleared ??= []).push(argv[++i]);
     else if (a.startsWith('--')) opts[a.slice(2)] = argv[++i];
     else if (a === '-m') opts.merchant = argv[++i];
     else pos.push(a);
@@ -81,7 +83,7 @@ function dwellingLine(world, c) {
 
 // ラッシュまでの目安: 糖度140以上と、その日の甘味の摂取（必要量に対する割合）70%以上の両方
 // まとめて届ける量の目安も出す（白糖7個が数日で切れ、摂取69%で止まった。31回目の Gemini）
-function rushGap(glucose, sweet, plan = null, line = 140, city = null) {
+function rushGap(glucose, sweet, plan = null, line = 140, city = null, merchant, world) {
   if (glucose === undefined) return 'ラッシュの目安は町を見ないと分からない';
   // ラッシュ中・クラッシュ中は、条件がそろっていても起きない（34回目の Sol: 「明日にもラッシュ」と出た）
   if (city?.rush > 0) return `ラッシュ中（あと${city.rush}日）`;
@@ -95,10 +97,10 @@ function rushGap(glucose, sweet, plan = null, line = 140, city = null) {
     const rl = line - G.BALANCE.rushRipeGap, rs = Math.round(G.BALANCE.rushRipeSweet * 100);
     if (g < rl) need.push(`糖度をあと${rl - g}（今${g}。食べ物を何種類も届ける）`);
     if (s < rs) need.push(`甘味の摂取をあと${rs - s}%（今${s}%）`);
-    if (need.length) return `熟すまで ${need.join('、')}。熟したら、火を入れて売る（trade ... --fire）と翌日にラッシュ（ふつうに売っても起きない）`;
+    if (need.length && !(city && G.rushRipe(world, city))) return `熟すまで ${need.join('、')}。熟したら、火を入れて売る（trade ... --fire）と翌日にラッシュ（ふつうに売っても起きない）`;
     const kinds = G.BALANCE.rushIgniteKinds ?? 2;
     const sw = city ? Object.keys(city.stock).filter((k) => GOODS[k]?.kind === 'sweet') : [];
-    return `🔥熟している。甘味をまとめて火を入れて売ると（trade ... --fire）火が入る${city ? `（${sw.length ? sw.slice(0, 3).map((k) => `${GOODS[k].name}なら${G.igniteNeed(city, k)}個`).join('・') : '町の画面の個数'}）` : ''}${kinds > 1 ? `。そのとき町に甘味が${kinds}種類以上要る` : ''}`;
+    return `🔥熟している。甘味をまとめて火を入れて売ると（trade ... --fire）火が入る${city ? `（${sw.length ? sw.slice(0, 3).map((k) => `${GOODS[k].name}なら${G.igniteNeed(city, k, merchant)}個`).join('・') : '町の画面の個数'}）` : ''}${kinds > 1 ? `。そのとき町に甘味が${kinds}種類以上要る` : ''}`;
   }
   if (g < line) need.push(`糖度をあと${line - g}（今${g}。食べ物を何種類も届ける）`);
   if (s < G.BALANCE.rushSweetLine * 100) need.push(`甘味の摂取をあと${Math.round(G.BALANCE.rushSweetLine * 100) - s}%（今${s}%＝今日の甘味の必要量のうち食べた割合。甘味を2種類以上まとめて届ける${plan?.length ? `。目安は ${plan.slice(0, 2).map((p) => `${GOODS[p.good].name} 1日約${Math.ceil(p.perDay)}個（20日ごとの便なら1回に約${Math.ceil(p.perDay * 20)}個。まとめて届けて火をつけるなら、ラッシュまでの約1週間もつ${Math.ceil(p.perDay * 7)}個以上）`).join(' ＋ ')}。届けた日だけでなく、毎日切らさないこと（ほかの甘味でもよい）` : ''}）`);
@@ -194,7 +196,8 @@ function pickMerchant(world, opts) {
 }
 
 // ---------- 画面 ----------
-function statusText(world) {
+function statusText(world, opts = {}) {
+  const merchant = opts.merchant ? G.getMerchant(world, opts.merchant) : world.player.merchants[0];
   const pl = world.player;
   const out = [];
   out.push(`■ ${world.scenario.no}. ${world.scenario.title}   ${G.dateString(world.day)}（${world.day}日目 / 期限 ${world.scenario.deadline}日）`);
@@ -219,11 +222,11 @@ function statusText(world) {
       const k = world.player.knowledge[c.id];
       const here = world.player.merchants.some((m) => m.city === c.id) || G.isVisited(world, c.id) || c.founded;
       const adv = here ? G.dietAdvice(world, c).slice(0, 3) : [];
-      out.push(`      ${c.name}: 糖度 ${here ? Math.round(c.glucose) : k?.glucose !== undefined ? `${Math.round(k.glucose)}（${world.day - k.day}日前）` : '?'}${def.type === 'rushes' ? `、${rushGap(here ? c.glucose : k?.glucose, (here ? c.sweetLevel : k?.sweetLevel) || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), here ? c : null)}` : ''}${here ? (() => { const why = G.growthBlocker(world, c); return why ? `。⚠ ${why}` : ''; })() : k?.blocker ? `。⚠ ${world.day - k.day}日前に見たとき: ${k.blocker}` : ''}${adv.length ? `。続けて届けると伸びる: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}（20日ごとの便なら1回に約${Math.ceil(a.perDay * 20)}個）`).join('、')}` : here ? '' : '（詳しくは商人を送って city で）'}`);
+      out.push(`      ${c.name}: 糖度 ${here ? Math.round(c.glucose) : k?.glucose !== undefined ? `${Math.round(k.glucose)}（${world.day - k.day}日前）` : '?'}${def.type === 'rushes' ? `、${rushGap(here ? c.glucose : k?.glucose, (here ? c.sweetLevel : k?.sweetLevel) || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), here ? c : null, merchant, world)}` : ''}${here ? (() => { const why = G.growthBlocker(world, c); return why ? `。⚠ ${why}` : ''; })() : k?.blocker ? `。⚠ ${world.day - k.day}日前に見たとき: ${k.blocker}` : ''}${adv.length ? `。続けて届けると伸びる: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}（20日ごとの便なら1回に約${Math.ceil(a.perDay * 20)}個）`).join('、')}` : here ? '' : '（詳しくは商人を送って city で）'}`);
     }
   });
   // 町を育てる次の一手（画面と同じ。画面だけのテスト4回目）
-  for (const x of G.goalHints(world)) if (x.plan) out.push(`  💡 ${world.cities[x.city].name}: ${x.plan}`);
+  for (const x of G.goalHints(world, merchant)) if (x.plan) out.push(`  💡 ${world.cities[x.city].name}: ${x.plan}`);
   out.push('商人:');
   // 定期便が直近10日に買値の上限で見送った品
   const skipped = (world.log || []).filter((e) => e.type === 'orderNote' && world.day - e.day <= 10 && /上限/.test(e.text));
@@ -269,6 +272,7 @@ function statusText(world) {
     const next = world.scenario.tutorial.find((t) => !t.done(world));
     if (next) out.push(`手引き: ${typeof next.text === "function" ? next.text(world) : next.text}`);
   }
+  if (world.finished && G.resultHeirloom(world)) out.push('家訓つき（記録は別）');
   if (world.finished) out.push(world.finished.win ? `🏆 達成！ランク ${world.finished.rank}（${world.finished.day}日目）` : `期限切れ（ランク C）`);
   return out.join('\n');
 }
@@ -340,7 +344,7 @@ function pricesText(world) {
   ].join('\n');
 }
 
-function cityText(world, id) {
+function cityText(world, id, merchant) {
   const c = world.cities[id];
   if (!c) throw new Error(`不明な町: ${id}`);
   const k = world.player.knowledge[id];
@@ -350,10 +354,10 @@ function cityText(world, id) {
   if (here) {
     const tierIdx = G.cityTier(c);
     const nextPop = G.BALANCE.tierPops[tierIdx + 1];
-    out.push(`糖度 ${Math.round(c.glucose)}（目標値 ${Math.round(c.glucoseTarget)}）  1日の人口増加率 ${(G.growthPerDay(c) * 100).toFixed(2)}%${nextPop ? `  次の段階まで 人口 ${nextPop}${G.growthPerDay(c) > 0 && !(G.growthBlocker(world, c) || '').startsWith('家') ? `（このペースなら あと約${Math.ceil(Math.log(nextPop / c.pop) / Math.log(1 + G.growthPerDay(c)))}日）` : G.growthBlocker(world, c) ? '（今は止まっている。下の「伸びを止めているもの」を見る）' : ''}` : ''}`);
+    out.push(`糖度 ${Math.round(c.glucose)}（目標値 ${Math.round(c.glucoseTarget)}）  1日の人口増加率 ${(G.growthPerDay(c, world) * 100).toFixed(2)}%${nextPop ? `  次の段階まで 人口 ${nextPop}${G.growthPerDay(c, world) > 0 && !(G.growthBlocker(world, c) || '').startsWith('家') ? `（このペースなら あと約${Math.ceil(Math.log(nextPop / c.pop) / Math.log(1 + G.growthPerDay(c, world)))}日）` : G.growthBlocker(world, c) ? '（今は止まっている。下の「伸びを止めているもの」を見る）' : ''}` : ''}`);
     const why = G.growthBlocker(world, c);
     if (why) out.push(`伸びを止めているもの: ${why}`);
-    const look = G.cityOutlook(world, c);
+    const look = G.cityOutlook(world, c, merchant);
     if (look.length) out.push(`これから: ${look.map((o) => o.text).join(' / ')}`);
     out.push(`糖度の目安: 40未満=飢え（人口減） 40〜110=安定（成長） 110〜140=活況（急成長） ${G.BALANCE.rushIgnite ? `${G.rushLineOf(world) - G.BALANCE.rushRipeGap}以上で甘味を食べていると熟し、甘味をまとめて売るとシュガーラッシュ` : `${G.rushLineOf(world)}以上で甘味を大量に食べるとシュガーラッシュ`} → その後クラッシュ`);
     const diet = Object.entries(c.diet || {}).sort((a, b) => b[1] - a[1]);
@@ -362,7 +366,7 @@ function cityText(world, id) {
     if (refuse.length) out.push(`この町が買い取らない品: ${refuse.map((g) => GOODS[g].name).join('・')}（町が育つと買い取るものもある${G.knownShifts(world).some((x) => x.fair === id && !G.fairClosed(world, x)) ? '。隊商市の期間は、市が白糖を買う' : ''}）`);
     if (diet.length) out.push(`食卓（糖度への寄与）: ${diet.map(([g, v]) => `${GOODS[g].name} +${Math.round(v * 100)}`).join(' / ')}`);
     const missingFood = world.scenario.goods.filter((g) => GOODS[g].kind === 'food' && G.dailyDemand(c, g, false) > 0 && !(c.diet?.[g] > 0.02));
-    out.push(`シュガーラッシュまで: ${rushGap(c.glucose, c.sweetLevel || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), c)}`);
+    out.push(`シュガーラッシュまで: ${rushGap(c.glucose, c.sweetLevel || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), c, merchant, world)}`);
     out.push(`※ 1種類の食べ物で上げられる糖度は50まで、甘味は1種類45まで。種類を増やすほど糖度が上がる。${missingFood.length ? `今足りない食べ物: ${missingFood.map((g) => GOODS[g].name).join('、')}` : ''}`);
     const adv = G.dietAdvice(world, c).slice(0, 6);
     if (adv.length) out.push(`伸びしろ（1日あたりの目安量で、糖度がどれだけ上がるか）: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}`).join(' / ')}`);
@@ -635,7 +639,8 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
   order alt clear [予約の番号]          臨時の便の予約を消す（番号は order list。省くと全部）。期間が重なる予約を足すと、前の予約は置き換わる
   shifts                               予告された売り場の交代（安くなる町と、隊商市の立つ町・期間）
   order clear | order resume
-  heirlooms                            家訓の一覧（利点と代償、解放の条件）。new --heirloom <家訓> で1つだけ持っていける
+  heirlooms                            家訓の一覧（利点と代償、解放の条件）
+                                       ${heirloomRule}
 
 --json を付けると結果を JSON で出す。
 町は id でも日本語の名前でも指定できる。商人が複数いても、place・expand・civic・donate・port・branch は今いる町が1つなら自動で選ぶ（--at <町> でも指定できる）。
@@ -659,9 +664,9 @@ function run(world, cmd, pos, opts) {
     return r;
   };
   // 町のないシナリオで始める前は、一族を選ぶ・交易所を置く・見るだけのコマンドしか使えない
-  if (world.setup && !['status', 'families', 'family', 'sites', 'found', 'wild', 'look', 'overview', 'goals', 'help', 'rules', 'save', 'techs'].includes(cmd)) throw new Error(`まだ始まっていない。${G.setupStage(world) === 'family' ? 'families → family <id> で一族を選ぶ' : 'sites → found <x,y> confirm で最初の交易所を置く'}`);
+  if (world.setup && !['status', 'families', 'family', 'sites', 'found', 'wild', 'look', 'overview', 'goals', 'help', 'rules', 'save', 'techs', 'heirlooms', 'inherit'].includes(cmd)) throw new Error(`まだ始まっていない。${G.setupStage(world) === 'family' ? 'families → family <id> で一族を選ぶ' : 'sites → found <x,y> confirm で最初の交易所を置く'}`);
   switch (cmd) {
-    case 'status': out.push(statusText(world)); break;
+    case 'status': out.push(statusText(world, opts)); break;
     case 'shifts': {
       const list = G.knownShifts(world);
       if (G.fairRound(world)) out.push(`🎪${G.fairRound(world).text}`);
@@ -722,7 +727,11 @@ function run(world, cmd, pos, opts) {
       break;
     }
     case 'prices': out.push(pricesText(world)); break;
-    case 'city': out.push(cityText(world, pos[0] || pickMerchant(world, opts).city)); break;
+    case 'city': {
+      const m = opts.merchant || !pos[0] ? pickMerchant(world, opts) : world.player.merchants[0];
+      out.push(cityText(world, pos[0] || m.city, m));
+      break;
+    }
     case 'map': out.push(mapText(world)); break;
     case 'overview': out.push(overviewText(world)); break;
     case 'look': {
@@ -872,6 +881,10 @@ function run(world, cmd, pos, opts) {
       }
       out.push(`合計 ${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)} 銀 → 取引後の銀 ${Math.floor(world.player.silver + pv.silverDelta)}  積載 ${pv.cargoAfter}/${G.cargoCap(m)}`);
       if (!pv.ok) out.push('✖ ' + pv.errors.join(' / '));
+      if (pv.ok && opts.fire) {
+        const why = G.previewIgnite(world, m, pv.rows);
+        out.push(why ? `🔥火入れ: ${why}` : '🔥この売りで火が入る（翌日シュガーラッシュ）');
+      }
       out.push('※ これは見積もり。確定するには quote を trade に替えて同じ内容を打つ。');
       break;
     }
@@ -889,7 +902,7 @@ function run(world, cmd, pos, opts) {
         if (avg > first * 1.4) out.push(`⚠ ${gname(l.good)}はまとめて買うと値上がりする（1個目 ${fmt(first)} → 平均 ${fmt(avg)}）。少なめに買うか quote で確かめよう`);
       }
       const r = after(G.trade(world, m.id, lines, { ignite: !!opts.fire }));
-      if (opts.fire) { const c = world.cities[m.city]; out.push(c.ignite === world.day ? `🔥${c.name}に火が入った。明日シュガーラッシュが始まる` : `火は入らなかった（${c.igniteFail?.why || G.igniteWhy(world, c) || '甘味を売らなかった'}）`); }
+      if (opts.fire) { const c = world.cities[m.city]; out.push(c.ignite === world.day ? `🔥${c.name}に火が入った。明日シュガーラッシュが始まる` : `火は入らなかった（${c.igniteFail?.why || G.igniteWhy(world, c, {}, m) || '甘味を売らなかった'}）`); }
       for (const row of r.rows) out.push(`  ${row.qty > 0 ? '買' : '売'} ${gname(row.good)} ×${Math.abs(row.qty)}  ${row.total > 0 ? '+' : ''}${fmt(row.total)} 銀${row.capped ? `（${row.capped}個のうち、買い取りの上限で${Math.abs(row.qty)}個だけ）` : ''}`);
       out.push(`銀 ${Math.floor(world.player.silver)}（${r.silverDelta >= 0 ? '+' : ''}${fmt(r.silverDelta)}）  積載 ${G.cargoUsed(m)}/${G.cargoCap(m)}`);
       for (const f of r.fx) {
@@ -949,7 +962,7 @@ function run(world, cmd, pos, opts) {
         const hereAt = opts.at || (opts.merchant ? pickMerchant(world, opts).city : world.player.merchants.find((x) => !x.travel)?.city);
         if (hereAt && !G.hasPresence(world, hereAt)) out.push(`⚠ ${world.cities[hereAt].name}では今は雇えない（商人がいるか、定期便が回っている町で雇える）`);
         out.push(`商人を雇うと ${cost} 銀（銀 ${Math.floor(world.player.silver)} → ${Math.floor(world.player.silver - cost)}）。上限 ${G.merchantCap(world)} 人。候補:`);
-        cands.forEach((c, i) => out.push(`  ${i + 1}. ${c.name}【${G.TALENTS[c.talent].name}】${G.TALENTS[c.talent].text}`));
+        cands.forEach((c, i) => out.push(`  ${i + 1}. ${c.name}【${G.TALENTS[c.talent]?.name || '才能なし'}】${G.TALENTS[c.talent]?.text || ''}`));
         out.push('確定するには: hire <候補の番号> confirm（例: hire 2 confirm。番号を省くと1番）');
         break;
       }
@@ -1055,7 +1068,7 @@ function run(world, cmd, pos, opts) {
           out.push(`#${x.id} ${x.name}: ${x.order.paused ? '（停止中）' : ''}${days}日で損益 ${Math.round(x.order.profit || 0)}銀（1日あたり ${fmt((x.order.profit || 0) / days)}）`);
           for (const a of x.order.alts || []) out.push(`    臨時の便#${a.id} ${a.from}〜${a.until}日目${x.order.altOn === a.id ? '（今はこちらを回っている）' : ''}: ${a.stops.map((s) => world.cities[s.city].name).join(' → ')}（消すなら order alt clear ${a.id} -m ${x.id}）`);
           for (const w of G.orderShiftWarnings(world, x)) out.push(`    ${w.covered ? "✔" : "⚠"} ${w.text}`);
-          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city}): ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
+          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city}): ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
         }
         break;
       }
@@ -1138,7 +1151,7 @@ function run(world, cmd, pos, opts) {
       break;
     }
     case 'heirlooms': case 'inherit': {
-      out.push('■ 家訓（シナリオを達成すると解放。新しいシナリオを始めるとき --heirloom <名前> で1つだけ持っていける）');
+      out.push('■ 家訓', heirloomRule);
       out.push(heirloomList());
       out.push(world.player.heirloom ? `今の家訓: ${G.heirloomText(world.player.heirloom)}` : '今は家訓なし');
       break;
@@ -1248,9 +1261,9 @@ function run(world, cmd, pos, opts) {
   if (ev.length) out.push(...ev.map(eventLine));
   if (world.finished && !world.endShown) {
     world.endShown = true;
-    const unlocked = world.finished.win ? G.heirloomFor(world.scenarioId) : null;
+    const unlocked = world.finished.win && !G.resultHeirloom(world) ? G.heirloomFor(world.scenarioId) : null;
     const next = SCENARIO_ORDER[SCENARIO_ORDER.indexOf(world.scenarioId) + 1];
-    out.push('', statusText(world), unlocked ? `\n🏯 家訓「${G.heirloomText(unlocked)}」を解放した。` : '', world.finished.win && next ? `次のシナリオ: node cli/toshoki.js new --scenario ${next} --save save-${next}.json [--heirloom <家訓>]（解放した家訓から1つだけ。一覧は heirlooms）` : '');
+    out.push('', statusText(world, opts), unlocked ? `\n🏯 家訓「${G.heirloomText(unlocked)}」を解放した。` : '', world.finished.win && next ? `次のシナリオ: node cli/toshoki.js new --scenario ${next} --save save-${next}.json` : '');
   }
   res.text = out.join('\n');
   return res;
@@ -1274,25 +1287,38 @@ function main(argv) {
   const log = (entry) => { if (opts.save) appendFileSync(`${opts.save}.log.jsonl`, JSON.stringify(entry) + '\n'); };
   try {
     if (cmd === 'help') return print(rest[0] === 'rules' ? RULES : HELP, opts);
-    if ((cmd === 'heirlooms' || cmd === 'inherit') && !opts.save) return print(heirloomList(), opts);
+    if ((cmd === 'heirlooms' || cmd === 'inherit') && !opts.save) return print(`${heirloomRule}\n${heirloomList()}`, opts);
     if (cmd === 'scenarios') return print([...SCENARIO_ORDER.map((id) => `${id}: ${SCENARIOS[id].no}. ${SCENARIOS[id].title}（期限 ${SCENARIOS[id].deadline}日）`), 'free: フリープレイ（--seed ごとに地図が変わる）'].join('\n'), opts);
     if (cmd === 'new') {
       const sc = opts.scenario || 's1';
       let hk = opts.heirloom || (opts.heirlooms || '').split(',').filter(Boolean)[0] || null;
       // 家訓は日本語の名前でもよい
-      if (hk && !HEIRLOOMS[hk]) { const found = Object.entries(HEIRLOOMS).find(([, v]) => v.name === hk); if (found) hk = found[0]; }
-      if (hk && !HEIRLOOMS[hk]) throw new Error(`不明な家訓: ${hk}\n${heirloomList()}`);
+      if (hk && !Object.hasOwn(HEIRLOOMS, hk)) { const found = Object.entries(HEIRLOOMS).find(([, v]) => v.name === hk); if (found) hk = found[0]; }
+      if (hk && !Object.hasOwn(HEIRLOOMS, hk)) throw new Error(`不明な家訓: ${hk}\n${heirloomList()}`);
+      if (hk) {
+        const cleared = {};
+        const unlocked = [];
+        for (const path of opts.cleared || []) {
+          const prior = load(path);
+          if (!prior.finished?.win || G.resultHeirloom(prior)) continue;
+          cleared[prior.scenarioId] = prior.finished.rank;
+          const key = G.heirloomFor(prior.scenarioId);
+          if (key) unlocked.push(key);
+        }
+        if (sc !== 'free' && !cleared[sc]) throw new Error('家訓は達成済みのシナリオかフリープレイだけ（--cleared <達成したセーブ>）');
+        if (!G.selectableHeirlooms(sc, { cleared, unlocked }).includes(hk)) throw new Error('この家訓はまだ解放されていない（--cleared <解放したシナリオの達成セーブ>）');
+      }
       const world = G.createWorld(sc, { seed: opts.seed || 1, heirloom: hk });
       const ev = G.drainEvents(world);
       writeFileSync(opts.save, G.serialize(world));
-      log({ t: Date.now(), cmd: 'new', args: rest, scenario: sc, seed: opts.seed || 1 });
-      return print([`■ ${world.scenario.no}. ${world.scenario.title}`, ...ev.map((e) => e.text), '', statusText(world), '', 'help でコマンド一覧、help rules でルール。'].join('\n'), opts);
+      log({ t: Date.now(), cmd: 'new', args: rest, scenario: sc, seed: opts.seed || 1, heirloom: hk });
+      return print([`■ ${world.scenario.no}. ${world.scenario.title}`, ...ev.map((e) => e.text), '', statusText(world, opts), '', 'help でコマンド一覧、help rules でルール。'].join('\n'), opts);
     }
     const world = load(opts.save);
     const before = { day: world.day, silver: world.player.silver };
     const res = run(world, cmd, rest, opts);
     writeFileSync(opts.save, G.serialize(world));
-    log({ t: Date.now(), cmd, args: rest, m: opts.merchant, day0: before.day, day: world.day, silver0: Math.round(before.silver), silver: Math.round(world.player.silver), ok: true, finished: world.finished });
+    log({ t: Date.now(), cmd, args: rest, m: opts.merchant, day0: before.day, day: world.day, silver0: Math.round(before.silver), silver: Math.round(world.player.silver), ok: true, finished: world.finished, heirloom: G.resultHeirloom(world) });
     return print(res.text, opts, { day: world.day, silver: Math.round(world.player.silver), finished: world.finished });
   } catch (e) {
     log({ t: Date.now(), cmd, args: rest, ok: false, error: e.message });
