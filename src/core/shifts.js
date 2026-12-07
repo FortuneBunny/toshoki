@@ -223,7 +223,7 @@ export function fairPrice(world, x) {
   c.fairDemand = { ...(c.fairDemand || {}), [x.good]: sc.fair.demand };
   c.priceMods = { ...(c.priceMods || {}), [x.good]: (c.priceMods?.[x.good] ?? 1) * sc.fair.price };
   c.stock[x.good] = sc.fair.demand * B.targetStockDays * (sc.fair.stock ?? 0);
-  const r = { one: quote(world, c, x.good, -1), ten: quote(world, c, x.good, -n) / n, n, now: false };
+  const r = { one: quote(world, c, x.good, -1, true, true), ten: quote(world, c, x.good, -n, true, true) / n, n, now: false };
   c.fairPriceMax = keep.cap; c.fairDemand = keep.fd; c.priceMods = keep.pm; c.stock[x.good] = keep.st;
   return r;
 }

@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
+import { portMarketSale } from '../src/core/markets.js';
 import { RULES } from '../src/data/help.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 
@@ -29,6 +30,14 @@ function table(headers, rows, rightCols = []) {
 const fmt = (n, d = 1) => (n === undefined || n === null || Number.isNaN(n) ? '-' : Number(n).toFixed(d));
 const silver = (n) => `${Math.floor(n)} 銀`;
 const gname = (id) => `${GOODS[id].name}(${id})`;
+const scenarioWorkshops = (world) => (world.scenario.buildings || []).filter((b) => BUILDINGS[b]?.recipes && G.recipeList(world, b).length);
+
+function firestarterText(world, city) {
+  if (!G.BALANCE.rushIgnite || !world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) return '';
+  const m = world.player.merchants.find((x) => x.talent === 'igniter' &&
+    ((!x.travel && x.city === city.id) || x.order?.stops.some((s) => s.city === city.id) || G.baseStops(x.order).some((s) => s.city === city.id)));
+  return m ? `火付け役なら、${G.igniteNeedText(world, city, m)}` : '';
+}
 
 // 定期便の売却はまとめて1行にする（大事な通知が埋もれないように）
 function compactEvents(events) {
@@ -207,7 +216,7 @@ function statusText(world, opts = {}) {
   if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${180 - (world.day % 180)}日。夏は東へ、冬は西へ追い風）`);
   const sc = world.scenario;
   out.push(`ランクの基準: S=${Math.floor(sc.deadline * (sc.rankS ?? 0.55))}日以内 / A=${Math.floor(sc.deadline * 0.75)}日以内 / B=期限内`);
-  out.push(`このシナリオ: 輸送手段 ${world.allowedTransports.map((t) => TRANSPORTS[t].name).join('・')} / 商人は最大${G.merchantCap(world)}人${G.branchesAllowed(world) ? '（商館で1人ずつ増やせる）' : ''} / 工房 ${(sc.buildings || []).filter((b) => BUILDINGS[b]?.recipes).map((b) => BUILDINGS[b].name).join('・') || 'なし'}${(sc.buildings || []).includes('road') ? ' / 道の整備あり' : ''}（費用は shop）`);
+  out.push(`このシナリオ: 輸送手段 ${world.allowedTransports.map((t) => TRANSPORTS[t].name).join('・')} / 商人は最大${G.merchantCap(world)}人${G.branchesAllowed(world) ? '（商館で1人ずつ増やせる）' : ''} / 工房 ${scenarioWorkshops(world).map((b) => BUILDINGS[b].name).join('・') || 'なし'}${(sc.buildings || []).includes('road') ? ' / 道の整備あり' : ''}（費用は shop）`);
   out.push(`使える建設: 区画の施設 ${G.districtEnabled(world) ? 'あり' : 'なし'} / 道を敷く ${G.pathsAllowed(world) ? `${G.pathsAllowed(world)}本まで` : 'なし'} / 交易所 ${G.postsAllowed(world) ? `${G.postsAllowed(world)}つまで` : 'なし'} / 技術 ${G.techList(world).length ? G.techList(world).map((t) => t.name).join('・') : 'なし'}`);
   // 町のないシナリオで、まだ始めていない
   if (world.setup) {
@@ -296,7 +305,7 @@ function marketText(world, m) {
     const stock = Math.floor(city.stock[id] || 0);
     const have = m.cargo[id] || 0;
     const buy = stock > 0 ? G.unitBuy(world, city, id) : null;
-    const sell = wants ? G.unitSell(world, city, id) : null;
+    const sell = wants ? G.unitSell(world, city, id, m) : null;
     const hist = world.player.knowledge[city.id]?.history?.[id] || [];
     const trend = hist.length >= 2 ? spark(hist.map((h) => h[1])) : '';
     let all = '';
@@ -310,7 +319,7 @@ function marketText(world, m) {
   const t = TRANSPORTS[m.transport];
   return [
     `■ ${city.name}の市場（${G.tierName(G.cityTier(city))}、人口 ${Math.floor(city.pop)}、糖度 ${Math.round(city.glucose)}${city.rush ? '、🍬ラッシュ中' : ''}${city.crash ? '、💥クラッシュ中' : ''}）  ${m.name} 積載 ${G.cargoUsed(m)}/${G.cargoCap(m)}  銀 ${Math.floor(world.player.silver)}`,
-    ...[outsideFeeText(world, city)].filter(Boolean),
+    ...[outsideFeeText(world, city), firestarterText(world, city)].filter(Boolean),
     table(['品物', '積荷(仕入値)', '売値(あなたが売る)', '全部売ると(損益)', '買値(あなたが買う)', '町の在庫', '1日の消費', '基準', '相場の推移'], rows, [2, 3, 4, 5, 6, 7]),
     '※ 売値・買値は1個目の値段。たくさん売るほど売値は下がり、たくさん買うほど買値は上がる。買うときの合計は quote で確認できる。',
   ].join('\n');
@@ -341,7 +350,7 @@ function pricesText(world) {
   return [
     '■ 知っている相場（中値。手数料抜き。×=その町では買い取らない）',
     table(['町', '情報', ...ids.map((id) => GOODS[id].name)], rows, ids.map((_, i) => i + 2)),
-    '※ 一度訪れた町は、いつでも今の相場が分かる（未訪問の町は噂で聞いた値だけ）。読むのは、着くまでに町がどう変わるか（town で糖度の流れを見る）。',
+    '※ 一度訪れた町は、いつでも今の相場が分かる（未訪問の町は噂で聞いた値だけ）。読むのは、着くまでに町がどう変わるか（city で糖度の流れを見る）。',
     `作っている町（産地）: ${ids.filter((g) => Object.values(world.cities).some((c) => (c.produces?.[g] || 0) > 0.3)).map((g) => `${GOODS[g].name}=${Object.values(world.cities).filter((c) => (c.produces?.[g] || 0) > 0.3).map((c) => c.name).join('・')}`).join('  ')}`,
   ].join('\n');
 }
@@ -369,6 +378,8 @@ function cityText(world, id, merchant) {
     if (diet.length) out.push(`食卓（糖度への寄与）: ${diet.map(([g, v]) => `${GOODS[g].name} +${Math.round(v * 100)}`).join(' / ')}`);
     const missingFood = world.scenario.goods.filter((g) => GOODS[g].kind === 'food' && G.dailyDemand(c, g, false) > 0 && !(c.diet?.[g] > 0.02));
     out.push(`シュガーラッシュまで: ${rushGap(c.glucose, c.sweetLevel || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), c, merchant, world)}`);
+    const firestarter = firestarterText(world, c);
+    if (firestarter) out.push(firestarter);
     out.push(`※ 1種類の食べ物で上げられる糖度は50まで、甘味は1種類45まで。種類を増やすほど糖度が上がる。${missingFood.length ? `今足りない食べ物: ${missingFood.map((g) => GOODS[g].name).join('、')}` : ''}`);
     const adv = G.dietAdvice(world, c).slice(0, 6);
     if (adv.length) out.push(`伸びしろ（1日あたりの目安量で、糖度がどれだけ上がるか）: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}`).join(' / ')}`);
@@ -615,7 +626,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
   expand [confirm]                     市場の圏を1マス広げる（置ける場所が増える）。自分の交易所では格上げ（交易所→市場→大市場）
   civic <種類> [座標] [confirm]        需要施設を建てる（teahouse 茶館 / temple 寺院 / academy 学問所 / palace 宮殿）
   branch [confirm]                     今いる町に商館を開く（雇える商人 +1、その町の倉庫と相場。2つ目からは倍々に高い）
-  settle <交易所> [-m 番号] [confirm]  町以上の町から開拓団（60人）を連れ出し、自分の交易所へ運ぶ（着いたら go で連れていく）
+  settle <交易所> [-m 番号] [confirm]  町以上の町から開拓団（60人）を連れ出し、travel で自分の交易所へ運ぶ
   donate [confirm]                     今いる町に寄進する（費用は人口に比例。90日間、成長が早まる）
   order add "<町> sell:品@最低値 keep:品*残す数 buy:品*数@上限値 unload:品 load:品" "<町> ..." [--guards n]
                                        定期便を設定（停泊地を2つ以上）。例:
@@ -751,7 +762,7 @@ function run(world, cmd, pos, opts) {
     case 'path': {
       const [a, b, kind] = [cityArg(world, pos[0]), cityArg(world, pos[1]), pos[2]];
       if (!world.cities[a] || !world.cities[b] || !G.PATH_KINDS[kind]) throw new Error('path <町> <町> trail|road|canal [confirm]');
-      const why = G.pathCheck(world, kind);
+      const why = G.pathCheck(world, kind, a, b);
       if (why) throw new Error(why);
       const plan = G.planPath(world, a, b, kind);
       if (!plan) throw new Error('その2つの町は結べない（山や海を越えられない）');
@@ -879,10 +890,11 @@ function run(world, cmd, pos, opts) {
       if (!pv.rows.length) out.push('取引する数量が0（all は「積載の空き・在庫・手持ちの銀」の一番少ない所で止まる。どれかが足りない）');
       for (const r of pv.rows) {
         // 1個目と最後の1個の値段（まとめて買うほど値上がり、売るほど値下がりする）
-        const first = Math.abs(G.quote(world, city, r.good, r.qty > 0 ? 1 : -1));
+        const atPortMarket = r.qty < 0 && portMarketSale(world, m, city, r.good);
+        const first = Math.abs(G.quote(world, city, r.good, r.qty > 0 ? 1 : -1, true, atPortMarket));
         const n = Math.abs(r.qty);
-        const last = n > 1 ? Math.abs(G.quote(world, city, r.good, r.qty) - G.quote(world, city, r.good, r.qty > 0 ? r.qty - 1 : r.qty + 1)) : first;
-        const effect = r.qty < 0 ? sellHeirloomText(world, city, r.good) : '';
+        const last = n > 1 ? Math.abs(G.quote(world, city, r.good, r.qty, true, atPortMarket) - G.quote(world, city, r.good, r.qty > 0 ? r.qty - 1 : r.qty + 1, true, atPortMarket)) : first;
+        const effect = r.qty < 0 ? sellHeirloomText(world, city, r.good, m) : '';
         out.push(`  ${r.qty > 0 ? '買' : '売'} ${gname(r.good)} ×${n}  ${r.total > 0 ? '+' : ''}${fmt(r.total)} 銀（1個あたり ${fmt(Math.abs(r.total / r.qty))}。1個目 ${fmt(first)} → 最後の1個 ${fmt(last)}）${effect ? ` ${effect}` : ''}`);
       }
       out.push(`合計 ${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)} 銀 → 取引後の銀 ${Math.floor(world.player.silver + pv.silverDelta)}  積載 ${pv.cargoAfter}/${G.cargoCap(m)}`);
@@ -1013,6 +1025,7 @@ function run(world, cmd, pos, opts) {
       if (!world.cities[m.city]) throw new Error(`不明な町: ${m.city}`);
       const b = BUILDINGS[pos[0]];
       if (!b?.recipes) throw new Error('種類を指定（費用は shop）');
+      if (!scenarioWorkshops(world).includes(pos[0])) throw new Error('このシナリオでは建てられない');
       if (pos[1] !== 'confirm') { out.push(`${b.name}: ${G.buildCost(world, pos[0])}銀、維持費 ${b.upkeep}/日。確定するには: build ${pos[0]} confirm`); break; }
       out.push(`建てた（工房 #${after(G.build(world, m.city, pos[0])).building}）`);
       break;
@@ -1142,11 +1155,18 @@ function run(world, cmd, pos, opts) {
       out.push(`商人を雇う（hire confirm [--at 町]）: ${pl.merchants.length >= max ? `上限（${max}人）に達している` : `次は ${G.hireCost(world)} 銀（150×今の人数${pl.mods?.hireCost ? `×${pl.mods.hireCost}（家訓）` : ''}。雇うほど高くなる）。商人が滞在している町か、定期便が回っている町で雇える。今の上限は${max}人${G.branchesAllowed(world) ? '（商館を開くと1人ずつ増える）' : ''}。給金は1人1日${G.BALANCE.merchantWage}銀`}`);
       out.push('輸送手段（transport <種類> confirm。今のものは半額で下取り）:');
       for (const [k, t] of Object.entries(TRANSPORTS)) {
-        if (!world.allowedTransports.includes(k)) { out.push(`  ${t.name}(${k}): このシナリオでは使えない`); continue; }
+        const allowed = world.allowedTransports.includes(k);
+        const unlock = (sc.unlocks || []).find((u) => u.transports?.includes(k));
+        const tech = k === 'carrack' ? G.techList(world).find((x) => x.id === k) : null;
+        if (!allowed && !unlock && !tech) { out.push(`  ${t.name}(${k}): このシナリオでは使えない`); continue; }
         const where = Object.values(world.cities).filter((c) => G.canBuyTransportAt(world, c, k)).map((c) => c.name);
-        out.push(`  ${t.name}(${k}): ${t.cost}銀  積載${t.cap}  速さ${t.speed}  維持費${t.upkeep}/日  通れる道: ${t.modes.map((x) => G.ROUTE_KINDS[x].name).join('・')}  買える町: ${t.cost ? where.join('、') || 'なし' : '（最初から持っている）'}`);
+        const conditions = (t.buyAt.tags || []).map((tag) => ({ port: '港のある町', desert: '砂漠の町' })[tag] || tag);
+        if (t.buyAt.tier) conditions.push(`「${G.tierName(t.buyAt.tier)}」以上`);
+        if (!allowed && unlock) conditions.push(`${unlock.day}日目に解放`);
+        if (!allowed && tech) conditions.push(`${tech.from}日目から技術「${tech.name}」を取得（tech ${k} confirm）`);
+        out.push(`  ${t.name}(${k}): ${t.cost}銀  積載${t.cap}  速さ${t.speed}  維持費${t.upkeep}/日  通れる道: ${t.modes.map((x) => G.ROUTE_KINDS[x].name).join('・')}  買える町: ${t.cost ? where.join('、') || '今はなし' : '（最初から持っている）'}${t.cost && conditions.length ? `（条件: ${conditions.join('、')}）` : ''}`);
       }
-      const bs = (sc.buildings || []).filter((b) => BUILDINGS[b]?.recipes);
+      const bs = scenarioWorkshops(world);
       out.push(`工房（build <種類> confirm [--at 町]）: ${bs.length ? '同じ種類は1つの町に1つまで。倉庫が付く。材料は倉庫から使い、足りなければ市場で自動仕入れ（基準価格の1.5倍まで、手元の銀20は残す）' : 'このシナリオでは建てられない'}`);
       for (const b of bs) out.push(`  ${BUILDINGS[b].name}(${b}): ${G.buildCost(world, b)}銀  維持費${BUILDINGS[b].upkeep}/日  1日${BUILDINGS[b].batches}回  ${G.recipeList(world, b).map((r) => G.recipeLine(r)).join(' / ')}${G.neededTech(world, 'buildings', b) ? `  ✖ 要: 技術「${G.neededTech(world, 'buildings', b)}」` : ''}`);
       out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? `小道を街道にする。距離×${BUILDINGS.road.costPerLength}銀` : 'このシナリオではできない'}`);

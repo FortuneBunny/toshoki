@@ -175,4 +175,84 @@ test('CLIの町と定期便と見積もりは火付け役の量を使う', async
   assert.match(await cli('city', c.id), new RegExp(`蜂蜜なら${need}個`));
   assert.match(await cli('order'), new RegExp(`🔥火入れ${need}個以上`));
   assert.match(await cli('quote', 'sell', 'honey', String(need), '--fire'), /この売りで火が入る/);
+  assert.match(await cli('market'), /火付け役なら、火入れに要るもの:/);
+  assert.match(await cli('city', c.id), new RegExp(`火付け役なら、火入れに要るもの: .*蜂蜜${need}個`));
+
+  const other = w.player.merchants[1];
+  other.city = c.id;
+  m.city = 'satou';
+  G.observe(w, c.id);
+  await writeFile(target, G.serialize(w));
+  const market = (await run(process.execPath, ['cli/toshoki.js', 'market', '--save', target, '-m', String(other.id)])).stdout;
+  assert.match(market, new RegExp(`火付け役なら、火入れに要るもの: .*蜂蜜${need}個`));
+});
+
+test('CLIの店は輸送手段の条件とレシピのある工房を案内する', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = join(dir, 'run.json');
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', target])).stdout;
+  const start = async (id, v3 = false) => {
+    const w = G.createWorld(id, { seed: 42, v3 });
+    if (w.setup) {
+      if (w.setup.stage === 'family') assert.ok(G.chooseFamily(w, G.familyList(w)[0].id).ok);
+      const st = G.foundSites(w, 1)[0];
+      assert.ok(G.foundPost(w, st.x, st.y).ok);
+    }
+    await writeFile(target, G.serialize(w));
+    return w;
+  };
+  await start('s2');
+  assert.match(await cli('shop'), /ラクダ\(camel\).*砂漠/);
+  const coastal = await start('s6');
+  assert.match(await cli('shop'), /大型帆船\(carrack\).*港.*都市/);
+  coastal.cities.byakudan.pop = G.BALANCE.tierPops[G.TRANSPORTS.carrack.buyAt.tier];
+  await writeFile(target, G.serialize(coastal));
+  assert.match(await cli('shop'), /大型帆船\(carrack\).*買える町: 白檀港/);
+  const continent = await start('s8');
+  const shop = await cli('shop');
+  assert.match(shop, /大型帆船\(carrack\).*港.*都市.*240日目.*大型帆船の造船術/);
+  assert.doesNotMatch(shop, /麦芽小屋/);
+  assert.doesNotMatch(await cli('status'), /麦芽小屋/);
+  assert.match(await cli('prices'), /city で糖度の流れを見る/);
+  assert.doesNotMatch(await cli('prices'), /\btown\b/);
+  assert.match(await cli('city', 'kohaku'), /琥珀京/);
+  assert.match(await cli('help'), /settle <交易所>.*travel で自分の交易所へ運ぶ/);
+  continent.day = 240;
+  continent.player.silver = 10000;
+  continent.cities.seikai.pop = G.BALANCE.tierPops[G.TRANSPORTS.carrack.buyAt.tier];
+  assert.ok(G.buyTech(continent, 'carrack').ok);
+  await writeFile(target, G.serialize(continent));
+  assert.match(await cli('shop'), /大型帆船\(carrack\).*買える町: 西海港/);
+  await start('s8', true);
+  await assert.rejects(cli('build', 'malthouse', '--at', 'kohaku'), { stdout: /このシナリオでは建てられない/ });
+  await start('s5', true);
+  assert.match(await cli('shop'), /麦芽小屋.*麦芽/);
+});
+
+test('CLIは定期便の火入れ成功を見送りに数えない', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = join(dir, 'run.json');
+  const w = G.createWorld('s5', { seed: 42, v3: true });
+  const c = w.cities.saito;
+  const m = w.player.merchants[0];
+  m.city = c.id;
+  c.glucose = 200;
+  c.sweetHist = [1];
+  c.stock.honey = 30;
+  c.stock.rawsugar = 30;
+  m.cargo.honey = G.igniteNeed(c, 'honey', m) + 2;
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: c.id, sell: [{ good: 'honey', fire: true }] }, { city: 'satou' }], hold: true }).ok);
+  m.order.paused = false;
+  m.order.holding = true;
+  G.drainEvents(w);
+  await writeFile(target, G.serialize(w));
+  const { stdout } = await run(process.execPath, ['cli/toshoki.js', 'wait', '1', '--save', target]);
+  assert.match(stdout, /火が入った/);
+  assert.doesNotMatch(stdout, /定期便の見送り/);
+  m.cargo.honey = 1;
+  await writeFile(target, G.serialize(w));
+  const failed = await run(process.execPath, ['cli/toshoki.js', 'wait', '1', '--save', target]);
+  assert.match(failed.stdout, /定期便の見送り 1件.*火は入らなかった/);
 });

@@ -4,6 +4,10 @@ import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { cityTier, dailyDemand } from './city.js';
 import { CIVICS } from '../data/district.js';
+import { fairActive } from './shifts.js';
+import { festivalOn } from './festivals.js';
+import { portMarketSale } from './markets.js';
+import { weddingSale } from './events.js';
 
 export function targetStock(city, id) {
   const d = dailyDemand(city, id, false);
@@ -39,6 +43,9 @@ const workshopOutputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recip
 export const isRawWorkshopInput = (id) => workshopInputs.has(id) && !workshopOutputs.has(id);
 export const outsideSellSpread = (world, city) => city && (!city.founded || city.rivalPost) ? (world.player.mods?.outsideSellSpread ?? 1) : 1;
 export const isRushSweet = (city, id) => city.rush > 0 && GOODS[id].kind === 'sweet';
+export const eventSaleAt = (world, city, id) =>
+  festivalOn(world, city.id) || weddingSale(world, city, id) ||
+  (world.shifts || []).some((x) => x.fair === city.id && x.good === id && fairActive(world, x));
 
 export function spreadFor(world, sellCity) {
   const lv = world.player.repLevel || 0;
@@ -47,14 +54,14 @@ export function spreadFor(world, sellCity) {
 }
 
 // qty > 0 は町から買う、qty < 0 は町へ売る。合計額（買いは支払い、売りは受け取り）を返す。
-export function quote(world, city, id, qty, player = true) {
+export function quote(world, city, id, qty, player = true, eventSale = false) {
   const s = spreadFor(world, qty < 0 && player ? city : null);
   const stock = city.stock[id] || 0;
   let total = 0;
   if (qty > 0) {
     for (let i = 0; i < qty; i++) total += midPrice(city, id, stock - i - 0.5) * (1 + s);
   } else {
-    const bonus = sellBonus(world, city, id, player);
+    const bonus = sellBonus(world, city, id, player, eventSale);
     for (let i = 0; i < -qty; i++) total += midPrice(city, id, stock + i + 0.5) * (1 - s) * bonus;
   }
   return total;
@@ -64,16 +71,16 @@ export function quote(world, city, id, qty, player = true) {
 export function unitBuy(world, city, id) {
   return quote(world, city, id, 1);
 }
-export function unitSell(world, city, id) {
-  return quote(world, city, id, -1);
+export function unitSell(world, city, id, merchant) {
+  return quote(world, city, id, -1, true, !!merchant && portMarketSale(world, merchant, city, id));
 }
 
 // 大口注文や祭りなどで売値に掛かる倍率
-export function sellBonus(world, city, id, player = true) {
+export function sellBonus(world, city, id, player = true, eventSale = false) {
   const mods = player ? world.player.mods : null;
   let m = 1;
   if (isRushSweet(city, id)) m *= 1.15 * (mods?.rushSweetSell ?? 1);
   if (mods?.rawInputSell && isRawWorkshopInput(id)) m *= mods.rawInputSell;
-  m *= 1 + (mods?.sell || 0);
+  if (mods?.sell && !eventSale && !eventSaleAt(world, city, id)) m *= 1 + mods.sell;
   return m;
 }

@@ -96,7 +96,7 @@ export function openTrade(app, merchantId) {
     const k = world.player.knowledge[m.city];
     const hist = k?.history?.[id] || [];
     const fee = kind === 'sell' ? outsideFeeText(world, city) : '';
-    const effect = kind === 'sell' ? sellHeirloomText(world, city, id) : '';
+    const effect = kind === 'sell' ? sellHeirloomText(world, city, id, m) : '';
     return `<b>${g.name}</b>（基準 ${g.base} 銀）<br>
       町の在庫 ${stock} / 町が持ちたい量 ${Math.round(target)}<br>
       → 在庫が少ないほど高く、多いほど安い<br>
@@ -124,7 +124,7 @@ export function openTrade(app, merchantId) {
     const unwanted = goods.filter((id) => !wanted.includes(id) && (m.cargo[id] || 0) > 0);
     const shown = onlyTradeable ? wanted.filter((id) => (m.cargo[id] || 0) > 0 || (city.stock[id] || 0) >= 1) : wanted;
     const fee = outsideFeeText(world, city);
-    const effects = [...new Set(shown.filter((id) => G.cityWants(city, id)).map((id) => sellHeirloomText(world, city, id)).filter(Boolean))];
+    const effects = [...new Set(shown.filter((id) => G.cityWants(city, id)).map((id) => sellHeirloomText(world, city, id, m)).filter(Boolean))];
 
     const header = h('header', {},
       icon(`transport/${m.portrait}`, 'icon-lg'),
@@ -166,7 +166,7 @@ export function openTrade(app, merchantId) {
       const stock = Math.floor(city.stock[id] || 0);
       const q = qty[id] || 0;
       const { maxBuy, maxSell } = limits(id);
-      const sell = maxSell > 0 || G.cityWants(city, id) ? G.unitSell(world, city, id) : null;
+      const sell = maxSell > 0 || G.cityWants(city, id) ? G.unitSell(world, city, id, m) : null;
       const buy = stock > 0 ? G.unitBuy(world, city, id) : null;
       const cheapness = (p) => (p < g.base * 0.75 ? 'cheap' : p > g.base * 1.35 ? 'dear' : '');
       // 左側（買う方向: <<, <）

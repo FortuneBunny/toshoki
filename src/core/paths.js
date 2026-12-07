@@ -13,12 +13,20 @@ const TERRAIN_BUILD = { [T.PLAIN]: 1, [T.FERTILE]: 1, [T.SAND]: 1.5, [T.HILL]: 3
 export function pathsAllowed(world) {
   return world.scenario.maxPaths ?? ((world.scenario.buildings || []).includes('road') ? 6 : 0);
 }
+
+function builtLandPath(world, from, to, kind) {
+  return world.edges.find((e) => e.built && e.kind === kind &&
+    ((e.a === from && (!to || e.b === to)) || (e.b === from && (!to || e.a === to))));
+}
+
 // 道を敷けるかどうか（敷けないなら理由）
-export function pathCheck(world, kind) {
+export function pathCheck(world, kind, from, to) {
   if (!PATH_KINDS[kind]) return '道の種類は trail（小道）・road（街道）・canal（運河）';
   if (kind === 'canal' && !world.allowedTransports.some((t) => ['dhow', 'carrack'].includes(t))) return 'このシナリオでは運河は掘れない（船がない）';
   if (kind === 'road' && !world.allowedTransports.includes('cart')) return 'このシナリオでは街道を敷けない（荷車がない。小道で足りる）';
+  if (kind !== 'canal' && from && to && builtLandPath(world, from, to, 'road')) return 'すでに街道がある';
   const allowed = pathsAllowed(world);
+  if (allowed && kind === 'road' && from && builtLandPath(world, from, to, 'trail')) return null;
   if (pathsBuilt(world) >= allowed) return allowed ? `このシナリオで敷ける道は${allowed}本まで` : 'このシナリオでは道を敷けない';
   return null;
 }
@@ -47,7 +55,13 @@ export function planPath(world, from, to, kind) {
     if (!Number.isFinite(base)) return Infinity;
     return grid.path[i] >= k.level ? 0.6 : base;
   };
-  const tiles = astar(grid.cityTiles[from], grid.cityTiles[to], cost, { minCost: 0.2 });
+  const trail = kind === 'road' ? builtLandPath(world, from, to, 'trail') : null;
+  let tiles = trail && grid.edgeTiles[trail.id];
+  if (!tiles?.length || tiles.some(([x, y]) => !Number.isFinite(cost(gridKey(x, y))))) {
+    tiles = astar(grid.cityTiles[from], grid.cityTiles[to], cost, { minCost: 0.2 });
+  } else if (trail.a !== from) {
+    tiles = [...tiles].reverse();
+  }
   if (!tiles) return null;
   let price = 0;
   let fresh = 0;
@@ -89,11 +103,12 @@ export function buildPort(world, cityId) {
 
 export function buildPath(world, from, to, kind) {
   const fail = (error) => ({ ok: false, error });
-  const why = pathCheck(world, kind);
+  const why = pathCheck(world, kind, from, to);
   if (why) return fail(why);
+  const trail = kind === 'road' ? builtLandPath(world, from, to, 'trail') : null;
   const plan = planPath(world, from, to, kind);
   if (!plan) return fail('その2つの町は結べない（山や海を越えられない）');
-  if (!plan.newTiles) return fail('すでにその格以上の道でつながっている（ほかの町を通る道でも。route で日数を確かめられる）');
+  if (!plan.newTiles && !trail) return fail('すでにその格以上の道でつながっている（ほかの町を通る道でも。route で日数を確かめられる）');
   if (world.player.silver < plan.cost) return fail(`銀が足りない（${plan.cost}必要）`);
   world.player.silver -= plan.cost;
   const grid = world.grid;
@@ -110,12 +125,18 @@ export function buildPath(world, from, to, kind) {
   }
   grid.version++;
   world.routeCache?.clear?.();
-  // 路線図にも道として足す（噂の届く速さや、定期便の初期案に使う）
+  // 格上げは同じ路線のまま。
   const a = world.cities[from];
   const b = world.cities[to];
-  const id = Math.max(-1, ...world.edges.map((e) => e.id)) + 1;
-  world.edges.push({ id, a: from, b: to, kind: kind === 'canal' ? 'sea' : kind, len: Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 0.2), danger: 0, monsoon: kind === 'canal', stormUntil: 0, built: true, tiles: plan.tiles });
-  grid.edgeTiles[id] = plan.tiles;
+  if (trail) {
+    trail.kind = 'road';
+    trail.tiles = trail.a === from ? plan.tiles : [...plan.tiles].reverse();
+    grid.edgeTiles[trail.id] = trail.tiles;
+  } else {
+    const id = Math.max(-1, ...world.edges.map((e) => e.id)) + 1;
+    world.edges.push({ id, a: from, b: to, kind: kind === 'canal' ? 'sea' : kind, len: Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 0.2), danger: 0, monsoon: kind === 'canal', stormUntil: 0, built: true, tiles: plan.tiles });
+    grid.edgeTiles[id] = plan.tiles;
+  }
   if (kind === 'canal') for (const c of [a, b]) if (!c.tags.includes('port')) c.tags.push('port');
   emit(world, { type: 'path', big: true, text: `${a.name}〜${b.name}に${PATH_KINDS[kind].name}を敷いた！（${plan.newTiles}マス、${plan.cost}銀）` });
   return { ok: true, cost: plan.cost, tiles: plan.newTiles };

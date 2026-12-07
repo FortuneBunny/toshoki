@@ -4,10 +4,121 @@ import * as G from '../src/core/index.js';
 import { GANGS_S4 } from '../src/data/scenarios.js';
 import { updateFestivals } from '../src/core/festivals.js';
 import { updateMarkets } from '../src/core/markets.js';
-import { updateShifts } from '../src/core/shifts.js';
+import { applyShifts, updateShifts } from '../src/core/shifts.js';
 import { updateProduction } from '../src/core/production.js';
 
 const silent = { stopOn: new Set() };
+
+test('s2の琥珀京はラクダを売らず、砂漠の交易所では買える', () => {
+  const w = G.createWorld('s2', { seed: 42 });
+  assert.equal(G.canBuyTransportAt(w, w.cities.kohaku, 'camel'), false);
+  const st = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, st.x, st.y).ok);
+  w.player.silver = 1000;
+  const desert = G.foundSites(w, 100).find(({ x, y }) => w.grid.terrain[G.gridKey(x, y)] === G.T.SAND);
+  assert.ok(desert);
+  const post = G.foundPost(w, desert.x, desert.y);
+  assert.ok(post.ok);
+  const m = w.player.merchants[0];
+  m.city = post.id;
+  const purchase = G.buyTransport(w, m.id, 'camel');
+  assert.ok(purchase.ok, purchase.error);
+  m.city = 'kohaku';
+  m.transport = 'donkey';
+  assert.match(G.buyTransport(w, m.id, 'camel').error, /琥珀京ではラクダを買えない/);
+});
+
+test('鉄の車輪を取得してから買った荷車は積載84と知らせる', () => {
+  const w = G.createWorld('s8', { seed: 42, v3: true });
+  w.day = 60;
+  w.player.silver = 10000;
+  const m = w.player.merchants[0];
+  assert.ok(G.buyTech(w, 'wheel').ok);
+  assert.ok(G.buyTransport(w, m.id, 'cart').ok);
+  assert.equal(G.cargoCap(m), 84);
+  assert.match(w.log.findLast((e) => e.type === 'transport').text, /積載量 84$/);
+});
+
+test('s8ではレシピのない麦芽小屋を建てられず銀も減らない', () => {
+  const w = G.createWorld('s8', { seed: 42, v3: true });
+  const silver = w.player.silver;
+  assert.match(G.build(w, 'kohaku', 'malthouse').error, /このシナリオでは建てられない/);
+  assert.equal(w.player.silver, silver);
+  assert.equal(w.player.buildings.length, 0);
+});
+
+test('小道を反対側から街道に格上げしても道の本数と番号は変わらない', () => {
+  const w = G.createWorld('s8', { seed: 42 });
+  w.player.silver = 10000;
+  assert.ok(G.buildPath(w, 'hari', 'kitaichi', 'trail').ok);
+  const trail = w.edges.find((e) => e.built);
+  const id = trail.id;
+  const tiles = trail.tiles;
+  w.scenario = { ...w.scenario, maxPaths: 1 };
+  assert.equal(G.pathCheck(w, 'road', 'kitaichi', 'hari'), null);
+  assert.ok(G.buildPath(w, 'kitaichi', 'hari', 'road').ok);
+  const saved = G.deserialize(G.serialize(w));
+  const roads = saved.edges.filter((e) => e.built);
+  assert.deepEqual(roads.map((e) => [e.id, e.kind]), [[id, 'road']]);
+  assert.deepEqual(saved.grid.edgeTiles[id], tiles);
+  assert.ok(G.findPath(saved, 'hari', 'kitaichi', 'cart'));
+  assert.equal(G.buildPath(saved, 'hari', 'kitaichi', 'trail').ok, false);
+});
+
+test('s2の大豊作と飢饉は同じ作物で重ならない', () => {
+  const w = G.createWorld('s2', { seed: 42 });
+  const st = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, st.x, st.y).ok);
+  const events = G.advance(w, 201, silent).events;
+  assert.ok(events.some((e) => e.type === 'harvest' && e.day === 198 && e.goods.includes('wheat')));
+  assert.ok(events.some((e) => e.type === 'famine' && e.day === 80 && e.goods.includes('wheat')));
+  assert.ok(!events.some((e) => e.type === 'famine' && e.city === 'kohaku' && e.day >= 198 && e.goods.includes('wheat')));
+});
+
+test('s8の技術独占は援助やライバルの資金を参照せず、80日目に起きる', () => {
+  const w = G.createWorld('s8', { seed: 42 });
+  assert.ok(G.chooseFamily(w, G.familyList(w)[0].id).ok);
+  const st = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, st.x, st.y).ok);
+  const events = G.advance(w, 79, silent).events;
+  assert.deepEqual(events.filter((e) => e.type === 'rivalAid').map((e) => e.day), [7, 8, 12]);
+  assert.ok(!events.some((e) => e.type === 'tech'));
+  w.rivals[0].silver = 0;
+  w.day = 80;
+  G.rivalTechs(w);
+  assert.equal(w.rivals[0].silver, 0);
+  assert.deepEqual(w.techs, { refinery: 'rival', sugarcraft: 'rival' });
+});
+
+test('早耳の売値の代償は開催中の隊商市・港の市・大祭の売りには掛からない', () => {
+  for (const [id, key] of [['s7', 'shifts'], ['s6', 'markets'], ['s5', 'festivals']]) {
+    const price = (heirloom, when, eligible = true, forecast = false) => {
+      const w = G.createWorld(id, { seed: 42, heirloom });
+      const event = w[key][0];
+      if (forecast) return G.fairPrice(w, event);
+      w.day = event.start + when;
+      if (key === 'shifts') applyShifts(w);
+      const c = w.cities[event.fair || event.city];
+      const g = event.good || 'rawsugar';
+      const m = G.addMerchant(w, { city: c.id, transport: key === 'markets' ? 'dhow' : 'donkey' });
+      if (eligible) { m.lastFrom = w.scenario.portMarket?.from; m.arriveDay = w.day; }
+      return G.sellValue(w, m, c, g, 2);
+    };
+    assert.ok(Math.abs(price('hayamimi', -1) / price(null, -1) - 0.97) < 1e-10, id);
+    assert.equal(price('hayamimi', 0), price(null, 0), id);
+    if (key === 'markets') assert.ok(Math.abs(price('hayamimi', 0, false) / price(null, 0, false) - 0.97) < 1e-10);
+    if (key === 'shifts') assert.deepEqual(price('hayamimi', 0, true, true), price(null, 0, true, true));
+  }
+  const plain = G.createWorld('s2', { seed: 42 });
+  const early = G.createWorld('s2', { seed: 42, heirloom: 'hayamimi' });
+  for (const w of [plain, early]) {
+    const st = G.foundSites(w, 1)[0];
+    assert.ok(G.foundPost(w, st.x, st.y).ok);
+    assert.ok(G.advance(w, 88, silent).events.some((e) => e.type === 'festival' && e.city === 'kohaku' && e.goods.includes('honey')));
+  }
+  assert.equal(G.unitSell(early, early.cities.kohaku, 'honey'), G.unitSell(plain, plain.cities.kohaku, 'honey'));
+  assert.ok(Math.abs(G.unitSell(early, early.cities.kohaku, 'wheat') / G.unitSell(plain, plain.cities.kohaku, 'wheat') - 0.97) < 1e-10);
+});
 
 test('買い取りの空きが少ない港で、売れ残る分まで荷台を空けられない', () => {
   const w = G.createWorld('s6', { seed: 7 });
