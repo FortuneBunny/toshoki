@@ -733,7 +733,8 @@ export function createWorldView(container, world, handlers) {
     invalidate();
     draw();
   });
-  new ResizeObserver(() => { resize(); draw(); }).observe(container);
+  const observer = new ResizeObserver(() => { resize(); draw(); });
+  observer.observe(container);
 
   function unitPos(m) {
     if (!m.travel) { const c = world.cities[m.city]; return [c.x, c.y]; }
@@ -745,7 +746,7 @@ export function createWorldView(container, world, handlers) {
   }
 
   // 最初は全体を見せて、商人のいる町へ寄る
-  requestAnimationFrame(() => {
+  const firstFrame = requestAnimationFrame(() => {
     resize();
     fitAll();
     const m0 = world.player.merchants[0];
@@ -763,14 +764,21 @@ export function createWorldView(container, world, handlers) {
     draw();
   });
   // ラッシュ中の町があれば、光を動かすために描き直す
-  setInterval(() => { if (Object.values(world.cities).some((c) => c.rush > 0) && !document.hidden) draw(); }, 80);
+  const rushTimer = setInterval(() => { if (Object.values(world.cities).some((c) => c.rush > 0) && !document.hidden) draw(); }, 80);
   // 動いている工房の煙
-  setInterval(() => { if (cam.zoom >= 0.45 && world.player.buildings.some((b) => b.active && b.lastMade > 0) && !document.hidden && !Object.values(world.cities).some((c) => c.rush > 0)) draw(); }, 160);
+  const smokeTimer = setInterval(() => { if (cam.zoom >= 0.45 && world.player.buildings.some((b) => b.active && b.lastMade > 0) && !document.hidden && !Object.values(world.cities).some((c) => c.rush > 0)) draw(); }, 160);
   // 画像が読み込まれたら描き直す
-  setInterval(() => { if ([...IMG.values()].some((im) => !im.__drawn && ready(im))) { IMG.forEach((im) => { if (ready(im)) im.__drawn = true; }); invalidate(); draw(); } }, 300);
+  const imageTimer = setInterval(() => { if ([...IMG.values()].some((im) => !im.__drawn && ready(im))) { IMG.forEach((im) => { if (ready(im)) im.__drawn = true; }); invalidate(); draw(); } }, 300);
 
   return {
     canvas,
+    destroy() {
+      observer.disconnect();
+      cancelAnimationFrame(firstFrame);
+      clearInterval(rushTimer);
+      clearInterval(smokeTimer);
+      clearInterval(imageTimer);
+    },
     update(w, st) { world = w; state = st; draw(); },
     screenPos(px, py) {
       const [sx, sy] = unitScreen(px, py);

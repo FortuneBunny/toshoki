@@ -9,7 +9,10 @@ const { GOODS, TRANSPORTS, BUILDINGS, HEIRLOOMS, SCENARIOS, SCENARIO_ORDER } = G
 export function modal(app, title, body, footer, { wide = false, onClose } = {}) {
   const back = h('div', { class: 'modal-back', onclick: (e) => { if (e.target === back) close(); } });
   const box = h('div', { class: 'modal', style: { maxWidth: wide ? '1100px' : '640px' }, role: 'dialog', 'aria-label': title });
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     back.remove();
     document.removeEventListener('keydown', onKey);
     onClose?.();
@@ -648,7 +651,7 @@ export function settingsDialog(app) {
     h('div', { class: 'section' }, '自動一時停止'),
     h('label', {}, h('input', { type: 'checkbox', checked: st.autoPause || undefined, onchange: (e) => app.setSetting('autoPause', e.target.checked) }), ' 手動の商人が町に着いたら一時停止する'));
   let m;
-  function settingsRefresh() { m.close(); settingsDialog(app); }
+  function settingsRefresh() { m.close(); app.state.modals++; settingsDialog(app); }
   m = modal(app, '設定', body);
 }
 

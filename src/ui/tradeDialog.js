@@ -164,13 +164,13 @@ export function openTrade(app, merchantId) {
       const cheapness = (p) => (p < g.base * 0.75 ? 'cheap' : p > g.base * 1.35 ? 'dear' : '');
       // 左側（買う方向: <<, <）
       const left = h('div', { class: 'arrows l' });
-      if (q > 0 || maxBuy > 0) {
+      if (q !== 0 || maxBuy > 0) {
         if (q < 0) add(left, h('button', { class: 'btn tiny', title: '0に戻す', onclick: () => setQty(id, 0) }, '0'));
         else if (q < maxBuy) add(left, h('button', { class: 'btn tiny', title: '買えるだけ買う', onclick: () => setQty(id, maxAffordable(id)) }, '«'));
         if (q < maxBuy) add(left, h('button', { class: 'btn tiny', title: '1個買う（Shift: 10 / Ctrl: 100）', onclick: (e) => setQty(id, q + step(e)) }, '‹'));
       }
       const right = h('div', { class: 'arrows r' });
-      if (q < 0 || maxSell > 0) {
+      if (q !== 0 || maxSell > 0) {
         if (q > -maxSell) add(right, h('button', { class: 'btn tiny', title: '1個売る（Shift: 10 / Ctrl: 100）', onclick: (e) => setQty(id, q - step(e)) }, '›'));
         if (q > 0) add(right, h('button', { class: 'btn tiny', title: '0に戻す', onclick: () => setQty(id, 0) }, '0'));
         else if (q > -maxSell) add(right, h('button', { class: 'btn tiny', title: '全部売る', onclick: () => setQty(id, -maxSell) }, '»'));
@@ -321,7 +321,10 @@ export function openTrade(app, merchantId) {
   }
   document.addEventListener('keydown', onKey);
 
+  let closed = false;
   function close() {
+    if (closed) return;
+    closed = true;
     back.remove();
     tip.remove();
     document.removeEventListener('keydown', onKey);

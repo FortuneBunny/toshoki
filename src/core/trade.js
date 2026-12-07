@@ -69,6 +69,7 @@ export function previewTrade(world, m, lines) {
       if (qty > avail) errors.push(`${city.name}の${g.name}は${avail}個しかない`);
       const cost = quote(world, city, good, Math.min(qty, avail)) * talentPrice(m, good, true);
       silverDelta -= cost;
+      cargoDelta += qty * g.weight;
       rows.push({ good, qty, total: -cost });
     } else {
       const have = m.cargo[good] || 0;
@@ -79,12 +80,13 @@ export function previewTrade(world, m, lines) {
       const n = Math.min(want, fairRoom(world, city, good), portRoom(world, m, city, good));
       const gain = sellValue(world, m, city, good, n);
       silverDelta += gain;
+      cargoDelta -= n * g.weight;
       rows.push({ good, qty: -n, total: gain, ...(n < want ? { capped: want } : {}) });
     }
-    cargoDelta += qty * g.weight;
   }
   const used = cargoUsed(m) + cargoDelta;
-  if (used > cargoCap(m)) errors.push(`積載量を超える（${used}/${cargoCap(m)}）`);
+  // 積みすぎた荷を減らすだけなら売れる。
+  if (used > cargoCap(m) && (cargoDelta >= 0 || rows.some((r) => r.qty > 0))) errors.push(`積載量を超える（${used}/${cargoCap(m)}）`);
   // 銀が減る取引だけ確かめる（借金のときでも、売って銀を増やすことはできる）
   if (silverDelta < 0 && world.player.silver + silverDelta < 0) errors.push(`銀が足りない（必要 ${Math.ceil(-silverDelta)}、所持 ${Math.floor(world.player.silver)}）`);
   return { ok: errors.length === 0, errors, silverDelta, rows, cargoAfter: used };

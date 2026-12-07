@@ -1,0 +1,260 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as G from '../src/core/index.js';
+import { modal, settingsDialog } from '../src/ui/panels.js';
+import { openTrade } from '../src/ui/tradeDialog.js';
+import { setMusic } from '../src/ui/music.js';
+
+class Element extends EventTarget {
+  constructor(tag, text = '') {
+    super();
+    this.tag = tag;
+    this.ownText = text;
+    this.children = [];
+    this.attrs = {};
+    this.style = {};
+    this.dataset = {};
+    this.classes = new Set();
+    this.classList = {
+      add: (...names) => names.forEach((name) => this.classes.add(name)),
+      remove: (...names) => names.forEach((name) => this.classes.delete(name)),
+      contains: (name) => this.classes.has(name),
+      toggle: (name, on = !this.classes.has(name)) => on ? this.classes.add(name) : this.classes.delete(name),
+    };
+  }
+  get firstChild() { return this.children[0]; }
+  get lastChild() { return this.children.at(-1); }
+  get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); }
+  set textContent(text) { this.ownText = text; this.children = []; }
+  setAttribute(key, value) {
+    this.attrs[key] = String(value);
+    if (key === 'class') this.classList.add(...value.split(' '));
+    if (key === 'value') this.value = String(value);
+  }
+  attach(child) {
+    const el = child instanceof Element ? child : new Element('#text', String(child));
+    el.parent = this;
+    return el;
+  }
+  append(...children) { this.children.push(...children.map((child) => this.attach(child))); }
+  prepend(...children) { this.children.unshift(...children.map((child) => this.attach(child))); }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
+  find(match) {
+    if (match(this)) return this;
+    for (const child of this.children) { const found = child.find(match); if (found) return found; }
+  }
+  querySelector(selector) {
+    if (selector.startsWith('.')) return this.find((e) => e.classes.has(selector.slice(1)));
+    const [, tag, attr, value] = selector.match(/^([\w-]+)(?:\[([\w-]+)="([^"]+)"\])?$/) || [];
+    return this.find((e) => e.tag === tag && (!attr || e.attrs[attr] === value));
+  }
+  click() { this.dispatchEvent(new Event('click')); }
+  focus() {}
+  setSelectionRange() {}
+  getContext() { return {}; }
+}
+
+function browser(t, hash = '') {
+  const document = new EventTarget();
+  document.body = new Element('body');
+  document.createElement = (tag) => new Element(tag);
+  document.createElementNS = (_, tag) => new Element(tag);
+  document.createTextNode = (text) => new Element('#text', text);
+  document.querySelector = (selector) => document.body.querySelector(selector);
+  const ids = Object.fromEntries(['app', 'toasts'].map((id) => [id, new Element('div')]));
+  document.body.append(...Object.values(ids));
+  document.getElementById = (id) => ids[id];
+  const storage = new Map();
+  const localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+  const intervals = new Map();
+  const timeouts = new Map();
+  const observers = new Set();
+  const frames = new Set();
+  const globals = {
+    Node: Element, document, window: new EventTarget(), localStorage,
+    location: new URL('http://localhost/index.html' + hash),
+    MutationObserver: class { observe() {} },
+    ResizeObserver: class { observe() { observers.add(this); } disconnect() { observers.delete(this); } },
+    requestAnimationFrame: () => { const id = Symbol(); frames.add(id); return id; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+    setInterval: (fn, ms) => { const id = Symbol(); intervals.set(id, { fn, ms }); return id; },
+    clearInterval: (id) => intervals.delete(id),
+    setTimeout: (fn, ms) => { const id = Symbol(); timeouts.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => timeouts.delete(id),
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key));
+  }
+  return { document, intervals, timeouts, observers, frames };
+}
+
+const escape = (document) => document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+
+test('設定を切り替えても設定の窓が時間を止める', (t) => {
+  const { document } = browser(t);
+  const app = { settings: { sound: true, music: true }, state: { modals: 1 },
+    setSetting(key, value) { this.settings[key] = value; },
+    modalClosed() { this.state.modals--; },
+  };
+  settingsDialog(app);
+  for (const text of ['オン', 'オン', '最大']) {
+    document.body.find((e) => e.tag === 'button' && e.textContent === text).click();
+    assert.equal(app.state.modals, 1);
+  }
+  escape(document);
+  assert.equal(app.state.modals, 0);
+});
+
+test('同じ窓を閉じ直しても閉じる処理は一度だけ', (t) => {
+  const { document } = browser(t);
+  let closes = 0;
+  let callbacks = 0;
+  const app = { world: G.createWorld('s2', { seed: 1, v3: true }), modalClosed: () => closes++ };
+  const dialog = modal(app, '設定', null, null, { onClose: () => callbacks++ });
+  escape(document);
+  dialog.close();
+  assert.equal(closes, 1);
+  assert.equal(callbacks, 1);
+  const trade = openTrade(app, 1);
+  escape(document);
+  trade.close();
+  assert.equal(closes, 2);
+});
+
+test('交易の片側に品がなくても0に戻せる', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s2', { seed: 1, v3: true });
+  const m = world.player.merchants[0];
+  m.cargo = { dates: 3 };
+  world.cities[m.city].stock.dates = 0;
+  const app = { world, sfx: { click() {} }, modalClosed() {} };
+  openTrade(app, m.id);
+  const check = (good, qty, side, buttons) => {
+    const input = () => document.body.find((e) => e.attrs['aria-label'] === G.GOODS[good].name + 'の数量');
+    input().value = String(qty);
+    input().dispatchEvent(new Event('change'));
+    const arrows = input().parent.find((e) => e.classes.has(side) && e.classes.has('arrows'));
+    assert.deepEqual(arrows.children.map((el) => el.textContent), buttons);
+    arrows.find((e) => e.textContent === '0' && e.tag === 'button').click();
+    assert.equal(input().value, '0');
+  };
+  check('wheat', 1, 'r', ['›', '0']);
+  check('dates', -1, 'l', ['0', '‹']);
+});
+
+test('地図を開き直すと前のタイマーと見張りが片付く。結果を待つ間にタイトルへ戻れる', async (t) => {
+  const f = browser(t, '#play=s2&v3');
+  await import('../src/ui/app.js?cleanup');
+  const app = window.__toshoki;
+  const base = [...f.intervals.keys()].filter((key) => f.intervals.get(key).ms !== 50);
+  assert.equal(base.length, 3);
+  app.startScenario('s2', null);
+  assert.ok(base.every((key) => !f.intervals.has(key)));
+  assert.equal(f.intervals.size, 4);
+  assert.equal(f.observers.size, 1);
+  assert.equal(f.frames.size, 1);
+  app.world.finished = { win: false, day: 1 };
+  app.checkFinish();
+  const result = [...f.timeouts.values()].find(({ ms }) => ms === 900);
+  app.showTitle();
+  result.fn();
+  assert.equal(app.world, null);
+  assert.equal(f.intervals.size, 1);
+  assert.equal(f.observers.size, 0);
+  assert.equal(f.frames.size, 0);
+  assert.equal(app.state.modals, 0);
+  app.startScenario('s2', null);
+  app.world.finished = { win: false, day: 1 };
+  app.checkFinish();
+  const second = [...f.timeouts.values()].filter(({ ms }) => ms === 900).at(-1);
+  app.startScenario('s3', null);
+  second.fn();
+  assert.equal(app.world.scenarioId, 's3');
+  assert.equal(app.state.modals, 0);
+});
+
+test('開発用の技術と雇用の窓は閉じれば時間の止まりが解ける', async (t) => {
+  const { document } = browser(t);
+  for (const name of ['tech', 'hire']) {
+    location.hash = '#play=s2&v3&open=' + name;
+    await import(`../src/ui/app.js?modal=${name}`);
+    const app = window.__toshoki;
+    assert.equal(app.state.modals, 1);
+    escape(document);
+    assert.equal(app.state.modals, 0);
+    app.showTitle();
+  }
+});
+
+test('撮影用の相対パスで読める。読めないセーブはタイトルと知らせを出す', async (t) => {
+  const { document } = browser(t);
+  const text = G.serialize(G.createWorld('s2', { seed: 1, v3: true }));
+  const path = 'tools/shots/out/fixtures/s2-mid.json';
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    attempts.push({ path: url.pathname, redirect: opts.redirect });
+    if (url.pathname === '/' + path) return new Response(text);
+    if (url.pathname === '/broken.json') return new Response('{');
+    return new Response('なし', { status: 404 });
+  });
+  let n = 0;
+  const open = async (value) => {
+    location.hash = '#load=' + value;
+    await import(`../src/ui/app.js?load=${n++}`);
+    await new Promise(setImmediate);
+    return window.__toshoki;
+  };
+  const app = await open(path);
+  assert.equal(app.world.scenarioId, 's2');
+  assert.deepEqual(attempts, [{ path: '/' + path, redirect: 'error' }]);
+  app.showTitle();
+  for (const [value, called] of [['https%3A%2F%2Fexample.invalid%2Fsave', false], ['%2Fsave.json', false], ['%ZZ', false], ['missing.json', true], ['broken.json', true]]) {
+    const count = attempts.length;
+    assert.equal((await open(value)).world, null);
+    assert.equal(attempts.length, count + Number(called));
+    assert.ok(document.querySelector('.title-screen'));
+    assert.match(document.getElementById('toasts').lastChild.textContent, /セーブを読み込めなかった/);
+  }
+});
+
+test('セーブを書けないときの知らせは最初の一度だけ', async (t) => {
+  const { document } = browser(t, '#play=s2&v3');
+  await import('../src/ui/app.js?storage');
+  const app = window.__toshoki;
+  localStorage.setItem = () => { throw new Error('容量不足'); };
+  app.save();
+  app.save();
+  app.setSetting('sound', false);
+  assert.equal(document.getElementById('toasts').children.length, 1);
+  assert.match(document.getElementById('toasts').firstChild.textContent, /保存できなかった/);
+});
+
+test('BGMは何秒も遅れた音を一度に鳴らさない', (t) => {
+  const { intervals } = browser(t);
+  let clock = 0;
+  const started = [];
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  window.AudioContext = class {
+    get currentTime() { return clock; }
+    createGain() { return { gain: param, connect() {} }; }
+    createOscillator() { return { frequency: param, connect() {}, start: (when) => started.push(when), stop() {} }; }
+  };
+  setMusic(true);
+  const { fn: schedule } = [...intervals.values()][0];
+  schedule();
+  assert.ok(started.length > 0);
+  started.length = 0;
+  clock = 30;
+  schedule();
+  clock += 0.2;
+  schedule();
+  setMusic(false);
+  assert.ok(started.length >= 1 && started.length <= 3);
+  assert.ok(started.every((when) => when >= clock));
+});

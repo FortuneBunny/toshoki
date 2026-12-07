@@ -7,7 +7,7 @@ import { planMarkets } from './markets.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { SAVE_VERSION, resolveScenario, savedAsV3 } from './world.js';
 import { generateDistrict, districtProduction, updateHousing } from './district.js';
-import { buildGrid } from './grid.js';
+import { buildGrid, GRID_W, GRID_H } from './grid.js';
 import { linkPostHops } from './posts.js';
 import { BALANCE } from '../data/balance.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
@@ -60,19 +60,45 @@ function ensureNative(data) {
 }
 
 export function deserialize(json) {
-  const data = typeof json === 'string' ? JSON.parse(json) : json;
-  if (data.version === 1) migrateV1(data);
-  if (data.version !== SAVE_VERSION) throw new Error(`セーブデータの版が違う（${data.version}）`);
-  ensureNative(data);
+  let data;
+  try { data = typeof json === 'string' ? JSON.parse(json) : json; }
+  catch { throw new Error('セーブデータのJSONが壊れている'); }
+  const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!record(data) || !Number.isInteger(data.version)) throw new Error('セーブデータに版の情報がない');
+  if (data.version !== 1 && data.version !== SAVE_VERSION) throw new Error(`セーブデータの版が違う（${data.version}）`);
+  const badShape = () => new Error('セーブデータに町や商人などの情報が足りないか、形が違う');
+  if (typeof data.scenarioId !== 'string' || !['string', 'number'].includes(typeof data.seed) || !Number.isFinite(data.day) ||
+      !record(data.cities) || !Array.isArray(data.edges) || !record(data.player) || !record(data.stats) ||
+      !Number.isFinite(data.player.silver) || !Array.isArray(data.player.merchants) || !Array.isArray(data.player.buildings) ||
+      !record(data.player.warehouses) || !record(data.player.knowledge) ||
+      !['rivals', 'contracts', 'modifiers', 'newsQueue', 'events', 'log', 'allowedTransports'].every((key) => Array.isArray(data[key]))) throw badShape();
+  for (const key of ['shifts', 'blights', 'festivals', 'gangs', 'markets', 'storms']) {
+    if (data[key] != null && (!Array.isArray(data[key]) || !data[key].every(record))) throw badShape();
+  }
+  for (const [id, city] of Object.entries(data.cities)) {
+    if (!record(city) || city.id !== id || !Number.isFinite(city.x) || !Number.isFinite(city.y) || !Number.isFinite(city.pop) ||
+        !Array.isArray(city.tags) || !record(city.stock) || !record(city.produces)) throw badShape();
+    if (city.district && (!record(city.district) || !Array.isArray(city.district.buildings))) throw badShape();
+  }
+  for (const e of data.edges) if (!record(e) || !Object.hasOwn(data.cities, e.a) || !Object.hasOwn(data.cities, e.b)) throw badShape();
+  for (const m of data.player.merchants) {
+    if (!record(m) || !record(m.cargo) || !record(m.cost) || !data.allowedTransports.includes(m.transport)) throw badShape();
+    if (m.travel) {
+      if (!Object.hasOwn(data.cities, m.travel.to) || !Array.isArray(m.travel.tiles) || !Array.isArray(m.travel.steps)) throw badShape();
+    } else if (!Object.hasOwn(data.cities, m.city)) throw badShape();
+  }
   const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data) });
-  if (!sc) throw new Error(`不明なシナリオ: ${data.scenarioId}`);
+  if (!sc?.cities) throw new Error(`不明なシナリオ: ${data.scenarioId}`);
+  if (data.version === 1) migrateV1(data);
+  ensureNative(data);
   // 版4で町のない始まり方に作り替えたシナリオ（s1）の、前の版のセーブ
   if (sc.pioneer && !data.hamlets) throw new Error(`このセーブは前の版の「${sc.title}」のもので、町のない土地から始める新しい版では続きを遊べない。最初から始め直してほしい（達成の記録と家訓は残っている）`);
-  const overrides = data.scenarioOverrides;
+  const infoNetwork = data.scenarioOverrides?.infoNetwork;
   delete data.scenarioOverrides;
-  Object.defineProperty(data, 'scenario', { value: overrides ? { ...sc, ...overrides } : sc, enumerable: false, writable: true });
+  Object.defineProperty(data, 'scenario', { value: infoNetwork !== undefined ? { ...sc, infoNetwork } : sc, enumerable: false, writable: true });
   Object.defineProperty(data, 'hopDistance', { value: hopTable(data), enumerable: false, writable: true });
-  data.gridMods = data.gridMods || [];
+  data.gridMods = (Array.isArray(data.gridMods) ? data.gridMods : []).filter((m) => m &&
+    Number.isInteger(m.x) && m.x >= 0 && m.x < GRID_W && Number.isInteger(m.y) && m.y >= 0 && m.y < GRID_H);
   data.storms = data.storms || [];
   Object.defineProperty(data, 'grid', { value: buildGrid(data), enumerable: false, writable: true });
   Object.defineProperty(data, 'routeCache', { value: new Map(), enumerable: false, writable: true });

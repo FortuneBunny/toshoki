@@ -89,7 +89,7 @@ export function updateProduction(world) {
     const def = BUILDINGS[b.type];
     const city = world.cities[b.city];
     const wh = world.player.warehouses[b.city];
-    world.player.silver -= def.upkeep;
+    world.player.silver -= def.upkeep * (world.player.mods?.upkeep ?? 1);
     if (!b.active) continue;
     let made = 0;
     for (let i = 0; i < def.batches + (world.player.mods?.batchBonus || 0); i++) {

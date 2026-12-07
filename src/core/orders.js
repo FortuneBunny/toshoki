@@ -6,7 +6,7 @@ import { canBuyTransportAt, buyTransport } from './actions.js';
 import { GOODS } from '../data/goods.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
-import { executeTrade, moveWarehouse } from './trade.js';
+import { executeTrade, moveWarehouse, talentPrice } from './trade.js';
 import { quote, cityWants } from './market.js';
 import { cargoUsed, cargoCap, startTravel, findPath, edgeDays, foodNeeded } from './caravan.js';
 import { gangCrossings, safeDepartDay } from './gangs.js';
@@ -304,10 +304,15 @@ function autoProvision(world, m, to) {
     if (have >= need) break;
     if (!world.scenario.goods.includes(g)) continue;
     const room = cargoCap(m) - cargoUsed(m);
-    const n = Math.min(need - have, Math.floor(city.stock[g] || 0), room);
-    if (n <= 0 || quote(world, city, g, n) > world.player.silver) continue;
-    executeTrade(world, m, [{ good: g, qty: n }], { auto: true });
-    have += n;
+    let hi = Math.floor(Math.min(need - have, city.stock[g] || 0, room));
+    let lo = 0;
+    const price = talentPrice(m, g, true);
+    while (lo < hi) {
+      const n = Math.ceil((lo + hi) / 2);
+      if (quote(world, city, g, n) * price <= world.player.silver) lo = n;
+      else hi = n - 1;
+    }
+    if (lo > 0 && executeTrade(world, m, [{ good: g, qty: lo }], { auto: true }).ok) have += lo;
   }
 }
 
@@ -316,6 +321,12 @@ export function validateOrder(world, order) {
   for (const s of order.stops) {
     if (!world.cities[s.city]) return `不明な町: ${s.city}`;
     for (const x of [...(s.sell || []), ...(s.buy || [])]) if (!GOODS[x.good]) return `不明な品物: ${x.good}`;
+    for (const good of s.unload || []) if (!Object.hasOwn(GOODS, good)) return `不明な品物: ${good}`;
+    for (const item of s.load || []) {
+      const [good, cap, extra] = String(item).split('*');
+      if (!Object.hasOwn(GOODS, good)) return `不明な品物: ${good}`;
+      if (extra !== undefined || (cap !== undefined && (!cap.trim() || !Number.isSafeInteger(Number(cap)) || Number(cap) < 0))) return '積む上限は0以上の整数';
+    }
     // 個数は整数にそろえる（小数の「残す数」で、ごくわずかずつ売れたため。13回目の Sol の指摘）
     for (const x of s.sell || []) if (x.keep !== undefined) { if (!(x.keep >= 0)) return '残す数は0以上'; x.keep = Math.ceil(x.keep); }
     for (const x of s.buy || []) { if (!(x.qty > 0)) return '買う数は1以上'; x.qty = Math.floor(x.qty) || 1; }

@@ -78,6 +78,7 @@ const freqOf = (r, deg, oct = 0) => {
 function schedule() {
   if (!ctx || !enabled) return;
   const beat = TEMPO[region] * (rush ? 0.75 : 1);
+  if (nextTime < ctx.currentTime - beat) nextTime = ctx.currentTime;
   while (nextTime < ctx.currentTime + 0.25) {
     const motif = MOTIFS[region];
     const bar = Math.floor(step / motif.length);

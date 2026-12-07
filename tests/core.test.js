@@ -2,8 +2,201 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/core/index.js';
 import { GANGS_S4 } from '../src/data/scenarios.js';
+import { updateProduction } from '../src/core/production.js';
 
 const silent = { stopOn: new Set() };
+
+test('買い取りの空きが少ない港で、売れ残る分まで荷台を空けられない', () => {
+  const w = G.createWorld('s6', { seed: 7 });
+  const city = w.cities.byakudan;
+  city.pop = 20000;
+  city.stock.rice = 100;
+  const m = G.addMerchant(w, { city: city.id, transport: 'dhow' });
+  m.cargo = { spice: 50, wheat: G.cargoCap(m) - 50 * G.GOODS.spice.weight };
+  w.portRoom = 10;
+  w.player.silver = 10000;
+  const sale = { good: 'spice', qty: -50 };
+  const buy = { good: 'rice', qty: 50 };
+  assert.equal(G.cargoUsed(m), G.cargoCap(m));
+  const p = G.previewTrade(w, m, [sale, buy]);
+  assert.equal(p.rows[0].qty, -10);
+  assert.equal(p.cargoAfter, G.cargoCap(m) - 10 * G.GOODS.spice.weight + 50 * G.GOODS.rice.weight);
+  assert.equal(G.executeTrade(w, m, [sale, buy]).ok, false);
+  assert.equal(m.cargo.spice, 50);
+  buy.qty = 10;
+  const allowed = G.previewTrade(w, m, [sale, buy]);
+  assert.ok(allowed.ok);
+  assert.ok(G.executeTrade(w, m, [sale, buy]).ok);
+  assert.equal(G.cargoUsed(m), allowed.cargoAfter);
+  assert.equal(m.cargo.spice, 40);
+  assert.equal(w.portRoom, 0);
+});
+
+test('護衛の人数は0〜12人の整数、定期便の不正な人数と銀には既定値を使う', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  for (const guards of [NaN, Infinity, 1.5, -1, 13, '2']) {
+    assert.equal(G.travel(w, m.id, 'natsume', { guards }).ok, false);
+    assert.equal(m.travel, null);
+    assert.equal(m.guards, 0);
+  }
+  const stops = [{ city: m.city }, { city: 'natsume' }];
+  for (const value of [NaN, Infinity, -Infinity, '2']) {
+    assert.ok(G.setOrder(w, m.id, { stops, guards: value, reserve: value, hold: true }).ok);
+    assert.equal(m.order.guards, 0);
+    assert.equal(m.order.reserve, 50);
+  }
+  assert.ok(G.travel(w, m.id, 'natsume', { guards: 12 }).ok);
+});
+
+test('暇を出す商人は港の空きの分だけ、売り戻しの値段で売る', () => {
+  const w = G.createWorld('s6', { seed: 7 });
+  const city = w.cities.byakudan;
+  city.pop = 20000;
+  const m = G.addMerchant(w, { city: city.id, transport: 'dhow' });
+  G.addMerchant(w, { city: city.id, transport: 'dhow' });
+  m.cargo.spice = 50;
+  m.talent = 'appraiser';
+  city.playerBought = { spice: { q: 50, day: w.day } };
+  w.portRoom = 10;
+  const stock = city.stock.spice || 0;
+  const silver = w.player.silver;
+  const sale = G.sellValue(w, m, city, 'spice', 10);
+  assert.ok(sale < G.quote(w, city, 'spice', -10) * G.talentPrice(m, 'spice', false));
+  assert.ok(G.dismissMerchant(w, m.id).ok);
+  assert.equal(w.player.silver, silver + (G.TRANSPORTS.dhow.cost / 2 + sale));
+  assert.equal(city.stock.spice, stock + 10);
+  assert.equal(w.portRoom, 0);
+  assert.equal(G.getMerchant(w, m.id), undefined);
+});
+
+test('暇を出す商人の売り物も隊商市が買う総量に入る', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  const city = w.cities[m.city];
+  G.addMerchant(w, { city: city.id });
+  m.cargo.wheat = 30;
+  const fair = { id: 1, fair: city.id, good: 'wheat', start: w.day, end: w.day + 4, want: 10, sold: 0, value: 0 };
+  w.shifts = [fair];
+  const stock = city.stock.wheat;
+  assert.ok(G.dismissMerchant(w, m.id).ok);
+  assert.equal(city.stock.wheat, stock + 10);
+  assert.equal(fair.sold, 10);
+  assert.equal(fair.full, w.day + 1);
+});
+
+test('砂嵐の数が同じでも場所が変われば経路を引き直す', () => {
+  const w = G.createWorld('s8', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  const route = () => G.findPath(w, m.city, 'natsume', m.transport);
+  const clear = route();
+  const [x, y] = clear.tiles.find(([tx, ty]) => G.needsFood(w.grid, G.gridKey(tx, ty)));
+  w.storms = [{ x: 0, y: 0, r: 0, until: w.day + 1 }];
+  const distant = route();
+  w.day++;
+  w.storms.push({ x, y, r: 4, until: w.day + 1 });
+  const near = route();
+  assert.ok(near.total > distant.total);
+  w.routeCache.clear();
+  assert.deepEqual(near, route());
+});
+
+test('倹約は工房と護衛の維持費の表示と引き落としに効く', () => {
+  const w = G.createWorld('s3', { seed: 1, v3: true, heirloom: 'kenyaku' });
+  w.player.silver = 5000;
+  assert.ok(G.build(w, 'toumitsu', 'mill').ok);
+  w.player.buildings[0].active = false;
+  const m = w.player.merchants[0];
+  const to = Object.keys(w.cities).find((id) => id !== m.city && G.findPath(w, m.city, id, m.transport));
+  assert.ok(G.travel(w, m.id, to, { guards: 3 }).ok);
+  const extra = G.dailyCost(w, { guards: true }) - G.dailyCost(w);
+  const before = w.player.silver;
+  updateProduction(w);
+  G.stepTravel(w, m);
+  assert.ok(Math.abs(before - w.player.silver - extra) < 1e-9);
+});
+
+test('定期便は積み下ろしの品名と積む上限を確かめる', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  const set = (stop) => G.setOrder(w, m.id, { stops: [{ city: m.city, ...stop }, { city: 'natsume' }], hold: true });
+  for (const load of ['no-good', 'wheat*', 'wheat*NaN', 'wheat*0.5', 'wheat*-1', 'wheat*2*3']) {
+    assert.equal(set({ load: [load] }).ok, false, load);
+  }
+  for (const unload of ['no-good', 'wheat*2']) assert.equal(set({ unload: [unload] }).ok, false);
+  assert.ok(set({ load: ['wheat*0', 'dates*2'], unload: ['honey'] }).ok);
+});
+
+test('手持ちの銀が少ない定期便も買えるだけ砂漠の食料を買う', () => {
+  const w = G.createWorld('s8', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  const city = w.cities[m.city];
+  for (const good of G.PROVISIONS) city.stock[good] = 0;
+  city.stock.dates = 20;
+  m.cargo = {};
+  assert.ok(G.foodNeeded(w, m, G.findPath(w, m.city, 'natsume', m.transport).desertDays) > 2);
+  w.player.silver = G.quote(w, city, 'dates', 2);
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: m.city }, { city: 'natsume' }] }).ok);
+  assert.equal(m.cargo.dates, 2);
+  assert.equal(w.player.silver, 0);
+  assert.equal(m.travel.to, 'natsume');
+});
+
+test('雇う候補は九世まで使っていても別の名前を選べる', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const names = ['ライラ', 'ユースフ', 'ナシル', 'ザフラ', 'オマル', 'ファリダ', 'カリム',
+    'サミーラ', 'ハミド', 'ヌール', 'タリク', 'アミナ', 'ラシード', 'ジャミラ'];
+  const used = names.flatMap((name) => ['', ...[...'二三四五六七八九十'].map((n) => n + '世')].map((s) => name + s));
+  w.player.merchants = used.map((name) => ({ name }));
+  const candidates = G.hireCandidates(w).map((c) => c.name);
+  assert.equal(new Set(candidates).size, 3);
+  assert.ok(candidates.every((name) => !used.includes(name) && name.endsWith('11世')));
+});
+
+test('壊れたセーブには読み込めない理由が出る', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  assert.throws(() => G.deserialize('{'), /JSONが壊れている/);
+  assert.throws(() => G.deserialize('null'), /版の情報/);
+  assert.throws(() => G.deserialize({ version: w.version }), /町や商人などの情報/);
+  const data = JSON.parse(G.serialize(w));
+  data.player.merchants = [null];
+  assert.throws(() => G.deserialize(data), /町や商人などの情報/);
+});
+
+test('セーブは使っているシナリオの変更と範囲内の道だけを戻す', () => {
+  const w = G.createWorld('s2', { seed: 1, v3: true });
+  const data = JSON.parse(G.serialize(w));
+  data.scenarioOverrides = { infoNetwork: { every: 15 }, deadline: 9999, goods: [] };
+  const valid = { x: 0, y: 1, path: G.P.ROAD };
+  data.gridMods = [valid, { x: G.GRID_W, y: 0, path: G.P.NONE }, { x: -1, y: 1 }, { x: 1, y: G.GRID_H }, { x: 0.5, y: 1 }];
+  const loaded = G.deserialize(data);
+  assert.deepEqual(loaded.scenario.infoNetwork, { every: 15 });
+  assert.equal(loaded.scenario.deadline, w.scenario.deadline);
+  assert.deepEqual(loaded.scenario.goods, w.scenario.goods);
+  assert.deepEqual(loaded.gridMods, [valid]);
+  assert.equal(loaded.grid.path[G.gridKey(0, 1)], G.P.ROAD);
+});
+
+test('砂漠で最後の食料を食べ、盗賊に最後の積荷を奪われると仕入れ値も消える', () => {
+  const w = G.createWorld('s8', { seed: 1, v3: true });
+  const m = w.player.merchants[0];
+  w.scenario = { ...w.scenario, bandits: false };
+  m.cargo = { dates: 1, silk: 1 };
+  m.cost = { dates: 2, silk: 10 };
+  assert.ok(G.travel(w, m.id, 'natsume').ok);
+  m.travel.i = m.travel.tiles.findIndex(([x, y]) => G.needsFood(w.grid, G.gridKey(x, y)));
+  m.hunger = 1;
+  const [x, y] = G.travelTile(m);
+  G.stepTravel(w, m);
+  assert.equal(m.cargo.dates, undefined);
+  assert.equal(m.cost.dates, undefined);
+  w.scenario.bandits = true;
+  m.travel.i = m.travel.tiles.findIndex(([tx, ty]) => tx === x && ty === y);
+  w.grid.danger[G.gridKey(x, y)] = 1 / G.BALANCE.banditBase + 1;
+  G.stepTravel(w, m);
+  assert.equal(m.cargo.silk, undefined);
+  assert.equal(m.cost.silk, undefined);
+});
 
 // 強盗団は34回目の相談で s4 から外した。仕組みのテストでは、s4 に前の値を差し込んで確かめる
 function withGangs(fn, gangs = GANGS_S4) {

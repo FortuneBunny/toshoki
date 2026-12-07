@@ -4,8 +4,9 @@
 // 開発用サーバー（npm run serve）を先に起動しておく
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const args = process.argv.slice(2);
@@ -14,6 +15,10 @@ const PORT = Number(opt('--port', 8131));
 const GAME = opt('--game', 'http://localhost:8123');
 const CDP_PORT = PORT + 1000;
 const browser = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome'].find((b) => existsSync(b));
+if (!browser) {
+  console.error('Chrome または Edge が見つからない。起動できなかった。');
+  process.exit(1);
+}
 const prof = join(tmpdir(), `toshoki-drive-${PORT}`);
 rmSync(prof, { recursive: true, force: true });
 const chrome = spawn(browser, ['--headless=new', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required', '--mute-audio', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${prof}`, '--window-size=1440,900', 'about:blank'], { stdio: 'ignore' });
@@ -273,11 +278,27 @@ async function key(k) {
 
 // ---------- 写真 ----------
 let shotNo = 0;
-let shotDir = resolve('tools/drive/out');
+const repo = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
+let shotDir = join(repo, 'tools/drive/out');
+function inside(root, path) {
+  const rel = relative(root, path);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) && !rel.includes(':');
+}
+function outputPath(root, path) {
+  if (!inside(root, path)) throw new Error('出力先が決められたフォルダの外にある');
+  // まだないフォルダは、先にある親を調べる。
+  for (let parent = path; ; parent = dirname(parent)) {
+    if (lstatSync(parent, { throwIfNoEntry: false })) {
+      const real = resolve(realpathSync(parent), relative(parent, path));
+      if (!inside(root, real)) throw new Error('出力先が決められたフォルダの外にある');
+      return real;
+    }
+  }
+}
 async function shot(name) {
-  mkdirSync(shotDir, { recursive: true });
   const r = await cdp('Page.captureScreenshot', { format: 'png' });
-  const file = join(shotDir, `${String(++shotNo).padStart(3, '0')}${name ? '-' + name.replace(/[^\w\-一-龠ぁ-んァ-ヶ]/g, '_') : ''}.png`);
+  const file = outputPath(repo, join(shotDir, `${String(++shotNo).padStart(3, '0')}${name ? '-' + name.replace(/[^\w\-一-龠ぁ-んァ-ヶ]/g, '_') : ''}.png`));
+  mkdirSync(shotDir, { recursive: true });
   writeFileSync(file, Buffer.from(r.data, 'base64'));
   return file;
 }
@@ -288,9 +309,10 @@ async function handle(c) {
   const cmdStart = await evaluate('performance.now()').catch(() => 0);
   switch (c.cmd) {
     case 'open': {
+      const dir = c.dir ? outputPath(repo, resolve(c.dir)) : shotDir;
       const [w, h] = c.mobile ? [390, 844] : [c.w || 1440, c.h || 900];
       await setView(w, h, !!c.mobile);
-      if (c.dir) shotDir = resolve(c.dir);
+      shotDir = dir;
       if (c.fresh) { // 保存を消して始める（ページを離れるときにも保存するので、離れてから消す）
         await cdp('Page.navigate', { url: 'about:blank' });
         await sleep(300);
@@ -333,6 +355,10 @@ async function handle(c) {
       break;
     }
     case 'wav': { // 最後の secs 秒（最大120）を WAV に書き出す（24kHz・モノラル）
+      const dir = shotDir;
+      const file = resolve(dir, c.file || `audio-${Date.now()}.wav`);
+      if (file === dir) throw new Error('録音のファイル名が必要');
+      outputPath(dir, file);
       const secs = Math.min(120, c.secs || 60);
       const b64 = await evaluate(`(() => {
         const A = window.__audio;
@@ -353,8 +379,9 @@ async function handle(c) {
       hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(1, 22);
       hdr.writeUInt32LE(24000, 24); hdr.writeUInt32LE(48000, 28); hdr.writeUInt16LE(2, 32); hdr.writeUInt16LE(16, 34);
       hdr.write('data', 36); hdr.writeUInt32LE(pcm.length, 40);
-      mkdirSync(shotDir, { recursive: true });
-      out.wav = join(shotDir, c.file || `audio-${Date.now()}.wav`);
+      outputPath(repo, dir);
+      out.wav = outputPath(dir, file);
+      mkdirSync(dir, { recursive: true });
       writeFileSync(out.wav, Buffer.concat([hdr, pcm]));
       out.seconds = +(pcm.length / 48000).toFixed(1);
       break;
@@ -373,13 +400,39 @@ async function handle(c) {
 }
 
 await connect();
+const maxBody = 5 * 1024 * 1024;
+const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+if (PORT === 80) { allowedHosts.add('127.0.0.1'); allowedHosts.add('localhost'); }
 createServer((req, res) => {
-  let body = '';
-  req.on('data', (d) => { body += d; });
+  if (!allowedHosts.has(req.headers.host?.toLowerCase()) || req.headers.origin !== undefined) {
+    res.writeHead(403).end(JSON.stringify({ ok: false, error: 'この接続からは操作できない' }));
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(405, { allow: 'POST' }).end();
+    return;
+  }
+  if (Number(req.headers['content-length']) > maxBody) {
+    res.writeHead(413).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
+    return;
+  }
+  let size = 0;
+  const chunks = [];
+  req.on('data', (d) => {
+    if (res.writableEnded) return;
+    size += d.length;
+    if (size > maxBody) {
+      chunks.length = 0;
+      res.writeHead(413).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
+      return;
+    }
+    chunks.push(d);
+  });
   req.on('end', async () => {
+    if (res.writableEnded) return;
     try {
-      const r = await handle(JSON.parse(body || '{}'));
+      const r = await handle(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
       res.end(JSON.stringify({ ok: true, ...r }));
     } catch (e) { res.end(JSON.stringify({ ok: false, error: e.message })); }
   });
-}).listen(PORT, () => console.log(`drive ready on ${PORT}`));
+}).listen(PORT, '127.0.0.1', () => console.log(`drive ready on ${PORT}`));

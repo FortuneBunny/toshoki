@@ -75,7 +75,8 @@ function routeTiles(world, a, b, transportId) {
 export function findPath(world, from, to, transportId) {
   if (from === to) return { path: [from], edges: [], days: 0, total: 0, tiles: [], steps: [] };
   const grid = world.grid;
-  const ck = `${from}>${to}:${transportId}:${seasonOf(world)}:${grid.version}:${(world.storms || []).filter((s) => s.until > world.day).length}:${world.player.mods?.speed || 0}`;
+  const storms = (world.storms || []).filter((s) => s.until > world.day).map((s) => `${s.x},${s.y},${s.r}`).join(';');
+  const ck = `${from}>${to}:${transportId}:${seasonOf(world)}:${grid.version}:${storms}:${world.player.mods?.speed || 0}`;
   world.routeCache = world.routeCache || new Map();
   if (world.routeCache.has(ck)) return world.routeCache.get(ck);
   const tiles = routeTiles(world, grid.cityTiles[from], grid.cityTiles[to], transportId);
@@ -176,7 +177,7 @@ function eatProvisions(world, m) {
     const eat = Math.min(have, left);
     if (eat > 0) {
       m.cargo[id] = have - eat;
-      if (!m.cargo[id]) delete m.cargo[id];
+      if (!m.cargo[id]) { delete m.cargo[id]; delete m.cost[id]; }
       left -= eat;
     }
     if (!left) break;
@@ -190,7 +191,7 @@ function eatProvisions(world, m) {
     const q = Math.floor(m.cargo[id] * B.starveLoss);
     m.cargo[id] -= q;
     lost += q;
-    if (!m.cargo[id]) delete m.cargo[id];
+    if (!m.cargo[id]) { delete m.cargo[id]; delete m.cost[id]; }
   }
   if (!m.starveWarned) {
     emit(world, { type: 'starve', merchant: m.id, bad: true, text: `${m.name}の隊商は砂漠で食料が尽きた！進みが遅れ、積荷を失っている（食料は なつめやし・干しぶどう・キビ・麦・米）` });
@@ -219,7 +220,7 @@ function banditCheck(world, m, danger) {
     m.cargo[id] -= q;
     lost += q;
     lostValue += q * GOODS[id].base;
-    if (!m.cargo[id]) delete m.cargo[id];
+    if (!m.cargo[id]) { delete m.cargo[id]; delete m.cost[id]; }
   }
   world.stats.banditLoss = (world.stats.banditLoss || 0) + lostValue;
   // 何も奪われなかったときは、時間を止めるほどの出来事ではない
@@ -254,7 +255,7 @@ export function stepTravel(world, m) {
     world.stats.gangHeldDays = (world.stats.gangHeldDays || 0) + 1;
     return;
   }
-  world.player.silver -= m.guards * B.guardWage;
+  world.player.silver -= m.guards * B.guardWage * (world.player.mods?.upkeep ?? 1);
   t.elapsed += 1;
   while (budget > 1e-9 && t.i < t.steps.length) {
     const need = t.steps[t.i] - t.part;

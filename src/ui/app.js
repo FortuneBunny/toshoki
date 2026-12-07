@@ -16,12 +16,24 @@ const KEY_CAMP = 'toshoki.campaign.v1';
 const KEY_SET = 'toshoki.settings.v1';
 const SPEEDS = [0, 1.5, 3, 6]; // 1秒あたりの日数
 const SKIP_RATE = 15; // 次の知らせまで進めるとき
+let saveFailureShown = false;
 
 function readJSON(key, fallback) {
   try { return JSON.parse(store?.getItem(key)) ?? fallback; } catch { return fallback; }
 }
 function writeJSON(key, v) {
-  try { store?.setItem(key, JSON.stringify(v)); } catch { /* 保存できない環境では何もしない */ }
+  saveItem(key, () => JSON.stringify(v));
+}
+
+function saveItem(key, serialize) {
+  try {
+    if (!store) throw new Error('保存先が使えない');
+    store.setItem(key, serialize());
+  } catch {
+    if (saveFailureShown) return;
+    saveFailureShown = true;
+    app.error('保存できなかった。ブラウザの保存先や空き容量を確かめてね');
+  }
 }
 
 const app = {
@@ -56,7 +68,7 @@ app.hasSave = () => !!store?.getItem(KEY_SAVE);
 
 app.save = () => {
   if (!app.world) return;
-  try { store?.setItem(KEY_SAVE, G.serialize(app.world)); } catch { /* 容量不足などは無視 */ }
+  saveItem(KEY_SAVE, () => G.serialize(app.world));
 };
 
 app.loadSave = () => {
@@ -121,6 +133,9 @@ app.unlockHeirloom = (scenarioId) => {
 };
 
 app.showTitle = () => {
+  app.map?.destroy?.();
+  app.map = null;
+  app.world = null;
   app.state.speed = 0;
   clear(document.getElementById('app'));
   titleScreen(app);
@@ -390,6 +405,7 @@ function addFeed(e) {
 
 // ---------- 画面 ----------
 function mount(world) {
+  app.map?.destroy?.();
   app.world = world;
   app.state = { speed: 0, selCity: null, selMerchant: world.player.merchants[0]?.id, pick: null, hoverRoute: null, modals: 0 };
   app.shownSilver = world.player.silver;
@@ -423,13 +439,13 @@ function mount(world) {
 // ---------- 町のないシナリオの始まり（版4 H2） ----------
 app.setupFlow = () => {
   const W = app.world;
-  if (!W.setup) return;
+  if (!W?.setup) return;
   if (G.setupStage(W) === 'family') return familyDialog();
   if (!app.state.found) {
     app.startFound();
     // 一番良い候補地を画面の真ん中に（スマホでは手引きの枠に隠れていた）
     const s = app.state.found?.sites?.[0];
-    if (s) requestAnimationFrame(() => app.map.centerTile(s.x, s.y, 0.9));
+    if (s) requestAnimationFrame(() => { if (app.world === W) app.map.centerTile(s.x, s.y, 0.9); });
   }
 };
 function familyDialog() {
@@ -572,7 +588,7 @@ function renderTop(force = false) {
     app.els.date = h('div', { class: 'date' });
     app.els.speed = h('div', { class: 'speed' });
     add(top, 
-      h('div', { class: 'brand', onclick: () => app.confirm('タイトルへ戻る', '今の状態は自動で保存されています。', () => app.showTitle()) }, h('img', { src: 'assets/svg/ui/sugar-crystal.svg', class: 'icon', alt: '' }), '糖商記', h('small', {}, 'GREAT GLUCOSE EMPIRE')),
+      h('div', { class: 'brand', onclick: () => app.confirm('タイトルへ戻る', '今の状態は自動で保存されています。', () => { app.save(); app.showTitle(); }) }, h('img', { src: 'assets/svg/ui/sugar-crystal.svg', class: 'icon', alt: '' }), '糖商記', h('small', {}, 'GREAT GLUCOSE EMPIRE')),
       app.els.silver, app.els.rep, app.els.streak, app.els.date, app.els.speed,
       G.postsAllowed(app.world) ? (app.els.posts = h('button', { class: 'btn ghost small', title: '地図のどこかに新しい町を開く', onclick: () => app.startFound() }, '')) : null,
       G.techList(app.world).length ? h('button', { class: 'btn ghost small', title: '技術を買う', onclick: () => { setSpeed(0); techDialog(app); } }, '技術') : null,
@@ -753,7 +769,7 @@ function loop() {
         const m = G.getMerchant(w, wake.mid);
         endSkip(`${m?.name || ''}の出発の日（${wake.day}日目）`);
         app.state.hold = true;
-        const open = () => { if (app.state.modals) return setTimeout(open, 200); app.state.hold = false; setSpeed(0); if (m && !m.travel) openDepart(wake.mid, wake.to); };
+        const open = () => { if (app.world !== w) return; if (app.state.modals) return setTimeout(open, 200); app.state.hold = false; setSpeed(0); if (m && !m.travel) openDepart(wake.mid, wake.to); };
         setTimeout(open, 50);
         break;
       }
@@ -796,7 +812,7 @@ function finish() {
   }
   app.save();
   if (!w.finished.win) sfx.defeat();
-  setTimeout(() => { app.state.modals++; resultDialog(app); }, 900);
+  setTimeout(() => { if (app.world === w) { app.state.modals++; resultDialog(app); } }, 900);
 }
 app.checkFinish = () => { if (app.world.finished && !app.world.resultShown) { app.world.resultShown = true; finish(); } };
 
@@ -832,17 +848,33 @@ function hoverRouteTo(id) {
 
 window.addEventListener('beforeunload', () => app.save());
 
-// 開発用: #play=s2 で直接シナリオを始める。#load=<セーブのJSONのURL> で途中の状態から（画面の撮影用）
+// 開発用: #play=s2 で直接始める。#load=<相対パス> で途中の状態から始める。
 const direct = location.hash.match(/play=(\w+)/);
-const loadUrl = location.hash.match(/load=([^&]+)/);
+const loadUrl = location.hash.match(/[#&]load=([^&]*)/);
 if (loadUrl) {
-  fetch(decodeURIComponent(loadUrl[1])).then((r) => r.text()).then((t) => { mount(G.deserialize(t)); devOpens(); });
+  loadFromHash(loadUrl[1]);
 } else if (direct && (G.SCENARIOS[direct[1]] || direct[1] === 'free')) {
   if (/unlockall/.test(location.hash)) app.campaign.unlocked = Object.keys(G.HEIRLOOMS).slice(0, 4);
   app.startScenario(direct[1], /unlockall/.test(location.hash) ? undefined : null);
   devOpens();
 }
 else app.showTitle();
+
+async function loadFromHash(encoded) {
+  try {
+    const path = decodeURIComponent(encoded);
+    if (!path || path.trim() !== path || path.startsWith('/') || /\/\/|[:\\\x00-\x1f\x7f]/.test(path)) throw new Error('セーブは相対パスで指定してね');
+    const url = new URL(path, location.href);
+    if (url.origin !== location.origin) throw new Error('同じサイトのセーブを指定してね');
+    const r = await fetch(url, { redirect: 'error' });
+    if (!r.ok) throw new Error(`セーブが開けなかった（${r.status}）`);
+    mount(G.deserialize(await r.text()));
+    devOpens();
+  } catch (e) {
+    app.showTitle();
+    app.error(`セーブを読み込めなかった: ${e.message}`);
+  }
+}
 
 function devCity() {
   const w = app.world;
@@ -883,8 +915,8 @@ function devOpens() {
   if (/selftest/.test(location.hash)) { app.setSetting('sound', false); import('./selftest.js').then((m) => m.selftest(app)); }
   if (/open=result/.test(location.hash)) { app.world.finished = { win: true, rank: 'S', day: 100, score: 3200 }; app.state.modals++; resultDialog(app); }
   if (/open=help/.test(location.hash)) { app.state.modals++; helpDialog(app); }
-  if (/open=tech/.test(location.hash)) { app.state.modals++; techDialog(app); }
-  if (/open=hire/.test(location.hash)) { app.state.modals++; hireDialog(app, app.world.player.merchants[0].city, G.hireCost(app.world), G.merchantCap(app.world)); }
+  if (/open=tech/.test(location.hash)) { techDialog(app); }
+  if (/open=hire/.test(location.hash)) { hireDialog(app, app.world.player.merchants[0].city, G.hireCost(app.world), G.merchantCap(app.world)); }
   if (/open=settings/.test(location.hash)) { app.state.modals++; settingsDialog(app); }
   if (/open=ledger/.test(location.hash)) { app.state.modals++; ledgerDialog(app); }
   if (/open=depart/.test(location.hash)) { app.state.modals++; const m = G.getMerchant(app.world, app.state.selMerchant); const to = Object.keys(app.world.cities).find((k) => k !== m.city && app.world.player.knowledge[k]) || Object.keys(app.world.cities).find((k) => k !== m.city); departDialog(app, m.id, to); }

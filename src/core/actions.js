@@ -3,13 +3,15 @@ import { TALENTS, TALENT_IDS } from '../data/talents.js';
 // プレイヤーの操作。ブラウザの UI と CLI は必ずここを通す。
 // どの関数も { ok: true, ... } か { ok: false, error } を返す。
 import { GOODS } from '../data/goods.js';
-import { quote, cityWants } from './market.js';
+import { cityWants } from './market.js';
 import { TRANSPORTS, ROUTE_KINDS } from '../data/transports.js';
 import { BUILDINGS } from '../data/buildings.js';
 import { BALANCE as B } from '../data/balance.js';
 import { tick, addMerchant, drainEvents } from './world.js';
 import { cityTier } from './city.js';
-import { executeTrade, previewTrade, moveWarehouse } from './trade.js';
+import { executeTrade, previewTrade, moveWarehouse, sellValue } from './trade.js';
+import { fairRoom, noteShiftSale } from './shifts.js';
+import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
 import { cargoUsed, cargoCap, findPath, canDepart } from './caravan.js';
 import { gridKey, P } from './grid.js';
@@ -60,8 +62,8 @@ export function travel(world, mid, to, { guards = 0 } = {}) {
   if (err) return err;
   if (!world.cities[to]) return fail(`不明な町: ${to}（町: ${Object.values(world.cities).map((c) => `${c.name}=${c.id}`).join('、')}。日本語の名前でもよい）`);
   if (to === m.city) return fail('すでにその町にいる');
-  if (guards < 0 || guards > 12) return fail('護衛は0〜12人');
-  m.guards = Math.floor(guards);
+  if (!Number.isInteger(guards) || guards < 0 || guards > 12) return fail('護衛は0〜12人の整数');
+  m.guards = guards;
   const r = departWithExpectation(world, m, to);
   if (!r.ok) { m.guards = 0; return fail(r.error); }
   return { ok: true, days: r.days };
@@ -95,7 +97,14 @@ export function dismissMerchant(world, mid) {
   let gain = TRANSPORTS[m.transport].cost * 0.5;
   const city = world.cities[m.city];
   for (const [g, q] of Object.entries(m.cargo)) {
-    if (cityWants(city, g)) { gain += quote(world, city, g, -q); city.stock[g] = (city.stock[g] || 0) + q; }
+    if (!cityWants(city, g)) continue;
+    const n = Math.min(q, fairRoom(world, city, g), portRoom(world, m, city, g));
+    if (n <= 0) continue;
+    const value = sellValue(world, m, city, g, n);
+    gain += value;
+    notePortSale(world, m, city, g, n);
+    noteShiftSale(world, city, g, n, value);
+    city.stock[g] = (city.stock[g] || 0) + n;
   }
   world.player.silver += gain;
   world.player.merchants = world.player.merchants.filter((x) => x !== m);
@@ -144,7 +153,8 @@ export function hireCandidates(world) {
     const talent = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
     // 名前を使い切ったら「二世」を付ける（同じ名前が並ばないように）
     let [name, portrait] = names[(out.length + n) % names.length] || NAMES[(out.length + n) % NAMES.length];
-    for (let k = 2; used.has(name) || out.some((o) => o.name === name); k++) name = `${name.replace(/[二三四五六七八九]世$/, '')}${'二三四五六七八九'[Math.min(k, 9) - 2]}世`;
+    const base = name;
+    for (let k = 2; used.has(name) || out.some((o) => o.name === name); k++) name = `${base}${'二三四五六七八九十'[k - 2] ?? k}世`;
     out.push({ name, portrait, talent });
   }
   return out;
@@ -466,7 +476,7 @@ export function setOrder(world, mid, order) {
   order = { ...order, stops: prep.stops };
   // 臨時の便の予約は、いつもの便を組み直しても残す（keepAlt）
   const alts = order.keepAlt ? (m.order?.alts || []).filter((a) => a.until > world.day) : [];
-  m.order = { stops: order.stops, next: 0, paused: false, since: world.day, profit: 0, runs: 0, guards: Math.max(0, Math.min(12, Math.floor(order.guards || 0))), reserve: Math.max(0, Math.floor(order.reserve ?? 50)), alts, altSeq: m.order?.altSeq || 0,
+  m.order = { stops: order.stops, next: 0, paused: false, since: world.day, profit: 0, runs: 0, guards: Number.isFinite(order.guards) ? Math.max(0, Math.min(12, Math.floor(order.guards))) : 0, reserve: Number.isFinite(order.reserve) ? Math.max(0, Math.floor(order.reserve)) : 50, alts, altSeq: m.order?.altSeq || 0,
     // 強盗団の「待つ」は、便を組み直しても残す（画面だけのテスト6回目の Opus: 押し直しのたびに戻った）
     gangWait: order.gangWait ?? m.order?.gangWait ?? [], gangAvoid: order.gangAvoid ?? m.order?.gangAvoid ?? false };
   emit(world, { type: 'order', merchant: m.id, big: true, text: `${m.name}の定期便を設定した。あとは自動で回る${mergedNote ? '（同じ町が続く停泊地は1つにまとめた。最後に出発地を書かなくても、最初の町へ戻って繰り返す）' : ''}` });
