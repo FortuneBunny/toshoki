@@ -4,6 +4,7 @@ import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
 import { RULES } from '../data/help.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
+import { postUpgradeText } from './postUpgradeText.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, HEIRLOOMS, SCENARIOS, SCENARIO_ORDER } = G;
 
@@ -32,6 +33,14 @@ export function modal(app, title, body, footer, { wide = false, onClose } = {}) 
 export function renderSide(app, el) {
   const world = app.world;
   clear(el);
+  const sites = app.state.found?.sites;
+  if (sites?.some((s) => s.reachText)) {
+    add(el, h('div', { class: 'section' }, '交易所の候補'),
+      sites.map((s) => h('div', {},
+        h('button', { class: 'btn small', onclick: () => app.foundAt(s.x, s.y) }, `${s.x},${s.y}（人口${s.preview.pop}から）`),
+        s.reachText ? h('div', { class: 'dim' }, s.reachText) : null)));
+    return;
+  }
   const cityId = app.state.selCity;
   if (cityId) add(el, cityPanel(app, cityId));
   else add(el, overview(app));
@@ -51,18 +60,14 @@ function upgradeBlock(app, c) {
   const cost = G.expandCost(world, c.id);
   const costText = postCostText(world, c.id);
   const capped = c.pop >= G.housingCap(c, G.cityTier(c)) * 0.98;
-  const [cx, cy] = world.grid?.cityTiles?.[c.id] || [0, 0];
-  const now = G.cityRadius(c, G.cityTier(c));
-  const r = G.cityRadius({ ...c, grade: next }, 0);
-  const gain = world.hamlets ? G.coveredBy(world, cx, cy, r) : { hamlets: [], wilds: [] };
-  const gains = [...gain.hamlets.map((hm) => `${hm.name}（人口${hm.pop}）`), ...gain.wilds.map((w) => G.CIVICS[w.type].name)];
+  const details = postUpgradeText(world, c);
   const short = cost - world.player.silver;
   const presence = G.hasPresence(world, c.id);
   const why = short > 0 ? `銀があと${fmt(short)}足りない` : !presence ? '自分の商人がいるか、定期便が回っている必要がある' : '';
   return h('div', { class: `upgrade-box ${capped ? 'hot' : ''}` },
     h('div', {}, capped ? h('b', { class: 'amber' }, '⚠ 家を建てる空き地がなく、人口が頭打ち。格上げで圏を広げよう') : h('b', {}, `「${G.gradeName(next)}」に格上げできる`)),
-    h('div', { class: 'dim', style: { fontSize: '12px' } }, `圏 ${now}→${r}マス。${next === 1 ? '工房と需要施設（宮殿のほか）を建てられる。' : '宮殿も建てられる。'}${gains.length ? `圏に入る: ${gains.join('、')}` : ''}`),
-    h('button', { class: `btn small ${capped ? 'primary' : ''}`, disabled: !!why || undefined, title: why, onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ ${costText}`, `市場の圏が${r}マスに広がります。${gains.length ? `${gains.join('、')}が圏に入ります。` : ''}`, () => app.run(() => G.expandMarket(world, c.id), 'build')) }, `「${G.gradeName(next)}」に格上げ ${costText}`),
+    h('div', { class: 'dim', style: { fontSize: '12px' } }, details),
+    h('button', { class: `btn small ${capped ? 'primary' : ''}`, disabled: !!why || undefined, title: why, onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ ${costText}`, details, () => app.run(() => G.expandMarket(world, c.id), 'build')) }, `「${G.gradeName(next)}」に格上げ ${costText}`),
     why ? h('span', { class: 'faint', style: { fontSize: '11px', marginLeft: '6px' } }, why) : null);
 }
 

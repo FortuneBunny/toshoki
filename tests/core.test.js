@@ -19,6 +19,40 @@ function startScenario(id) {
   return w;
 }
 
+test('砂の海の表示用の候補は、目標の集落を開設時に取り込み、格上げで近くの集落に届く場所を先に出す', () => {
+  const w = G.createWorld('s4', { seed: 42 });
+  const original = G.foundSites(w, 12);
+  assert.deepEqual([original[0].x, original[0].y], [91, 52]);
+  const [first, ...others] = G.displayedFoundSites(w, 12);
+  assert.match(first.reachText, /開設時から蜃気楼オアシスに届く。市場にするとぶどうの泉にも届く/);
+  assert.match(others.find((s) => s.x === 91 && s.y === 52).reachText, /どの格でもぶどうの泉には届かない/);
+  assert.ok(others.some((s) => /大市場にすると蜃気楼オアシスにも届く/.test(s.reachText)));
+  assert.deepEqual(G.foundSites(w, 12), original);
+  assert.ok(G.foundPost(w, first.x, first.y).ok);
+  assert.equal(w.hamlets.find((h) => h.name === '蜃気楼オアシス').absorbedBy, 'post1');
+  assert.equal(w.hamlets.find((h) => h.name === 'ぶどうの泉').absorbedBy, null);
+  assert.ok(G.expandMarket(w, 'post1').ok);
+  G.tick(w);
+  assert.equal(w.hamlets.find((h) => h.name === 'ぶどうの泉').absorbedBy, 'post1');
+});
+
+test('琥珀京の入荷の予告は在庫を見て、流れが戻っても値が上がる時期を出す', () => {
+  const w = startScenario('s2');
+  const c = w.cities.kohaku;
+  G.advance(w, 22, silent);
+  const outlook = (good) => G.cityOutlook(w, c).find((note) => note.text.startsWith(`${good}の入荷`)).text;
+  assert.match(outlook('麦'), /上がりにくい（在庫約\d+日分/);
+  G.advance(w, 35, silent);
+  const before = G.serialize(w);
+  assert.match(outlook('なつめやし'), /入荷が戻ってくる.*74日目ごろに値の山を迎える見込み/);
+  assert.equal(G.serialize(w), before);
+  const price = G.unitBuy(w, c, 'dates');
+  const stock = c.stock.dates;
+  G.advance(w, 17, silent);
+  assert.ok(G.unitBuy(w, c, 'dates') > price * 1.3);
+  assert.ok(c.stock.dates < stock);
+});
+
 test('季節風の切り替わり前に出航するときも、案内・出発・実際の日数がそろう', () => {
   for (const [day, talent, expected] of [[179, null, 16], [179, 'sailor', 14], [180, null, 7], [180, 'sailor', 6]]) {
     const w = startScenario('s6');
@@ -1466,6 +1500,12 @@ test('産地の不作の予告（試作）: 予告した期間だけ、その品
     G.foundPost(w, s.x, s.y);
     const x = w.blights[0];
     assert.equal(JSON.parse(G.serialize(w)).blights.length, 0);
+    G.advance(w, x.announce, silent);
+    assert.equal(w.day, x.announce);
+    const notice = w.log.find((e) => e.type === 'blight' && e.blight === x.id);
+    assert.equal(notice.day, x.announce);
+    assert.match(notice.text, /琥珀京では.*在庫約\d+日分/);
+    assert.ok(G.cityOutlook(w, w.cities.kohaku).some((n) => /の不作.*在庫約\d+日分/.test(n.text)));
     while (w.day < x.start) G.advance(w, 1, { stopOn: new Set() });
     assert.equal(G.knownBlights(w).length, 1);
     G.advance(w, 1, { stopOn: new Set() });

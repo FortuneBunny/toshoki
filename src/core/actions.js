@@ -272,8 +272,7 @@ export function expandMarket(world, cityId) {
     if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
     world.player.silver -= cost;
     city.grade += 1;
-    const what = city.grade === 1 ? '工房と需要施設を建てられるようになった' : '宮殿も建てられるようになった';
-    emit(world, { type: 'expand', city: cityId, big: true, text: `${city.name}を「${gradeName(city.grade)}」に格上げした！市場の圏が広がり、${what}` });
+    emit(world, { type: 'expand', city: cityId, big: true, text: `${city.name}を「${gradeName(city.grade)}」に格上げした！市場の圏は${cityRadius(city, cityTier(city))}マス` });
     return { ok: true, cost, grade: city.grade };
   }
   if ((city.district.radiusBonus || 0) >= 2) return fail('これ以上は広げられない（町が育つと自然に広がる）');

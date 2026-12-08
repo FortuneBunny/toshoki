@@ -9,7 +9,7 @@ import { CIVICS } from '../data/district.js';
 import { dwellingDemand, updateDwellingSat, dwellingStatus, assignDwelling } from './dwelling.js';
 import { gainRep } from './trade.js';
 import { shiftNotes } from './shifts.js';
-import { blightNotes } from './blights.js';
+import { blightActive, blightNotes, knownBlights } from './blights.js';
 import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix } from './festivals.js';
 import { gangNotes } from './gangs.js';
 import { marketNotes } from './markets.js';
@@ -403,6 +403,38 @@ export function growthPlanText(world, city, target) {
   return parts.join('。');
 }
 
+// 今の町のまま、取引や新しい出来事がないときの値の目安。
+export function stockPriceOutlook(world, city, good, days) {
+  const copy = { ...city, stock: { ...city.stock }, sweetHist: [...(city.sweetHist || [])] };
+  const waves = world.scenario.cities?.find((c) => c.id === city.id)?.waves || {};
+  const blights = knownBlights(world);
+  const modifiers = world.modifiers.filter((m) => m.city === city.id && m.kind === 'prod');
+  const labor = Math.min(2, Math.max(0.5, Math.sqrt(city.pop / city.basePop)));
+  const staff = city.district ? staffing(city) : 1;
+  const initial = midPrice(copy, good);
+  const demand = dailyDemand(city, good, false);
+  const stock = demand > 0 ? `在庫約${Math.round((city.stock[good] || 0) / demand)}日分` : `在庫約${Math.round(city.stock[good] || 0)}個`;
+  let peak = initial;
+  let peakDay = world.day;
+  for (let day = world.day + 1; day <= world.day + days; day++) {
+    for (const [id, rate] of Object.entries(copy.produces)) {
+      const cap = Math.max(20, dailyDemand(copy, id, false) * B.stockCapDays, rate * 15);
+      if ((copy.stock[id] || 0) >= cap) continue;
+      let mod = waves[id]?.demand ? 1 : supplyWave(world, city.id, id, day);
+      for (const m of modifiers) if (m.until > day && m.goods.includes(id)) mod *= m.mult;
+      if (blights.some((x) => x.good === id && blightActive({ day }, x))) mod *= world.scenario.blights.cut;
+      copy.stock[id] = (copy.stock[id] || 0) + rate * labor * staff * mod;
+    }
+    consume(world, copy);
+    const price = midPrice(copy, good);
+    if (price > peak) { peak = price; peakDay = day; }
+  }
+  const rise = Math.round((peak / initial - 1) * 100);
+  const when = peakDay === world.day + days ? `${peakDay}日目ごろまで上がる` : `${peakDay}日目ごろに値の山を迎える`;
+  if (rise < 15) return `取引がなければ、値は大きく上がりにくい（${stock}${rise >= 3 ? `、${when}見込み・今より約${rise}%高い` : ''}）`;
+  return `取引がなければ、${when}見込み（${stock}、今より約${rise}%高い）`;
+}
+
 // 町のこれから（版4: 読む材料は相場の古さではなく、町の糖度の流れ）。相場の横に出す短い印
 // kind: rush / crash / rushSoon / up / down / hungry
 export function cityOutlook(world, city, merchant) {
@@ -444,8 +476,9 @@ export function cityOutlook(world, city, merchant) {
       else if (soon > now + 0.05) out.push({ kind: 'up', text: `${GOODS[g].name}の需要が戻ってくる（今${Math.round(now * 100)}%。これから${GOODS[g].name}が高く売れる）` });
       continue;
     }
-    if (soon < now - 0.05) out.push({ kind: 'down', text: `${GOODS[g].name}の入荷が細っていく（いちばん少ないのは約${t}日後。そのころ${GOODS[g].name}が高くなる）` });
-    else if (soon > now + 0.05) out.push({ kind: 'up', text: `${GOODS[g].name}の入荷が戻ってくる（今${Math.round(now * 100)}%。これから${GOODS[g].name}は安くなる）` });
+    const flow = soon < now - 0.05 ? `入荷が細っていく（いちばん少ないのは約${t}日後）` :
+      soon > now + 0.05 ? `入荷が戻ってくる（今${Math.round(now * 100)}%）` : `入荷は今${Math.round(now * 100)}%`;
+    out.push({ kind: 'shift', text: `${GOODS[g].name}の${flow}。${stockPriceOutlook(world, city, g, Math.ceil(waves[g].period / 2))}` });
   }
   // ライバルの隊商が、この町へ品を運んでいる（着くと、その品の値が下がる）。ライバルの動きも読む材料（柱1）
   for (const r of world.rivals || []) {

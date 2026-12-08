@@ -393,6 +393,29 @@ test('開拓魂の開設と格上げはボタンと確かめの窓で元の費�
   assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w, id)));
 });
 
+test('砂の海の候補と格上げの確かめに、届く集落と増えるものが出る', async (t) => {
+  const { document } = browser(t, '#play=s4&seed=42');
+  await import('../src/ui/app.js?s4-site-upgrade');
+  const app = window.__toshoki;
+  app.map.screenPos = () => [0, 0];
+  app.startFound();
+  const side = document.querySelector('.side-scroll');
+  const site = side.querySelector('button');
+  assert.match(site.textContent, /94,54/);
+  assert.match(side.textContent, /市場にするとぶどうの泉にも届く/);
+  assert.match(side.textContent, /どの格でもぶどうの泉には届かない/);
+  site.click();
+  const opening = document.querySelector('.modal');
+  assert.match(opening.textContent, /市場にするとぶどうの泉にも届く/);
+  opening.find((e) => e.tag === 'button' && e.textContent === '決定').click();
+  const upgrade = side.find((e) => e.tag === 'button' && e.textContent.includes('に格上げ'));
+  upgrade.click();
+  const confirmation = document.querySelector('.modal').textContent;
+  assert.match(confirmation, /900銀.*圏 2→4マス。空きマス 16→71/);
+  assert.match(confirmation, /工房 増えない。需要施設 建てられる種類は増えない/);
+  assert.match(confirmation, /翌日、圏に入る: ぶどうの泉（人口\+120）、隊商宿/);
+});
+
 test('家訓の売値と手数料は取引に、開拓魂の手数料と職人気質の利点は町にも出る', (t) => {
   const { document } = browser(t);
   const panel = document.createElement('div');

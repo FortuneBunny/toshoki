@@ -85,6 +85,37 @@ export function siteGoods(world, x, y) {
 
 // 候補地: 道や水辺に沿って、開ける場所を土地の良さの順に
 export function foundSites(world, limit = 8, { from = null } = {}) {
+  return findSites(world, limit, from, false);
+}
+
+export function displayedFoundSites(world, limit = 8) {
+  return findSites(world, limit, null, !!world.scenario.pioneer);
+}
+
+const siteDistance = (x, y, p) => Math.max(Math.abs(p.x - x), Math.abs(p.y - y));
+
+// 目標の集落と、大市場の圏のすぐ外までにある集落を見る。
+function siteReach(world, x, y) {
+  const goals = (world.scenario.goals || []).filter((g) => g.type === 'hamletPost').map((g) => g.hamlet);
+  const radii = B.postGradeRadius;
+  return (world.hamlets || []).flatMap((hm) => {
+    const d = siteDistance(x, y, hm);
+    const goal = goals.includes(hm.name);
+    if (hm.absorbedBy || (!goal && d > radii.at(-1) + 2)) return [];
+    return [{ name: hm.name, goal, grade: radii.findIndex((r) => d <= r) }];
+  });
+}
+
+function reachText(reach) {
+  return reach.map(({ name, grade }) => grade < 0 ? `どの格でも${name}には届かない` :
+    grade === 0 ? `開設時から${name}に届く` : `${gradeName(grade)}にすると${name}にも届く`).join('。');
+}
+
+export function siteReachText(world, x, y) {
+  return reachText(siteReach(world, x, y));
+}
+
+function findSites(world, limit, from, display) {
   const grid = world.grid;
   const out = [];
   // 町のないシナリオ: 近い場所ほど上に（from: 起点のマス。既定は自分の交易所か一族の館）
@@ -115,11 +146,20 @@ export function foundSites(world, limit = 8, { from = null } = {}) {
       out.push({ x, y, goods, score: fertile + goods.length * 10 - Math.abs(near - 22) * 0.5, near: nearId, nearDist: near });
     }
   }
-  out.sort((a, b) => b.score - a.score);
+  if (display) {
+    for (const s of out) {
+      const reach = siteReach(world, s.x, s.y);
+      s.reachText = reachText(reach);
+      s.displayScore = s.score + reach.reduce((sum, { goal, grade }) =>
+        sum + (grade < 0 ? 0 : (3 - grade) * (goal ? 16 : 4)), 0);
+    }
+  }
+  out.sort((a, b) => display ? b.displayScore - a.displayScore : b.score - a.score);
   // 近すぎる候補は間引く
   const picked = [];
   for (const s of out) {
-    if (picked.some((p) => Math.max(Math.abs(p.x - s.x), Math.abs(p.y - s.y)) < (world.scenario.pioneer ? 6 : 10))) continue;
+    if (picked.some((p) => siteDistance(s.x, s.y, p) <
+      (display && p.reachText !== s.reachText ? 3 : world.scenario.pioneer ? 6 : 10))) continue;
     picked.push(s);
     if (picked.length >= limit) break;
   }

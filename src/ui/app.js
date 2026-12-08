@@ -515,7 +515,7 @@ function finishPath(to) {
 app.startFound = () => {
   const W = app.world;
   if (!G.postsAllowed(W)) return app.error('このシナリオでは交易所を開けない');
-  app.state.found = { sites: G.foundSites(W, W.setup ? 12 : 8) };
+  app.state.found = { sites: G.displayedFoundSites(W, W.setup ? 12 : 8) };
   setSpeed(0);
   if (W.setup) { app.setupToast?.remove(); app.setupToast = fx.toast('一族の館の近く（黄色の枠の中）に、最初の交易所を置こう（無料）。緑の印は、集落を圏に入れられる場所', { icon: 'ui/workshop', sticky: true }); }
   else fx.toast(`交易所を開く場所を選ぶ（緑の印がおすすめ。${W.scenario.pioneer ? '集落や古い建物のそば' : '道か水辺から2マス以内'}）。費用 ${postCostText(W)}・Esc でやめる`, { icon: 'ui/workshop' });
@@ -530,15 +530,18 @@ function foundAt(x, y) {
   if (why) return app.error(why);
   const setup = !!W.setup;
   app.state.found = null;
+  app.render();
   let what;
   if (W.scenario.pioneer) {
     // 町のないシナリオ: 圏に入る集落と古い建物、格上げで入るもの
     const pv = G.sitePreview(W, x, y);
+    const reach = G.siteReachText(W, x, y);
     const hamText = (list) => list.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、');
     what = [
       h('p', {}, pv.hamlets.length ? `圏に入る集落: ${hamText(pv.hamlets)}` : '圏に入る集落はない（人が少なく、採れる品もない）'),
       pv.wilds.length ? h('p', {}, `圏に入る古い建物: ${pv.wilds.map((w) => `${G.CIVICS[w.type].name}（${Object.keys(G.CIVICS[w.type].flat).filter((g) => W.scenario.goods.includes(g)).map((g) => GOODS[g].name).join('・')}を毎日買う）`).join('、')}`) : null,
-      h('p', { class: 'muted' }, `人口${pv.pop}人から始まる。${pv.later.hamlets.length || pv.later.wilds.length ? `「市場」に格上げすると、${[hamText(pv.later.hamlets), pv.later.wilds.map((w) => G.CIVICS[w.type].name).join('、')].filter(Boolean).join('、')}も入る。` : ''}違う食べ物を届けると育つ`),
+      reach ? h('p', {}, reach) : null,
+      h('p', { class: 'muted' }, `人口${pv.pop}人から始まる。${pv.later.wilds.length ? `「市場」に格上げすると、${pv.later.wilds.map((w) => G.CIVICS[w.type].name).join('、')}も入る。` : ''}違う食べ物を届けると育つ`),
     ];
   } else what = h('p', { class: 'muted' }, `採れそうな品: ${G.siteGoods(W, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。食べ物と甘味を届けると育つ`);
   app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), what),

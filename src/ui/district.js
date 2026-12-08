@@ -4,6 +4,7 @@ import { modal } from './panels.js';
 import * as G from '../core/index.js';
 import { houseSprite } from './world.js';
 import { postCostText } from './heirloomText.js';
+import { postUpgradeText } from './postUpgradeText.js';
 
 const TW = 52; // マスの幅
 const TH = 26; // マスの高さ
@@ -65,7 +66,8 @@ export function openDistrict(app, cityId) {
       // 交易所は格上げで広げる（交易所 → 市場 → 大市場）
       const next = city.grade + 1;
       const costText = postCostText(world, cityId);
-      add(palette, h('button', { class: 'btn small', disabled: !canBuild || next > 2 || world.player.silver < ec || undefined, title: next <= 2 && world.player.silver < ec ? `銀があと${Math.ceil(ec - world.player.silver)}足りない` : '', onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ ${costText}`, `市場の圏が${G.BALANCE.postGradeRadius[next]}マスに広がります。${next === 1 ? '工房と需要施設（宮殿のほか）を建てられるようになります。' : '宮殿も建てられるようになります。'}`, () => { app.run(() => G.expandMarket(world, cityId), 'build'); render(); }) }, next > 2 ? 'いちばん上の格（大市場）' : `「${G.gradeName(next)}」に格上げ ${costText}${world.player.silver < ec ? `（あと${Math.ceil(ec - world.player.silver)}銀）` : ''}`));
+      const details = next <= 2 ? postUpgradeText(world, city) : '';
+      add(palette, h('button', { class: 'btn small', disabled: !canBuild || next > 2 || world.player.silver < ec || undefined, title: details, onclick: () => app.confirm(`「${G.gradeName(next)}」に格上げ ${costText}`, details, () => { app.run(() => G.expandMarket(world, cityId), 'build'); render(); }) }, next > 2 ? 'いちばん上の格（大市場）' : `「${G.gradeName(next)}」に格上げ ${costText}${world.player.silver < ec ? `（あと${Math.ceil(ec - world.player.silver)}銀）` : ''}`));
     } else add(palette, h('button', { class: 'btn small', disabled: !canBuild || (d.radiusBonus || 0) >= 2 || undefined, onclick: () => app.confirm(`市場の圏を広げる（${ec}銀）`, '建物を置ける範囲が1マス広がります（最大2回）。', () => { app.run(() => G.expandMarket(world, cityId), 'build'); render(); }) }, `市場の圏を広げる ${ec}銀`));
 
     // 右: 区画の絵

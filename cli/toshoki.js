@@ -9,6 +9,7 @@ import * as G from '../src/core/index.js';
 import { portMarketSale } from '../src/core/markets.js';
 import { RULES } from '../src/data/help.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
+import { postUpgradeText } from '../src/ui/postUpgradeText.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, SCENARIOS, SCENARIO_ORDER, HEIRLOOMS } = G;
 const heirloomRule = '家訓は達成済みのシナリオかフリープレイだけ。new --heirloom <家訓> --cleared <達成したセーブ> で選ぶ（--cleared は複数指定可）。フリープレイでは早耳を選べない。家訓つきの結果は別に残る。';
@@ -252,7 +253,10 @@ function statusText(world, opts = {}) {
   for (const x of G.knownMarkets(world)) out.push(`⚓ 港の市の予告#${x.id}: ${world.cities[x.city].name}の${GOODS[x.good].name} ${G.marketStateText(world, x)}。${G.marketShipText(world)}${GOODS[x.good].name}は上限なしで高値`);
   for (const x of G.knownGangs(world)) out.push(`🗡 強盗団の予告#${x.id}: ${G.gangZone(world, x).name} ${G.gangStateText(world, x)}。護衛では防げない`);
   for (const x of G.knownFestivals(world)) out.push(`🎆 大祭の予告#${x.id}: ${world.cities[x.city].name}で大祭 ${G.festivalStateText(world, x)}。${G.festivalCountText(world, x.city) || 'この間に始まったラッシュは祝いが大きい'}`);
-  for (const x of G.knownBlights(world)) out.push(`🌾 不作の予告#${x.id}: ${GOODS[x.good].name}が不作 ${G.blightStateText(world, x)}。どの産地も作る量が約${Math.round(world.scenario.blights.cut * 10)}割に`);
+  for (const x of G.knownBlights(world)) {
+    const outlook = G.blightPriceText(world, x);
+    out.push(`🌾 不作の予告#${x.id}: ${GOODS[x.good].name}が不作 ${G.blightStateText(world, x)}。どの産地も作る量が約${Math.round(world.scenario.blights.cut * 10)}割に${outlook ? `。${outlook}` : ''}`);
+  }
   for (const x of G.knownShifts(world)) out.push(`📣 予告#${x.id}: ${world.cities[x.low].name}で${GOODS[x.good].name}が安い ${G.lowStateText(world, x)} / ${world.cities[x.fair].name}の隊商市 ${G.fairStateText(world, x)}。臨時の便の期間の目安は shifts`);
   // 町にいて定期便のない商人には、次の一手の例を1つ（詳しくは advice）
   for (const m of pl.merchants) if (!m.travel && !m.order && world.day < 120) out.push(`  💡 #${m.id} 次の一手の例: ${G.adviceText(world, m.id)[0]}（ほかの案は advice）`);
@@ -801,9 +805,9 @@ function run(world, cmd, pos, opts) {
       else out.push(`■ 交易所の候補（開いた数 ${G.postsFounded(world)}/${allowed}、次の費用 ${postCostText(world)}。道か水辺から2マス以内、ほかの町から14マス以上）。交易所は人口${G.POST_POP}人の集落から始まり、最初の産出は1日2個ほど。食べ物と甘味を届けて育てる拠点`);
       if (world.scenario.pioneer) {
         // 町のないシナリオ: 圏に入る集落と古い建物
-        for (const s of G.foundSites(world, 12)) {
+        for (const s of G.displayedFoundSites(world, 12)) {
           const pv = s.preview;
-          out.push(`  ${s.x},${s.y}（${s.dist}マス先）  人口${pv.pop}から  集落: ${pv.hamlets.map((hm) => `${hm.name}（${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `  古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}${pv.later.hamlets.length || pv.later.wilds.length ? `  市場に格上げで +${[...pv.later.hamlets.map((hm) => hm.name), ...pv.later.wilds.map((w) => G.CIVICS[w.type].name)].join('・')}` : ''}`);
+          out.push(`  ${s.x},${s.y}（${s.dist}マス先）  人口${pv.pop}から  集落: ${pv.hamlets.map((hm) => `${hm.name}（${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `  古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}${pv.later.wilds.length ? `  市場に格上げで +${pv.later.wilds.map((w) => G.CIVICS[w.type].name).join('・')}` : ''}${s.reachText ? `  ${s.reachText}` : ''}`);
         }
         break;
       }
@@ -1264,7 +1268,7 @@ function run(world, cmd, pos, opts) {
     }
     case 'expand': {
       const at = hereCity(world, opts);
-      if (pos[0] !== 'confirm') { const ca = world.cities[at]; out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${postCostText(world, at)}。確定するには: expand confirm`) : `${ca.name}の市場の圏を1マス広げる: ${postCostText(world, at)}。確定するには: expand confirm`); break; }
+      if (pos[0] !== 'confirm') { const ca = world.cities[at]; out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${postCostText(world, at)}。${postUpgradeText(world, ca)} 確定するには: expand confirm`) : `${ca.name}の市場の圏を1マス広げる: ${postCostText(world, at)}。確定するには: expand confirm`); break; }
       const costText = postCostText(world, at);
       after(G.expandMarket(world, at));
       out.push(`広げた（${costText}）`);

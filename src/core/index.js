@@ -29,7 +29,7 @@ export { SCENARIOS, SCENARIO_ORDER } from '../data/scenarios.js';
 export { TALENTS, TALENT_IDS } from '../data/talents.js';
 export { HEIRLOOMS, heirloomText, heirloomFor, selectableHeirlooms, heirloomUnavailable, noticeLeadText, recordCampaignResult, migrateCampaignHeirlooms, resultHeirloom } from '../data/heirlooms.js';
 export { validateOrder, baseStops, runOrder } from './orders.js';
-export { knownBlights, blightActive, blightStateText } from './blights.js';
+export { knownBlights, blightActive, blightStateText, blightPriceText } from './blights.js';
 export { knownMarkets, marketActive, marketOn, marketStateText, portRoomLeft, portRoom, shipText as marketShipText, trialLeft, portWhy, marketDepart } from './markets.js';
 export { knownGangs, gangActive, gangZone, gangStateText, inGangZone, gangCrossings, gangCrossText, travelGangCrossings, safeDepartDay, gambleDepartDay, setOrderGangWait, gangChanceOn, gangBoostOn } from './gangs.js';
 export { knownFestivals, festivalActive, festivalOn, festivalStateText, festivalCountText } from './festivals.js';

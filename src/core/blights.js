@@ -4,6 +4,7 @@
 import { GOODS } from '../data/goods.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
+import { stockPriceOutlook } from './city.js';
 
 // シナリオの定義: blights: { goods: [品], first: [最初の開始日の幅], gap: [休みの幅], lead: 予告の日数, days: 続く日数, cut: 作る量の倍率 }
 export function planBlights(world) {
@@ -39,6 +40,9 @@ export const blightStateText = (world, x) => (blightActive(world, x) ? `今（�
 const cutText = (world) => `作る量が約${Math.round(world.scenario.blights.cut * 10)}割に`;
 // その品を作っている町（予告の文に出す）
 const producers = (world, good) => Object.values(world.cities).filter((c) => (c.produces?.[good] || 0) > 0);
+const priceText = (world, x, city) => stockPriceOutlook(world, city, x.good, x.end - world.day + 10);
+export const blightPriceText = (world, x) => producers(world, x.good)
+  .map((city) => `${city.name}では${priceText(world, x, city)}`).join('。');
 
 // 毎日の補正（applyModifiers の中）: どの産地も、作る量を cut 倍に
 export function applyBlights(world) {
@@ -58,8 +62,8 @@ export function updateBlights(world) {
   for (const x of world.blights || []) {
     const g = GOODS[x.good].name;
     if (world.day === x.announce) {
-      const names = producers(world, x.good).map((c) => c.name).join('・');
-      emit(world, { type: 'blight', big: true, blight: x.id, text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${g}が不作になる。どの産地も${cutText(world)}（今${g}を作っている町: ${names || 'なし'}）。入荷が細る町では${g}が高くなり、${g}を食べる交易所の食卓も足りなくなる。始まる前に、自分の交易所へ多めに届けておけば（市場の在庫が食卓になる）食卓が持つ。積荷に残しておけば、高くなった町で売れる（倉庫は工房のある町だけ）` });
+      const outlook = blightPriceText(world, x);
+      emit(world, { type: 'blight', big: true, blight: x.id, text: `【予告】${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${g}が不作になる。どの産地も${cutText(world)}。${outlook ? `${outlook}。` : ''}自分の交易所の食卓が心配なら、始まる前に多めに届けておこう` });
     }
     if (world.day === x.start) emit(world, { type: 'blightStart', text: `${g}の不作が始まった（${x.end - 1}日目まで。どの産地も${cutText(world)}）` });
     if (world.day === x.end) emit(world, { type: 'blightEnd', text: `${g}の不作が終わった` });
@@ -72,7 +76,7 @@ export function blightNotes(world, city) {
   for (const x of knownBlights(world)) {
     if (!((city.produces?.[x.good] || 0) > 0)) continue;
     const g = GOODS[x.good].name;
-    out.push({ kind: blightActive(world, x) ? 'down' : 'shift', text: `🌾${g}の不作 ${blightStateText(world, x)}。${cutText(world)}` });
+    out.push({ kind: 'shift', text: `🌾${g}の不作 ${blightStateText(world, x)}。${cutText(world)}。${priceText(world, x, city)}` });
   }
   return out;
 }
