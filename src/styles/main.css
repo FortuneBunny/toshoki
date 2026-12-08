@@ -340,6 +340,7 @@ body:has(.modal-back) #toasts .toast:not(.bad) { display: none; } /* 出来事�
 @media (max-width: 900px) { .district { flex-direction: column; } .district-palette { width: auto; } }
 .order-stop { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; margin-bottom: 8px; }
 .order-stop .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; font-size: 12px; }
+.order-rules { height: 6.5rem; overflow: auto; overflow-anchor: none; border-top: 1px solid var(--line); }
 select, input[type=number], input[type=text] { background: #120e0a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 70px; }
 

@@ -7,7 +7,8 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { crashDays, rushRipe, igniteKindsText } from './city.js';
+import { crashDays, rushRipe, igniteKindsText, dietAdvice, dailyDemand, glucoseNeed } from './city.js';
+import { GOODS } from '../data/goods.js';
 import { dietLine } from './advice.js';
 
 // シナリオの定義: festivals: { city, first: [最初の開始日の幅], gap: [休みの幅], lead: 予告の日数, days: 続く日数 }
@@ -85,9 +86,8 @@ export function updateFestivals(world) {
     }
     if (!x.city) continue;
     const c = nm(world, x.city);
-    const count = sc.city === 'topPost' ? '' : `${countText(world, x.city)}。`;
-    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${igniteKindsText()}。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
     const city = world.cities[x.city];
+    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: festNoticeText(world, x) });
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
     // 町の更新前なので、会期中だった昨日の状態を記録する。
     if (city && world.day > x.start && world.day <= x.end) {
@@ -106,6 +106,13 @@ export function updateFestivals(world) {
   }
 }
 
+export function festNoticeText(world, x) {
+  const sc = world.scenario.festivals;
+  const city = world.cities[x.city];
+  const count = sc.city === 'topPost' ? '' : `${countText(world, x.city)}。`;
+  return `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${nm(world, x.city)}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && city ? `。${igniteKindsText()}。${festGluForecast(world, city, x)}` : ''}`;
+}
+
 // 今日の食卓が続くと仮定した目安。
 export function festGluForecast(world, city, x) {
   const t = Math.max(0, x.start - world.day);
@@ -113,6 +120,26 @@ export function festGluForecast(world, city, x) {
   const g = to + (city.glucose - to) * Math.pow(1 - B.glucoseFollow, t);
   const ripe = (world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap;
   return `大祭の初日の糖度の目安は約${Math.round(g)}（今日と同じ食卓が続く場合。${g >= ripe ? `熟す目安${ripe}に届く` : `熟す目安${ripe}に約${ripe - Math.round(g)}届かない。食べ物の種類と量を増やす。食卓 ${dietLine(world, city)}`}）。入荷や品切れで変わる。`;
+}
+
+function festFoodShortage(world, city, ripeLine) {
+  const need = glucoseNeed(city);
+  let foodRoom = B.baseFoodCap - Object.entries(city.diet || {}).reduce((sum, [g, v]) => sum + (GOODS[g].kind === 'food' ? v : 0), 0);
+  let sweetGap = Math.max(0, B.rushRipeSweet - (city.sweetLevel || 0));
+  let gap = Math.max(0, (ripeLine - (city.glucoseTarget ?? city.glucose)) / 100);
+  const extra = [];
+  for (const a of dietAdvice(world, city).sort((a, b) => Number(b.kind === 'sweet') - Number(a.kind === 'sweet'))) {
+    const g = GOODS[a.good];
+    const factor = g.glu * (a.kind === 'sweet' ? B.sweetGain * (city.crash > 0 ? B.crashSweetGlu : 1) : 1) / need;
+    const room = Math.max(0, dailyDemand(city, a.good, true, { wild: false }) * factor - (city.diet?.[a.good] || 0));
+    const add = Math.min(a.perDay * factor, room, a.kind === 'sweet' ? Math.max(gap, sweetGap) : Math.min(gap, foodRoom));
+    if (add <= 0) continue;
+    extra.push(`${g.name}を1日あと約${Math.ceil(add / factor)}個`);
+    gap -= add;
+    if (a.kind === 'food') foodRoom -= add;
+    else sweetGap -= add;
+  }
+  return extra.length ? `。会期末の食卓に足す目安は${extra.join('、')}。早めに届け続ける` : '';
 }
 
 // 大祭を逃したわけ（事後の1行）
@@ -130,7 +157,7 @@ function missReason(world, city, x) {
     if (x.wasRipe) return `${peakR}町は熟していたが、火が入らなかった。熟した日に「火を入れて売る」で甘味をまとめて（町の画面の個数）売り、甘味を${B.rushIgniteKinds ?? 2}種類そろえよ`;
     const reason = x.peakGlu != null && x.peakGlu < ripeLine ? '糖度が足りず熟さなかった（食べ物の種類と量）'
       : (x.peakSweet || 0) < B.rushRipeSweet ? '甘味の摂取が足りず熟さなかった' : '糖度と甘味の摂取が同じ日にそろわず熟さなかった';
-    return `${peakR}${reason}。大祭の前に熟させ、大祭の間に火を入れよ`;
+    return `${peakR}${reason}${festFoodShortage(world, city, ripeLine)}。大祭の前に熟させ、大祭の間に火を入れよ`;
   }
   const peak = x.peakGlu != null ? `大祭の間の最高は、糖度 ${Math.round(x.peakGlu)}/${line}・甘味の摂取 ${Math.round((x.peakSweet || 0) * 100)}%/${Math.round(B.rushSweetLine * 100)}%。` : '';
   return `${peak}${x.peakGlu != null && x.peakGlu < line ? '糖度が足りなかった（食べ物の種類と量）' : '甘味（2種類以上）が足りなかった'}。大祭に合わせて、甘味をまとめて届けよ`;
@@ -141,7 +168,7 @@ export function festivalNotes(world, city) {
   const out = [];
   for (const x of knownFestivals(world).filter((y) => y.city === city.id)) {
     const count = countText(world, city.id);
-    out.push({ kind: festivalActive(world, x) ? 'up' : 'shift', text: `🎆大祭 ${festivalStateText(world, x)}${count ? `。${count}` : ''}${B.rushIgnite && !festivalActive(world, x) && !rushRipe(world, city) ? `。${festGluForecast(world, city, x)}` : ''}` });
+    out.push({ kind: festivalActive(world, x) ? 'up' : 'shift', text: `🎆大祭 ${festivalStateText(world, x)}${count ? `。${count}` : ''}${B.rushIgnite && !festivalActive(world, x) ? `。${festGluForecast(world, city, x)}` : ''}` });
     // 今ラッシュが起きると、反動が大祭に重なる（29回目の相談の Opus）
     const left = x.start - world.day;
     if (B.rushIgnite) { if (left > 0 && left < B.rushDays + crashDays(world) && rushRipe(world, city)) out.push({ kind: 'down', text: `⚠今火を入れると、クラッシュ（${crashDays(world)}日）が${left}日後の大祭に重なる。火を入れるのは大祭に入ってから（熟した町は、売らなければ起きない）` }); }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as G from '../src/core/index.js';
-import { modal, orderDialog, renderSide, settingsDialog } from '../src/ui/panels.js';
+import { modal, orderDialog, renderSide, settingsDialog, shiftDialog } from '../src/ui/panels.js';
 import { openTrade } from '../src/ui/tradeDialog.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { setMusic } from '../src/ui/music.js';
@@ -99,6 +99,101 @@ function browser(t, hash = '') {
 }
 
 const escape = (document) => document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+
+test('定期便で買う品を続けて押しても、ほかの品と停泊地の選択欄が同じ要素に残る', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s3', { seed: 42, v3: true });
+  const m = world.player.merchants[0];
+  m.city = 'hachi';
+  m.recent = [{ city: 'hachi', buy: {}, sell: { honey: 1 } }, { city: 'toumitsu', buy: {}, sell: {} }];
+  Object.assign(world.cities.hachi.stock, { wheat: 20, honey: 20 });
+  const app = { world, state: { modals: 1 }, modalClosed() {} };
+  orderDialog(app, m.id);
+  const town = () => document.body.querySelector('select[aria-label="停泊地1の町"]');
+  const firstTown = town();
+  const buy = document.body.find((e) => e.tag === 'div' && e.classes.has('chips') && e.textContent.startsWith('＋買う品:'));
+  const chips = buy.children.slice();
+  const wheat = buy.find((e) => e.tag === 'button' && /^麦 /.test(e.textContent));
+  const honey = buy.find((e) => e.tag === 'button' && /^蜂蜜 /.test(e.textContent));
+  wheat.click();
+  honey.click();
+  assert.deepEqual(buy.children, chips);
+  assert.equal(town(), firstTown);
+  assert.ok(Object.hasOwn(wheat.attrs, 'disabled') && Object.hasOwn(honey.attrs, 'disabled'));
+  const quantity = document.body.querySelector('input[aria-label="麦を買う上限数"]');
+  const button = (label) => quantity.parent.find((e) => e.tag === 'button' && e.textContent === label);
+  button('«').click();
+  assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight));
+  button('‹').click();
+  assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight) + 1);
+  assert.equal(m.cargo.wheat, undefined);
+
+  assert.match(firstTown.parent.parent.querySelector('.order-rules').textContent, /売る/);
+  firstTown.value = 'natsu';
+  firstTown.dispatchEvent(new Event('change'));
+  assert.doesNotMatch(town().parent.parent.querySelector('.order-rules').textContent, /売る/);
+  assert.equal(town().find((e) => e.attrs.value === 'natsu').attrs.selected, '');
+});
+
+test('定期便の倉庫では荷を直接選び、扱わない荷の損益を確定前に読める', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s8', { seed: 107 });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const m = world.player.merchants[0];
+  m.city = 'kohaku';
+  world.player.warehouses.kohaku = { stock: { whitesugar: 2 }, basis: {} };
+  Object.assign(m, { cargo: { silk: 3, tea: 4 }, cost: { tea: 500 } });
+  const to = Object.keys(world.cities).find((id) => id !== m.city && G.findPath(world, m.city, id, m.transport));
+  assert.ok(G.setOrder(world, m.id, { stops: [{ city: m.city }, { city: to }], hold: true }).ok);
+  let confirm;
+  const app = { world, state: { modals: 1 }, modalClosed() {}, afterOrder() {}, confirm(title, text, onOk) { confirm = { title, text, onOk }; } };
+  orderDialog(app, m.id);
+  const pick = (label) => document.body.querySelector(`button[aria-label="${label}"]`);
+  pick('絹を下ろす').click();
+  pick('白糖を積む').click();
+  assert.equal(pick('絹を下ろす').attrs['aria-pressed'], 'true');
+  assert.equal(pick('白糖を積む').attrs['aria-pressed'], 'true');
+  document.body.find((e) => e.tag === 'button' && e.textContent === '定期便を開始').click();
+  assert.match(confirm.text, /茶4個.*4個で売上 約[\d,.]+銀・損益 約-[\d,.]+銀/);
+  assert.doesNotMatch(confirm.text, /絹/);
+  assert.equal(m.cargo.tea, 4);
+  confirm.onOk();
+  assert.deepEqual(m.order.stops[0].unload, ['silk']);
+  assert.deepEqual(m.order.stops[0].load, ['whitesugar']);
+  assert.equal(m.cargo.tea, undefined);
+});
+
+test('s8の368日目の隊商市は見出し・本文・実際の開催地が同じで、枠を超える売りは持ち越しを出す', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s8', { seed: 107, trial: 's8SugarArt2,s8CarrackCost' });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const x = world.shifts.find((s) => s.announce === 368);
+  const city = world.cities[x.fair];
+  assert.equal(city.name, '北東端の村');
+  world.day = x.announce;
+  const app = { world, sfx: { click() {} }, modalClosed() {} };
+  shiftDialog(app, x.id);
+  assert.match(document.body.querySelector('h2').textContent, /北東端の村に隊商市/);
+  assert.match(document.body.querySelector('p').textContent, /北東端の村に隊商市が立ち/);
+  escape(document);
+
+  const m = world.player.merchants[0];
+  world.day = x.start - 1;
+  x.sold = x.want - 4;
+  G.advance(world, 1);
+  assert.match(G.cityOutlook(world, city).map((o) => o.text).join(''), /隊商市/);
+  Object.assign(m, { city: city.id, cargo: { [x.good]: 8 } });
+  openTrade(app, m.id);
+  const input = document.body.querySelector(`input[aria-label="${G.GOODS[x.good].name}の数量"]`);
+  input.value = '-8';
+  input.dispatchEvent(new Event('change'));
+  assert.match(document.querySelector('.trade-summary').textContent, /4個売る・4個持ち越し（平均[\d.]+）/);
+  assert.match(document.querySelector('.trade-brief').textContent, /4個売る・4個持ち越し/);
+});
 
 test('空荷で売り先へ向かう便の知らせを定期便の窓で読める', (t) => {
   const { document } = browser(t);
@@ -203,6 +298,9 @@ test('交易の片側に品がなくても0に戻せる', (t) => {
   world.cities[m.city].stock.dates = 0;
   const app = { world, sfx: { click() {} }, modalClosed() {} };
   openTrade(app, m.id);
+  const noCargo = document.body.querySelector('input[aria-label="麦の数量"]');
+  const buyArrows = noCargo.parent.find((e) => e.classes.has('l') && e.classes.has('arrows'));
+  assert.deepEqual(buyArrows.children.map((el) => el.textContent), ['«', '‹']);
   const check = (good, qty, side, buttons) => {
     const input = () => document.body.find((e) => e.attrs['aria-label'] === G.GOODS[good].name + 'の数量');
     input().value = String(qty);
@@ -303,6 +401,128 @@ test('s6の早送りは季節風が変わる日に止まり、停止理由を出
   assert.equal(app.state.speed, 0);
   assert.match(f.document.body.textContent, /冬の季節風（西へ）に切り替わった/);
   assert.match(f.document.body.textContent, /180日目で止めた.*季節風の切り替わり/);
+});
+
+test('停止中に確定した出発は日を進めず、早送りは手動の到着と次の町での停止を拾う', async (t) => {
+  const f = browser(t, '#play=s2&seed=42&v3');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?manual-arrival');
+  const app = window.__toshoki;
+  const w = app.world, m = w.player.merchants[0];
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  const tick = () => { now += 250; loop(); };
+  const from = m.city, to = G.neighbors(w, from).map((e) => e.a === from ? e.b : e.a).find((id) => G.routeInfo(w, m.id, id));
+  const day = w.day;
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: from }, { city: to }], hold: true }).ok);
+  app.openDepart(m.id, to);
+  f.document.body.find((e) => e.tag === 'button' && e.textContent === '出発！').click();
+  f.document.body.find((e) => e.tag === 'button' && e.textContent === '決定')?.click();
+  assert.equal(m.travel?.to, to, f.document.querySelector('.modal')?.textContent || f.document.querySelector('.toast')?.textContent);
+  tick();
+  assert.equal(w.day, day);
+  assert.equal(app.state.speed, 0);
+
+  const until = (done) => {
+    for (let i = 0; i < 40 && !done(); i++) {
+      if (!app.state.skip) { escape(f.document); app.skip(); }
+      tick();
+    }
+    assert.ok(done());
+  };
+  until(() => m.city === to);
+  assert.equal(w.day, m.arriveDay);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /日目で止めた.*商人が着いた/);
+
+  assert.ok(G.resumeOrder(w, m.id).ok);
+  const trips = w.stats.trips;
+  until(() => w.stats.trips > trips);
+  assert.ok(app.state.skip);
+  assert.ok(m.travel);
+  assert.ok(G.pauseOrderAtNext(w, m.id).ok);
+  until(() => m.order.paused);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /商人が着いた/);
+});
+
+test('s6の187日の買えない市は早送りの結果に残り、211日の大口注文の期限切れで止まる', async (t) => {
+  const f = browser(t, '#play=s6&seed=109&trial=s6FirstCap');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?market-expiry');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  w.markets = w.markets.filter((x) => x.announce === 187);
+  assert.equal(w.markets.length, 1);
+  w.day = 184;
+  w.cities.byakudan.pop = 2750;
+  w.contracts = [{ id: 1, city: 'byakudan', good: 'tea', qty: 20, left: 20, deadline: 210 }];
+  w.player.silver = 10000;
+  G.drainEvents(w);
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  app.skip();
+  for (let i = 0; app.state.skip && i < 12; i++) { now += 250; loop(); }
+  assert.equal(w.day, 211);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /211日目で止めた.*大口注文の期限切れ.*港の市の予告あり/);
+  assert.match(f.document.querySelector('.goalhint').textContent, /港が都市になってから/);
+});
+
+test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車・便の変更で寄港見込みを知らせる', async (t) => {
+  const f = browser(t, '#play=s5&seed=103&trial=s5FirePass');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?festival-outlook');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const x = w.festivals[1], city = w.cities.saito;
+  w.day = x.announce - 1;
+  app.state.selCity = city.id;
+  city.glucoseTarget = 10;
+  city.stock.wheat = 500;
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  G.drainEvents(w);
+  app.skip();
+  now += 250;
+  loop();
+  assert.equal(w.day, x.announce);
+  const forecast = G.festGluForecast(w, city, x);
+  assert.ok(f.document.querySelector('.modal').textContent.includes(forecast));
+  assert.ok(app.els.side.textContent.includes(forecast));
+  escape(f.document);
+
+  const m = w.player.merchants[0];
+  m.city = city.id;
+  city.pop = 4000;
+  w.player.silver = 10000;
+  const fire = { city: city.id, firePass: true, sell: [{ good: 'honey', min: 0, fire: true }] };
+  const r = G.setOrder(w, m.id, { stops: [fire, { city: 'ine' }], hold: true });
+  assert.match(r.warning, /会期（10日）より\d+日長い.*寄港見込み.*\d+回/);
+  const edge = w.edges.find((e) => e.a === city.id && e.b === 'ine');
+  const otherRoad = w.edges.find((e) => e.a === city.id && e.b === 'satou');
+  assert.ok(G.upgradeRoad(w, otherRoad.id).ok);
+  const old = G.fireOrderOutlook(w, m);
+  assert.ok(app.run(() => G.buyTransport(w, m.id, 'cart')).ok);
+  assert.notEqual(G.fireOrderOutlook(w, m), old);
+  assert.match(f.document.body.textContent, /寄港見込みが変わった.*一巡できない/);
+  assert.ok(app.run(() => G.upgradeRoad(w, edge.id)).ok);
+  assert.match(f.document.body.textContent, /寄港見込みが変わった.*一巡約/);
+  const button = (label) => f.document.body.find((e) => e.tag === 'button' && e.textContent === label);
+  button('定期便').click();
+  const firstTown = f.document.body.querySelector('select[aria-label="停泊地1の町"]');
+  firstTown.value = 'satou';
+  firstTown.dispatchEvent(new Event('change'));
+  button('定期便を開始').click();
+  assert.equal(m.order.stops[0].city, 'satou');
+  assert.equal(G.fireOrderOutlook(w, m), '');
+  assert.match(f.document.body.textContent, /寄港見込みが変わった。火入れの便はなし/);
 });
 
 test('s8 seed 107の早送りは再開したら前の停止日を消し、隊商市の開閉と臨時便の切り替えで止まる', async (t) => {
@@ -585,6 +805,7 @@ test('画面とセーブで120袋を既定にし、古い #trial を使っても
   const market = w.markets[1];
   w.day = market.start;
   market.sold = 95;
+  w.cities.byakudan.pop = 4000;
   app.render();
   assert.match(document.querySelector('.goalhint').textContent, /上限120袋・残り25袋/);
   document.querySelector('.topbar').find((e) => e.tag === 'button' && e.textContent === '遊び方').click();
@@ -613,6 +834,7 @@ test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', asyn
   app.openDepart(m.id, 'byakudan');
   assert.match(document.querySelector('.modal').textContent, /着く見込み \d+日目／市は \d+日目まで/);
   assert.match(document.querySelector('.modal').textContent, /市で売れる見込み15袋.*持ち越し33袋/);
+  assert.match(document.querySelector('.modal').textContent, /町15／都市60・売った数0袋.*15個の平均売値 約[\d.]+銀/);
   escape(document);
   w.day = first.end - 1;
   app.openDepart(m.id, 'byakudan');
@@ -624,6 +846,7 @@ test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', asyn
   Object.assign(m, { city: 'byakudan', lastFrom: 'koshou', arriveDay: w.day, transport: 'dhow', cargo: { spice: 90 } });
   app.render();
   assert.match(document.querySelector('.goalhint').textContent, /上限60袋・残り45袋/);
+  assert.match(document.querySelector('.goalhint').textContent, /町15／都市60・売った数15袋/);
   document.body.find((e) => e.tag === 'button' && e.textContent === '交易').click();
   const dialog = () => document.querySelector('.trade-modal');
   assert.match(dialog().textContent, /上限60袋・残り45袋/);
@@ -696,6 +919,7 @@ test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造�
   button('決定', modal()).click();
   assert.equal(w.player.buildings[0].type, 'confectionery');
   assert.match(document.body.textContent, /砂糖細工.*不足.*白糖2個.*蜂蜜1個.*1回あたりの見込み/);
+  assert.match(document.body.textContent, /1回あたりの見込み [+-][\d.]+銀／白糖1個あたり [+-][\d.]+銀/);
   const port = w.cities.seikai;
   port.pop = 4000;
   Object.assign(m, { city: port.id, transport: 'dhow' });

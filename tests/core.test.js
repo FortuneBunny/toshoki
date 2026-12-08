@@ -176,7 +176,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
 function baselineState(key, value) {
   // 出来事の補足と実績を除き、前の動きと比べる。
   if (['orderLoads', 'fireVisits'].includes(key)) return undefined;
-  if (key === 'text' && typeof value === 'string') return value.replace(/。会期中に祭都へ寄った火入れの便：.*/, '');
+  if (key === 'text' && typeof value === 'string') return value.replace(/。会期中に祭都へ寄った火入れの便：.*/, '').replace(/。会期末の食卓に足す目安は[^。]+。早めに届け続ける/, '');
   return Number.isFinite(value) ? Number(value.toFixed(6)) : value;
 }
 
@@ -246,6 +246,8 @@ test('s6FirstCapは予告と売りで枠を共有し、第1市の途中で都市
   w.day = x.announce;
   updateMarkets(w);
   assert.match(G.drainEvents(w).find((e) => e.type === 'portMarket').card.what, /上限15袋・残り15袋/);
+  assert.match(G.marketCapacityText(w, x), /町15／都市60・売った数0袋/);
+  assert.equal(G.marketCapacityText(w, w.markets[1]), '港が都市になってから');
   w.day = x.start;
   updateMarkets(w);
   const dock = (m) => Object.assign(m, { city: c.id, transport: 'dhow', lastFrom: 'koshou', arriveDay: w.day, cargo: { spice: 90 } });
@@ -260,6 +262,7 @@ test('s6FirstCapは予告と売りで枠を共有し、第1市の途中で都市
   updateCity(w, c);
   assert.match(G.drainEvents(w).find((e) => e.type === 'tierUp').market, /上限60袋・残り45袋/);
   assert.match(G.goalsStatus(w).find((g) => /香辛料を/.test(g.text)).text, /上限60袋・残り45袋/);
+  assert.match(G.marketCapacityText(w, x), /町15／都市60・売った数15袋/);
   assert.match(G.portQuoteLines(w, other, c, 'spice', 90)[0], /上限60袋・残り45袋/);
   w = G.deserialize(G.serialize(w));
   assert.deepEqual(w.trials, ['s6FirstCap']);
@@ -2916,6 +2919,36 @@ test('s5FirePassは2種類を残して周回し、同じ祭りでは見送りを
   G.runOrder(w, m);
   assert.ok(m.travel);
   assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFirePass'));
+});
+
+test('s5FirePassは熟す前の寄港で見送りを知らせず、同じ大祭の熟した寄港で知らせる', () => {
+  const w = startScenario('s5', { seed: 103, trial: 's5FirePass' });
+  const fest = w.festivals[1];
+  const { c, m, need, stops } = festivalFireOrder(w);
+  w.day = fest.start - 10;
+  c.glucose = 82;
+  stops[0].firePass = true;
+  assert.ok(G.setOrder(w, m.id, { stops }).ok);
+  assert.equal(m.cargo.honey, need);
+  assert.equal(m.cargo.rawsugar, 1);
+  assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFirePass'));
+  Object.assign(m, { city: c.id, travel: null });
+  m.order.next = 0;
+  c.glucose = 200;
+  w.day++;
+  G.runOrder(w, m);
+  assert.equal(G.drainEvents(w).filter((e) => e.type === 'orderFirePass').length, 1);
+  assert.equal(c.ignite, undefined);
+});
+
+test('熟さずに閉幕した祭都では会期末の食卓に足す品と1日の個数を知らせる', () => {
+  const w = startScenario('s5', { seed: 103 });
+  const fest = w.festivals[0], city = w.cities.saito;
+  w.day = fest.end;
+  Object.assign(city, { glucose: 82, glucoseTarget: 82, diet: { wheat: 0.5 }, sweetLevel: 0.32 });
+  updateFestivals(w);
+  const miss = G.drainEvents(w).find((e) => e.type === 'grandFestMissed');
+  assert.match(miss.text, /会期末の食卓に足す目安は.*を1日あと約[1-9]\d*個/);
 });
 
 test('s5FirePassは開幕直前に熟し続けるときだけ待ち、最終日の火入れも数える', () => {

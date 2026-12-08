@@ -59,10 +59,11 @@ export function openTrade(app, merchantId) {
     return avg >= buy * 1.2 ? h('small', { class: 'steep', title: '在庫が少ないので、買うほど値上がりする' }, `${n}個で平均${fmt(avg, 1)}`) : null;
   }
   let refocus = null; // 打っている途中の数量欄（描き直したあとも、そこに戻す）
-  function setQty(id, q, e) {
+  function setQty(id, q, requested = false) {
     if (rendering) return; // 描き直しの途中に消える入力欄の change は無視する
     const { maxBuy, maxSell } = limits(id);
-    q = Math.max(-maxSell, Math.min(maxBuy, Math.round(q)));
+    const sellLimit = requested && G.portWants(world, city, id) ? m.cargo[id] || 0 : maxSell;
+    q = Math.max(-sellLimit, Math.min(maxBuy, Math.round(q)));
     qty[id] = q;
     app.sfx.click();
     render();
@@ -193,14 +194,14 @@ export function openTrade(app, merchantId) {
         // 押したら中身を選ぶ（打った数字が今の数に付け足された。画面だけのテスト4回目の Opus）
         // クリックで入ったときは、離した瞬間に選択が外れて付け足しになった（5回目の Opus: 「15」が「1015」に）。最初の mouseup を止める
         onmouseup: (e) => { if (e.target.dataset.sel) { e.preventDefault(); delete e.target.dataset.sel; } },
-        onchange: (e) => setQty(id, parseInt(e.target.value, 10) || 0),
+        onchange: (e) => setQty(id, parseInt(e.target.value, 10) || 0, true),
         // 打ったそばから集計に反映する（Tab や Enter を押すまで変わらず、入力が効いていないように見えたため）
         oninput: (e) => {
           const v = e.target.value.trim();
           const n = parseInt(v, 10);
           if (/^[+-]?$/.test(v) || Number.isNaN(n)) return;
           refocus = id;
-          setQty(id, n);
+          setQty(id, n, true);
         },
         onfocus: (e) => { if (refocus !== id) { e.target.select(); e.target.dataset.sel = '1'; } },
       });
@@ -255,6 +256,7 @@ export function openTrade(app, merchantId) {
     // 右のまとめ
     const buys = lines().filter((l) => l.qty > 0);
     const sells = lines().filter((l) => l.qty < 0);
+    const splitSale = (r) => `${-r.qty || 0}個売る・${r.capped + r.qty}個持ち越し`;
     const rowTotal = (good) => pv.rows.find((r) => r.good === good)?.total || 0;
     const margin = G.tradeMargin(m, pv.rows);
     const marginLine = () => margin && h('div', { class: margin.profit < 0 ? 'bad' : 'good' }, margin.text);
@@ -264,7 +266,11 @@ export function openTrade(app, merchantId) {
       buys.length ? buys.map((l) => h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `×${l.qty}（平均${fmt(-rowTotal(l.good) / l.qty, 1)}）`))) : h('div', { class: 'faint' }, 'なし'),
       h('h4', {}, h('span', {}, `売る`), h('span', { class: 'good num' }, sells.length ? `+${fmt(sells.reduce((s, l) => s + rowTotal(l.good), 0))}` : '')),
       fee ? h('div', { class: 'dim' }, `手数料 ${(G.spreadFor(world, city) * 100).toFixed(1)}%・${fee}`) : null,
-      sells.length ? sells.map((l) => h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `×${-l.qty}（平均${fmt(rowTotal(l.good) / -l.qty, 1)}）`))) : h('div', { class: 'faint' }, 'なし'),
+      sells.length ? sells.map((l) => {
+        const r = pv.rows.find((x) => x.good === l.good);
+        const n = -r.qty;
+        return h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `${r.capped ? splitSale(r) : `×${n}`}${n ? `（平均${fmt(r.total / n, 1)}）` : ''}`));
+      }) : h('div', { class: 'faint' }, 'なし'),
       marginLine(),
       h('h4', {}, h('span', {}, '積載'), h('span', { class: 'num' }, `${pv.cargoAfter} / ${cap}`)),
       h('div', { class: `capacity ${over ? 'over' : ''}` }, h('i', { style: { width: `${Math.min(100, (pv.cargoAfter / cap) * 100)}%` } })),
@@ -275,7 +281,7 @@ export function openTrade(app, merchantId) {
       contractsHere());
 
     // スマホでは集計が下に隠れるので、ボタンの上に要点だけ出す（Sol の指摘）
-    const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, marginLine(), pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
+    const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, pv.rows.filter((r) => r.capped).map((r) => h('div', {}, `${GOODS[r.good].name} ${splitSale(r)}`)), marginLine(), pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
     // 火入れの見込み: 入らないなら、わけを数で出して押せなくする（画面だけのテスト7回目の Sol: 押してから不発と売りが確定した）
     const fireWhy = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? G.previewIgnite(world, m, pv.rows) : null;
     const fireNote = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') : null;

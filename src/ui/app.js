@@ -151,12 +151,43 @@ app.confirm = (title, text, onOk) => {
 
 // アクションを実行し、結果の出来事を演出につなぐ
 app.run = (fn, sound) => {
+  const before = fireOutlooks(app.world);
   const r = fn();
   if (!r.ok) { app.error(r.error); return r; }
   if (sound === 'hire' || sound === 'build' || sound === 'road') sfx.levelUp();
   flushEvents();
+  showFireOutlookChanges(app.world, before);
   app.save();
   app.render();
+  return r;
+};
+
+function fireOutlooks(world, merchants = world.player.merchants) {
+  const before = new Map();
+  if (!G.knownFestivals(world).length) return before;
+  for (const m of merchants) {
+    const text = G.fireOrderOutlook(world, m);
+    if (text) before.set(m.id, text);
+  }
+  return before;
+}
+
+function showFireOutlookChanges(world, before) {
+  const changes = [];
+  for (const [mid, old] of before) {
+    const m = G.getMerchant(world, mid);
+    if (!m) continue;
+    const text = G.fireOrderOutlook(world, m);
+    if (text !== old) changes.push(`${m.name}の会期中の寄港見込みが変わった。${text || '火入れの便はなし'}`);
+  }
+  for (const text of changes) if (app.els.feed) addFeed({ day: world.day, city: world.scenario.festivals.city, text });
+  if (changes.length) fx.toast(changes.join('。'), { icon: 'ui/festival' });
+}
+
+app.withFireOutlook = (fn) => {
+  const before = fireOutlooks(app.world);
+  const r = fn();
+  if (r.ok) showFireOutlookChanges(app.world, before);
   return r;
 };
 
@@ -229,19 +260,20 @@ function openDepart(mid, to) {
   endPick();
   const m = G.getMerchant(app.world, mid);
   if (!m || m.travel || !G.findPath(app.world, m.city, to, m.transport)) return app.error('今はその町へ出発できない');
+  const speed = app.state.speed;
   setSpeed(0);
   app.state.modals++;
-  try { departDialog(app, mid, to); } catch (e) { app.state.modals = Math.max(0, app.state.modals - 1); throw e; }
+  try { departDialog(app, mid, to, speed); } catch (e) { app.state.modals = Math.max(0, app.state.modals - 1); throw e; }
 }
 app.openDepart = openDepart;
 
-app.depart = (mid, to, guards) => {
+app.depart = (mid, to, guards, speed = app.state.speed) => {
   const r = G.travel(app.world, mid, to, { guards });
   if (!r.ok) return app.error(r.error);
   sfx.depart();
   app.state.pick = null;
   app.state.hoverRoute = null;
-  if (app.state.speed === 0 && app.state.modals === 0) setSpeed(app.lastSpeed || 1);
+  if (speed && app.state.modals === 0) setSpeed(speed);
   app.save();
   app.render();
 };
@@ -258,9 +290,9 @@ function setSpeed(s) {
 // 止まるのは、行動を変える必要があるときだけ。定期便の到着では止まらない。30日で必ず止めて、その間をまとめる
 const SKIP_DAYS = 30;
 let skipToast;
-const SKIP_STOP = new Set(['orderFireWarn', 'gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'monsoon', 'victory', 'defeat', 'aid']);
+const SKIP_STOP = new Set(['orderFireWarn', 'gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'contractFail', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'monsoon', 'victory', 'defeat', 'aid']);
 // 止めた理由の短い名前（知らせの本文は別に出るので、同じ文を二度出さない）
-const SKIP_WHY = { orderFireWarn: '会期の外で火入れの見込み', monsoon: '季節風の切り替わり', gang: '強盗団の予告', gangSoon: '強盗団が5日後から', portMarket: '港の市の予告', portMarketSail: '出航の目安の日', portMarketStart: '港の市の始まり', grandFest: '大祭の予告', grandFestStart: '大祭の始まり', grandFestMissed: '大祭を逃した', goalRelax: '目標が変わった', blight: '不作の予告', shift: '売り場の交代の予告', gangHeld: '強盗団に捕まった', tierUp: '町の段階が上がった', tierDown: '町の段階が下がった', contract: '新しい大口注文', debt: '銀が尽きた', orderStuck: '定期便が止まった', settled: '開拓団が住みついた', settlersLost: '開拓団を失った', popMilestone: '町の人口の節目', gangDodged: '強盗団を避けた', portMarketReady: '市で売れる船がいる', rushRipe: '町が熟した', ignite: '火が入った', rush: 'シュガーラッシュ', crash: 'ラッシュの決算', crashEnd: '反動の終わり', victory: '目標の達成', defeat: '期限', arrive: '商人が着いた', robbed: '盗賊に襲われた', starve: '食料が切れた' };
+const SKIP_WHY = { orderFireWarn: '会期の外で火入れの見込み', monsoon: '季節風の切り替わり', gang: '強盗団の予告', gangSoon: '強盗団が5日後から', portMarket: '港の市の予告', portMarketSail: '出航の目安の日', portMarketStart: '港の市の始まり', grandFest: '大祭の予告', grandFestStart: '大祭の始まり', grandFestMissed: '大祭を逃した', goalRelax: '目標が変わった', blight: '不作の予告', shift: '売り場の交代の予告', gangHeld: '強盗団に捕まった', tierUp: '町の段階が上がった', tierDown: '町の段階が下がった', contract: '新しい大口注文', contractFail: '大口注文の期限切れ', debt: '銀が尽きた', orderStuck: '定期便が止まった', settled: '開拓団が住みついた', settlersLost: '開拓団を失った', popMilestone: '町の人口の節目', gangDodged: '強盗団を避けた', portMarketReady: '市で売れる船がいる', rushRipe: '町が熟した', ignite: '火が入った', rush: 'シュガーラッシュ', crash: 'ラッシュの決算', crashEnd: '反動の終わり', victory: '目標の達成', defeat: '期限', arrive: '商人が着いた', robbed: '盗賊に襲われた', starve: '食料が切れた' };
 function skipStop(w, evs) {
   // 自分の交易所・目標の町のラッシュと、その決算でも止める（34回目の相談）
   const sugar = evs.find((e) => ['rush', 'crash', 'crashEnd', 'rushRipe', 'ignite'].includes(e.type) && e.mine);
@@ -284,7 +316,8 @@ function showSkipResult(s, why) {
   if (!s) return;
   const d = Math.round(w.player.silver - s.silver);
   const idle = w.player.merchants.filter((m) => !m.travel && (!m.order || m.order.paused));
-  skipToast = fx.toast(why ? `⏭ ${w.day}日目で止めた（${w.day - s.from}日進めた）: ${why}` : `⏭ ${w.day - s.from}日進めた（${s.from + 1}〜${w.day}日目、銀 ${d >= 0 ? '+' : ''}${fmt(d)}）。行動を変えるような知らせはなかった${idle.length ? `。町で待っている商人: ${idle.map((m) => m.name).join('、')}` : ''}`, { icon: 'ui/star' });
+  const market = s.laterMarket ? '。港の市の予告あり（港が都市になってから買い取る）' : '';
+  skipToast = fx.toast(why ? `⏭ ${w.day}日目で止めた（${w.day - s.from}日進めた）: ${why}${market}` : `⏭ ${w.day - s.from}日進めた（${s.from + 1}〜${w.day}日目、銀 ${d >= 0 ? '+' : ''}${fmt(d)}）${market || '。行動を変えるような知らせはなかった'}${idle.length ? `。町で待っている商人: ${idle.map((m) => m.name).join('、')}` : ''}`, { icon: 'ui/star' });
 }
 // 出発の画面の「その日まで進める」: その日になったら止めて、出発の画面をもう一度開く
 app.waitUntil = (day, mid, to) => {
@@ -297,7 +330,9 @@ app.waitUntil = (day, mid, to) => {
 function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
   const evs = events || G.drainEvents(app.world);
   const feed = app.els.feed;
-  for (const e of evs) {
+  for (const event of evs) {
+    const fest = event.type === 'grandFest' && G.knownFestivals(app.world).find((x) => x.id === event.festival);
+    const e = fest ? { ...event, text: G.festNoticeText(app.world, fest) } : event;
     if (e.quiet) continue;
     if (feed) addFeed(e);
     if (quiet && !['orderFireWarn', 'orderFirePass', 'orderFireShortage', 'orderFoodPrice'].includes(e.type)) continue;
@@ -801,12 +836,15 @@ function loop() {
     let ticked = false;
     while (acc >= 1) {
       acc -= 1;
+      const pending = w.player.merchants.filter((m) => m.pendingTransport);
+      const before = pending.length && fireOutlooks(w, pending);
       const adv = G.advance(w, 1, { stopOn: new Set() });
       ticked = true;
       const evs = adv.events;
       const wake = app.state.wake;
       const waking = wake && w.day >= wake.day;
       const skipping = app.state.skip;
+      if (skipping && evs.some((e) => e.type === 'portMarket' && e.minor)) skipping.laterMarket = true;
       let why;
       if (waking) {
         why = `${G.getMerchant(w, wake.mid)?.name || ''}の出発の日（${wake.day}日目）`;
@@ -819,6 +857,7 @@ function loop() {
       if (why !== undefined) setSpeed(0);
       flushEvents({ events: evs });
       if (why !== undefined) showSkipResult(skipping, why);
+      if (before && evs.some((e) => e.type === 'transportBought')) showFireOutlookChanges(w, before);
       if (w.day % 10 === 0) app.save();
       if (evs.some((e) => e.type === 'victory' || e.type === 'defeat')) { finish(); break; }
       // 出発の画面で「その日まで進める」を押した日。同じ日に知らせの窓が開いていても、閉じてから出発の画面を開く（1日遅れた）

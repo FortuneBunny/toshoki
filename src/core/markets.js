@@ -125,8 +125,8 @@ function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) 
   const normal = baseWants(city, good);
   const trial = !normal && x?.id === 1 && !!sc.trial;
   const open = normal || trial;
-  const limit = trial ? sc.trial : x?.id > 1 ? sc.cap ?? null
-    : x?.id === 1 && hasTrial(world, 's6FirstCap') && normal ? 60 : null;
+  const firstCityLimit = x?.id === 1 && hasTrial(world, 's6FirstCap') ? 60 : null;
+  const limit = trial ? sc.trial : x?.id > 1 ? sc.cap ?? null : normal ? firstCityLimit : null;
   const left = Math.max(0, (limit ?? Infinity) - Math.floor(x?.sold || 0));
   const eligible = !!(m && x && open && (!sc.from ||
     (m.lastFrom === sc.from && m.city === city.id && m.arriveDay >= x.start && m.arriveDay < x.end)));
@@ -136,15 +136,19 @@ function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) 
   const marketOnly = eligible && (trial || (limit != null && carried > 0));
   const room = marketOnly ? Math.min(left, carried)
     : normalRoom + (eligible ? carried : 0);
-  return { x, open, trial, limit, left, eligible, here, carried, room, normal, normalRoom, marketOnly };
+  return { x, open, trial, limit, left, eligible, here, carried, room, normal, normalRoom, marketOnly, firstCityLimit };
 }
 
 const marketLeft = (world, x) => marketTerms(world, world.cities[x.city], x.good, null, x).left;
 
 export function marketCapacityText(world, x) {
-  const { open, limit, left } = marketTerms(world, world.cities[x.city], x.good, null, x);
-  if (limit != null) return `船を合わせて上限${limit}袋・残り${left}袋`;
-  return open ? '上限なし' : '都市になると買い取る';
+  const { open, limit, left, firstCityLimit } = marketTerms(world, world.cities[x.city], x.good, null, x);
+  if (!open) return '港が都市になってから';
+  if (limit == null) return '上限なし';
+  const town = world.scenario.portMarket.trial;
+  const sold = Math.floor(x.sold || 0);
+  const cityLeft = firstCityLimit && limit !== firstCityLimit ? `・都市の枠なら残り${Math.max(0, firstCityLimit - sold)}袋` : '';
+  return `船を合わせて上限${limit}袋・残り${left}袋${firstCityLimit ? `（町${town}／都市${firstCityLimit}・売った数${sold}袋${cityLeft}）` : ''}`;
 }
 
 export function portMarketCapacityText(world, city, good) {

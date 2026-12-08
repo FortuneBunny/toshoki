@@ -59,7 +59,9 @@ export function workshopRecipeText(world, b, r) {
   const inputs = Object.entries(r.in).reduce((sum, [g, n]) => sum + quote(world, city, g, n), 0);
   const profit = revenue - inputs;
   const unsold = output.filter(([g]) => !cityWants(city, g)).map(([g]) => GOODS[g].name);
-  return `${r.name} ${recipeLine(r)}。倉庫の不足 ${missing.join('・') || 'なし'}。1回あたりの見込み ${profit >= 0 ? '+' : ''}${profit.toFixed(1)}銀（この町の相場、維持費別${unsold.length ? `、${unsold.join('・')}はこの町で買取なし` : ''}）`;
+  const sign = profit >= 0 ? '+' : '';
+  const perSugar = r.in.whitesugar ? `／白糖1個あたり ${sign}${(profit / r.in.whitesugar).toFixed(1)}銀` : '';
+  return `${r.name} ${recipeLine(r)}。倉庫の不足 ${missing.join('・') || 'なし'}。1回あたりの見込み ${sign}${profit.toFixed(1)}銀${perSugar}（この町の相場、維持費別${unsold.length ? `、${unsold.join('・')}はこの町で買取なし` : ''}）`;
 }
 
 function usableRecipes(world, b) {

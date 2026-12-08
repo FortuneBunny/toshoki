@@ -27,13 +27,13 @@ test('CLIで試しを入れ、祭都の停泊地の fire:品@pass を設定と�
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
   await writeFile(save, G.serialize(w));
-  assert.match(await cli('order', 'add', 'saito fire:honey@pass', 'post1', '--hold', '-m', '1'), /大祭の会期（10日）より長い/);
+  assert.match(await cli('order', 'add', 'saito fire:honey@pass', 'post1', '--hold', '-m', '1'), /大祭の会期（10日）より\d+日長い.*会期中に寄れるのは0〜1回/);
   assert.match(await cli('order', 'list'), /祭都\(saito\)（大祭前は見送る）/);
   assert.match(await cli('order', 'list'), /一巡約\d+日.*会期中の寄港見込み 大祭の予告待ち/);
   assert.equal((await load()).player.merchants[0].order.stops[0].firePass, true);
   await cli('order', 'edit', '1', 'saito fire:honey', '-m', '1');
   assert.doesNotMatch(await cli('order', 'list'), /大祭前は見送る/);
-  assert.match(await cli('order', 'edit', '1', 'saito fire:蜂蜜@pass', '-m', '1'), /大祭の会期（10日）より長い/);
+  assert.match(await cli('order', 'edit', '1', 'saito fire:蜂蜜@pass', '-m', '1'), /大祭の会期（10日）より\d+日長い/);
   assert.match(await cli('new', 's8', '--trial', 's8SugarArt2,s8CarrackCost'), /s8SugarArt2[\s\S]*s8CarrackCost/);
   assert.deepEqual((await load()).trials, ['s8SugarArt2', 's8CarrackCost']);
   assert.match(await cli('help', 'rules'), /毎日5銀/);
