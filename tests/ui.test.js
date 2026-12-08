@@ -214,6 +214,37 @@ test('交易の片側に品がなくても0に戻せる', (t) => {
   check('dates', -1, 'l', ['0', '‹']);
 });
 
+test('港の交易画面は今の枠、回復日、次の市と赤字の見積もりを出す', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s6', { seed: 77 });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const market = world.markets[1];
+  const m = world.player.merchants[0];
+  world.cities.byakudan.pop = 4000;
+  world.day = market.start - 1;
+  world.portRoom = 5.5;
+  Object.assign(m, { city: 'byakudan', cargo: { spice: 10 }, cost: { spice: 1000 } });
+  const app = { world, sfx: { click() {} }, modalClosed() {} };
+  const dialog = openTrade(app, m.id);
+  const modal = () => document.querySelector('.trade-modal');
+  assert.match(modal().querySelector('.trade-hint').textContent, /今の売りに使う枠　ふつうの枠 5袋/);
+  assert.match(modal().textContent, /ふつうの枠で10袋売れる見込みは150日目/);
+  assert.match(modal().textContent, /次の港の市　142〜147日目.*残り120袋/);
+  const input = modal().querySelector('input[aria-label="香辛料の数量"]');
+  input.value = '-4';
+  input.dispatchEvent(new Event('change'));
+  assert.match(modal().querySelector('.trade-summary').textContent, /仕入れとの差.*赤字/);
+  dialog.close();
+  world.day = market.start;
+  Object.assign(m, { lastFrom: 'koshou', arriveDay: market.start });
+  market.sold = 120;
+  openTrade(app, m.id);
+  assert.match(modal().querySelector('.trade-hint').textContent, /今の売りに使う枠　市の枠.*残り0袋/);
+  assert.match(modal().textContent, /市が閉じる148日目から/);
+});
+
 test('町で買い戻した分だけなら、火入れボタンを押せず理由が出る', (t) => {
   const { document } = browser(t);
   const world = G.createWorld('s5', { seed: 42, v3: true });
@@ -450,13 +481,13 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
   assert.ok(document.querySelector('.modal').find((e) => e.classes.has('sel') && e.textContent.includes('早耳')));
 });
 
-test('画面の #trial=s6MarketCap を手引き・目標に出し、セーブに残す', async (t) => {
+test('画面とセーブで120袋を既定にし、古い #trial を使っても始められる', async (t) => {
   const { document } = browser(t, '#trial=s6MarketCap&seed=77');
   await import('../src/ui/app.js?trial-rules');
   const app = window.__toshoki;
   app.startScenario('s6');
   const w = app.world;
-  assert.deepEqual(w.trials, ['s6MarketCap']);
+  assert.equal(w.trials, undefined);
   G.chooseFamily(w, G.familyList(w)[0].id);
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
@@ -466,7 +497,8 @@ test('画面の #trial=s6MarketCap を手引き・目標に出し、セーブに
   app.render();
   assert.match(document.querySelector('.goalhint').textContent, /上限120袋・残り25袋/);
   document.querySelector('.topbar').find((e) => e.tag === 'button' && e.textContent === '遊び方').click();
-  assert.match(document.querySelector('.modal').textContent, /【試しの決まり】/);
+  assert.match(document.querySelector('.modal').textContent, /1回の市につき120袋/);
+  assert.doesNotMatch(document.querySelector('.modal').textContent, /【試しの決まり】/);
   app.save();
   const save = localStorage.getItem('toshoki.save.v1');
   assert.deepEqual(G.deserialize(save).trials, app.world.trials);

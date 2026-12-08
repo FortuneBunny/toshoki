@@ -105,6 +105,13 @@ export function previewIgnite(world, merchant, rows) {
   return why && Object.values(returned).some((n) => n > 0) ? `${why}。この町で買った分は火入れに数えない` : why;
 }
 
+export function tradeMargin(merchant, rows) {
+  const sales = rows.filter((r) => r.qty < 0 && merchant.cost[r.good] > 0);
+  if (!sales.length) return null;
+  const profit = sales.reduce((sum, r) => sum + r.total + merchant.cost[r.good] * r.qty, 0);
+  return { profit, text: `仕入れとの差（仕入れ値が分かる荷） ${profit < 0 ? '-' : '+'}${profitText(Math.abs(profit))} 銀${profit < 0 ? '（赤字）' : ''}` };
+}
+
 export const profitText = (amount) => amount < 0.5 ? String(Number(amount.toPrecision(2))) : String(Math.round(amount));
 
 export function executeTrade(world, m, lines, { auto = false, ignite = false } = {}) {

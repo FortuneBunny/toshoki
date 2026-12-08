@@ -1,10 +1,7 @@
 // ルールの説明（CLI とブラウザで共通）
 import { BALANCE as B } from './balance.js';
-import { hasTrial, S6_MARKET_CAP } from './trials.js';
+import { PORT_MARKET_S6 } from './scenarios.js';
 import { HAYAMIMI_EVENT_BONUS } from './heirlooms.js';
-
-export const trialRuleLines = (world) => world?.scenario.portMarket?.cap != null && hasTrial(world, 's6MarketCap')
-  ? [`2回目からの港の市では、船を合わせて1回の市につき${S6_MARKET_CAP}袋まで買う。`] : [];
 
 export function ruleText(world, id) {
   switch (id) {
@@ -32,9 +29,8 @@ export function ruleText(world, id) {
 export function rulesText(world) {
   const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
-  const trials = trialRuleLines(world);
   const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}${trials.length ? `\n\n【試しの決まり】\n${trials.map((line) => `・${line}`).join('\n')}` : ''}`;
+  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}`;
 }
 
 const baseRules = (group, cost) => `【ルールの説明】
@@ -50,7 +46,7 @@ const baseRules = (group, cost) => `【ルールの説明】
   - ラッシュの8日は町の育ちが大きく上乗せされる。その後は「シュガークラッシュ」（12日）: 甘味が売れにくく、町の成長が止まる。ゆっくり育つ町では得、もう速く育っている町では損になりやすい。
   - 大祭（s5）: 祭都の大祭が約30日前に予告され、10日間開かれる。目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える。大祭の直前に火を入れると、反動のクラッシュ（12日）で大祭を逃すので、祭都を熟させておいて、大祭に入ってから火を入れる（最終日に入れた火も数える。始まるのが大祭の翌日でもよい）。
   - 絹と白糖の隊商市（s8）: 琥珀京に絹か白糖が大量に入って約130日安くなり、同時に北の山並みの向こう（北端の村か北東端の村）に隊商市が28日間立つ。市は総量（40か80個）まで高く買い、サルマン商会は噂を聞いて、市のちょうど真ん中（開いてから14日目）に着くように玻璃の都で仕入れて運ぶ（玻璃の都に白糖がないと来ない）。予告に、ライバルが買い付ける日と着く日が出る。予告は玻璃の都からラクダで市まで行く日数＋4日前に出る。
-  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、約1.3倍で売れる（市の前に着いて泊めていた船、ほかの港から来た船、白檀港の倉庫から積んだ分は、ふだんの空きの分だけ）。
+  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、約1.3倍で売れる。最初は白檀港が町なら試しの市で船を合わせて${PORT_MARKET_S6.trial}袋まで、都市なら上限なし。2回目からは船を合わせて1回の市につき${PORT_MARKET_S6.cap}袋まで。市の前に着いた船、ほかの港から来た船、白檀港の倉庫から積んだ分にはふだんの枠がある。
 ・町は人口に応じて 集落→村→町→都市→大都市 と育ち、育つと新しい品の需要が生まれる。
 ・どのシナリオも、自分の交易所はゼロから始まる。s1 とフリープレイには市場のある町がなく、s2〜s8 には「古い町」（一族のものではない、最初からある町）がある。一族を選ぶと館の立つ地域が決まり、館の近くの集落のそばに最初の交易所を無料で置く。置くと商人が館から出てくる（それまで時間は進まない）。
   - 集落（家が数軒と畑）は、交易所の圏に入ると、その人と畑が交易所のものになる。集落のままでは育たない。

@@ -148,8 +148,10 @@ export function openTrade(app, merchantId) {
     const why = Object.keys(m.cargo).map((id) => [id, G.portWhy(world, m, city, id)]).filter(([, t]) => t);
     const whyBox = why.length ? h('div', { class: 'amber', style: { fontSize: '12px', margin: '4px 0' } }, why.map(([id, t]) => h('div', {}, `⚠ ${GOODS[id].name}: ${t}`))) : null;
     const table = h('div', {});
-    const market = G.portMarketCapacityText(world, city, world.scenario.portMarket?.good);
-    if (market) add(table, h('div', { class: 'trade-hint' }, `港の市: ${market}`));
+    const good = world.scenario.portMarket?.good;
+    const market = G.portQuoteLines(world, m, city, good, qty[good] < 0 ? -qty[good] : m.cargo[good]);
+    for (const line of market) add(table, h('div', { class: 'trade-hint' }, line));
+    if (whyBox) add(table, whyBox);
     if (fee || effects.length) add(table, h('div', { class: 'trade-hint' }, [fee ? `売るときの${fee}` : '', ...effects].filter(Boolean).join('・')));
     add(table, h('div', { class: 'trow head' },
       h('span'), h('span', {}, '品物'), h('span', { class: 'r' }, '積荷'), h('span', { class: 'r' }, '売値'), h('span', { class: 'r' }, ''),
@@ -254,8 +256,8 @@ export function openTrade(app, merchantId) {
     const buys = lines().filter((l) => l.qty > 0);
     const sells = lines().filter((l) => l.qty < 0);
     const rowTotal = (good) => pv.rows.find((r) => r.good === good)?.total || 0;
-    let expectProfit = 0;
-    for (const l of sells) expectProfit += rowTotal(l.good) - (m.cost[l.good] || 0) * -l.qty;
+    const margin = G.tradeMargin(m, pv.rows);
+    const marginLine = () => margin && h('div', { class: margin.profit < 0 ? 'bad' : 'good' }, margin.text);
     const over = pv.cargoAfter > cap;
     const summary = h('div', { class: 'trade-summary' },
       h('h4', {}, h('span', {}, `買う`), h('span', { class: 'bad num' }, buys.length ? fmt(buys.reduce((s, l) => s + rowTotal(l.good), 0)) : '')),
@@ -263,7 +265,7 @@ export function openTrade(app, merchantId) {
       h('h4', {}, h('span', {}, `売る`), h('span', { class: 'good num' }, sells.length ? `+${fmt(sells.reduce((s, l) => s + rowTotal(l.good), 0))}` : '')),
       fee ? h('div', { class: 'dim' }, `手数料 ${(G.spreadFor(world, city) * 100).toFixed(1)}%・${fee}`) : null,
       sells.length ? sells.map((l) => h('div', { class: 'line' }, goodIcon(l.good, 'icon-sm'), GOODS[l.good].name, h('span', { class: 'num' }, `×${-l.qty}（平均${fmt(rowTotal(l.good) / -l.qty, 1)}）`))) : h('div', { class: 'faint' }, 'なし'),
-      sells.length ? h('div', { class: expectProfit >= 0 ? 'good' : 'bad' }, `見込み利益 ${expectProfit >= 0 ? '+' : ''}${fmt(expectProfit)} 銀`) : null,
+      marginLine(),
       h('h4', {}, h('span', {}, '積載'), h('span', { class: 'num' }, `${pv.cargoAfter} / ${cap}`)),
       h('div', { class: `capacity ${over ? 'over' : ''}` }, h('i', { style: { width: `${Math.min(100, (pv.cargoAfter / cap) * 100)}%` } })),
       h('h4', {}, h('span', {}, '取引後の銀')),
@@ -273,7 +275,7 @@ export function openTrade(app, merchantId) {
       contractsHere());
 
     // スマホでは集計が下に隠れるので、ボタンの上に要点だけ出す（Sol の指摘）
-    const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
+    const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, marginLine(), pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
     // 火入れの見込み: 入らないなら、わけを数で出して押せなくする（画面だけのテスト7回目の Sol: 押してから不発と売りが確定した）
     const fireWhy = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? G.previewIgnite(world, m, pv.rows) : null;
     const fireNote = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') : null;
@@ -287,7 +289,7 @@ export function openTrade(app, merchantId) {
       // 火入れ（35回目の相談）: 熟した町でだけ出す。ふつうの確定では火は入らない
       G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !pv.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
 
-    add(modal, header, h('div', { class: 'body' }, h('div', { class: 'trade' }, h('div', { class: 'trade-main' }, head, tools, whyBox, table, whBox), summary)), brief, fireNote, footer);
+    add(modal, header, h('div', { class: 'body' }, h('div', { class: 'trade' }, h('div', { class: 'trade-main' }, head, tools, table, whBox), summary)), brief, fireNote, footer);
     if (refocus) {
       const el = modal.querySelector(`input[aria-label="${GOODS[refocus].name}の数量"]`);
       if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }

@@ -302,7 +302,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
     if (quiet) continue;
     const at = cityScreen(e.city);
     switch (e.type) {
-      case 'tierUp': fx.banner(`${app.world.cities[e.city].name}が「${G.tierName(e.tier)}」に！`, '新しい需要が生まれた', `cities/tier${e.tier}`); sfx.fanfare(); fx.burst(at[0], at[1], 30); break;
+      case 'tierUp': fx.banner(`${app.world.cities[e.city].name}が「${G.tierName(e.tier)}」に！`, e.market || '新しい需要が生まれた', `cities/tier${e.tier}`); sfx.fanfare(); fx.burst(at[0], at[1], 30); break;
       case 'tierDown': fx.toast(e.text, { kind: 'bad', icon: 'ui/famine' }); sfx.bad(); break;
       // 自分の交易所・目標の町のラッシュは大きく出す（34回目の Opus: 町の成長の知らせに埋もれた）
       case 'rush': if (e.mine) fx.banner('シュガーラッシュ！', e.text.replace(/^.*?シュガーラッシュ！/, ''), 'ui/rush'); else fx.toast(e.text, { kind: 'rare', icon: 'ui/rush' }); sfx.rush(); fx.burst(at[0], at[1], e.mine ? 34 : 22, { size: 16 }); break;

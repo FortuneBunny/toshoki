@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
-import { rulesText, ruleText, trialRuleLines } from '../src/data/help.js';
+import { rulesText, ruleText } from '../src/data/help.js';
 import { TRIALS } from '../src/data/trials.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { postUpgradeText } from '../src/ui/postUpgradeText.js';
@@ -216,7 +216,6 @@ function statusText(world, opts = {}) {
   const out = [];
   out.push(`■ ${world.scenario.no}. ${world.scenario.title}   ${G.dateString(world.day)}（${world.day}日目 / 期限 ${world.scenario.deadline}日）`);
   if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom)}`);
-  for (const line of trialRuleLines(world)) out.push(`試しの決まり: ${line}`);
   out.push(`銀 ${Math.floor(pl.silver)}   資産 ${Math.floor(G.netWorth(world))}（銀＋積荷と倉庫の品はその町で売った値の8割（積荷は移動中なら行き先）＋輸送手段・工房・商館×半額。区画の施設・道・交易所・技術・寄進は入らない）   評判 Lv${pl.repLevel}（${pl.rep}）   連続黒字 ${pl.streak}`);
   if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${180 - (world.day % 180)}日。夏は東へ、冬は西へ追い風）`);
   const sc = world.scenario;
@@ -604,7 +603,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
 
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
-    --trial 名前   試しの決まりを入れる（${TRIALS.join(' / ')}。複数はカンマ区切り）
+    --trial 名前   試しの決まりを入れる（${TRIALS.length ? TRIALS.join(' / ') + '。複数はカンマ区切り' : '今は選べる試しなし'}）
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -630,6 +629,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
   trade sell rawsugar all --fire       （火入れがあるとき）熟した町で、甘味をまとめて売って火を入れる
   travel <町id> [--guards n] [--nowait]  出発して、到着か事件まで日を進める（--nowait なら時間を進めない）
   wait <日数> [-m 番号]                日を進める（最大120日。手動の商人の到着や重要な出来事で止まる。-m を付けるとその商人が町に着いたら止まる）
+    148日目から178日目まで待つなら wait 30（途中で止まったら残りの日数で wait）
   shop                                 雇用・輸送手段・工房・道の費用と条件（どこで買えるか）
   ships                                船ごとの今の積荷と直近の定期便の積載
   hire [番号] [confirm] [--at 町]      商人を雇う（confirm なしなら費用と候補3人の才能を表示。定期便が回っている町でも雇える）
@@ -924,17 +924,18 @@ function run(world, cmd, pos, opts) {
       const m = needIdle(world, opts);
       const lines = resolveAll(world, m, parseTradeLines(pos));
       const pv = G.preview(world, m.id, lines);
-      out.push(...notes.splice(0));
       const city = world.cities[m.city];
+      for (const r of pv.rows) {
+        if (r.qty <= 0) out.push(...G.portQuoteLines(world, m, city, r.good, r.capped ?? -r.qty));
+      }
+      out.push(...notes.splice(0));
       const fee = outsideFeeText(world, city);
       if (fee && pv.rows.some((r) => r.qty < 0)) out.push(fee);
       if (!pv.rows.length) out.push('取引する数量が0（all は「積載の空き・在庫・手持ちの銀」の一番少ない所で止まる。どれかが足りない）');
       for (const r of pv.rows) {
         if (r.qty <= 0) {
-          const market = G.portMarketCapacityText(world, city, r.good);
           const why = G.portWhy(world, m, city, r.good);
-          if (market) out.push(`港の市: ${market}`);
-          if (why) out.push(why);
+          if (why && (r.capped || !r.qty)) out.push(why);
           if (r.capped) out.push(`${gname(r.good)}は${r.capped}袋のうち${Math.abs(r.qty)}袋を売れる`);
           if (!r.qty) continue;
         }
@@ -946,6 +947,8 @@ function run(world, cmd, pos, opts) {
         const effect = r.qty < 0 ? sellHeirloomText(world, city, r.good, m) : '';
         out.push(`  ${r.qty > 0 ? '買' : '売'} ${gname(r.good)} ×${n}  ${r.total > 0 ? '+' : ''}${fmt(r.total)} 銀（1個あたり ${fmt(Math.abs(r.total / r.qty))}。1個目 ${fmt(first)} → 最後の1個 ${fmt(last)}）${effect ? ` ${effect}` : ''}`);
       }
+      const margin = G.tradeMargin(m, pv.rows);
+      if (margin) out.push(margin.text);
       out.push(`合計 ${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)} 銀 → 取引後の銀 ${Math.floor(world.player.silver + pv.silverDelta)}  積載 ${pv.cargoAfter}/${G.cargoCap(m)}`);
       if (!pv.ok) out.push('✖ ' + pv.errors.join(' / '));
       if (pv.ok && opts.fire) {
@@ -1402,7 +1405,7 @@ function main(argv) {
     if (cmd === 'new') {
       const sc = opts.scenario || rest[0] || 's1';
       const trial = (opts.trials || []).join(',');
-      if (opts.trials && trial.split(',').some((id) => !TRIALS.includes(id))) throw new Error(`試しの決まりは ${TRIALS.join(' / ')} から指定する`);
+      if (opts.trials && trial.split(',').some((id) => !TRIALS.includes(id))) throw new Error(TRIALS.length ? `試しの決まりは ${TRIALS.join(' / ')} から指定する` : '今は選べる試しの決まりがない');
       let hk = opts.heirloom || (opts.heirlooms || '').split(',').filter(Boolean)[0] || null;
       // 家訓は日本語の名前でもよい
       if (hk && !Object.hasOwn(HEIRLOOMS, hk)) { const found = Object.entries(HEIRLOOMS).find(([, v]) => v.name === hk); if (found) hk = found[0]; }

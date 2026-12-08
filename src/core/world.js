@@ -4,7 +4,7 @@ import { TRANSPORTS } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
-import { trialIds, S6_MARKET_CAP } from '../data/trials.js';
+import { trialIds } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
 import { SCENARIOS_V3 } from '../data/scenarios-v3.js';
@@ -59,13 +59,8 @@ function hopTable(cities, edges) {
 
 // シナリオの定義を引く。フリープレイはシードから生成する
 // v3: 版3までの定義（フリープレイは町のある地図、s2〜s8 は最初から町がある形）。古いセーブと、町のある形を確かめるテスト用
-export function resolveScenario(id, seed, { v3 = false, trials = [] } = {}) {
+export function resolveScenario(id, seed, { v3 = false } = {}) {
   const sc = id === 'free' ? (v3 ? generateFreeplayV3(seed) : generateFreeplay(seed)) : (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
-  if (id === 's6' && sc.portMarket && trials.includes('s6MarketCap')) return {
-    ...sc,
-    portMarket: { ...sc.portMarket, cap: S6_MARKET_CAP },
-    intro: sc.intro.replace('上限なしで約1.3倍で売れる。', `約1.3倍で売れる。2回目からの市は、船を合わせて${S6_MARKET_CAP}袋まで。`),
-  };
   if (id === 's8') return { ...sc, goodBases: { sugarart: 162 }, carrackMinTier: 2 };
   if (id === 'free') return { ...sc, festivals: FREE_FESTIVALS };
   return sc;

@@ -34,7 +34,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
   };
 
   await t.test('s6の市は売買と案内で会期、試しの15袋、船共通の120袋をそろえる', async () => {
-    const w = setup('s6', { trial: 's6MarketCap' });
+    const w = setup('s6');
     const [first, second] = w.markets;
     const m = w.player.merchants[0];
     Object.assign(m, { city: 'byakudan', transport: 'dhow', lastFrom: 'koshou', arriveDay: first.start - 2, cargo: { spice: 30 } });
@@ -70,6 +70,29 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     await put(w);
     assert.match(await cli('quote', 'sell', 'spice', 'all'), /売 香辛料\(spice\) ×10 /);
     assert.match(await cli('status'), /香辛料を .*上限120袋・残り10袋/);
+    w.day = second.start - 2;
+    w.portRoom = 3.5;
+    m.cost.spice = 1000;
+    await put(w);
+    const normal = await cli('quote', 'sell', 'spice', '6');
+    assert.match(normal, /^今の売りに使う枠　ふつうの枠 3袋/);
+    assert.match(normal, new RegExp(`ふつうの枠で6袋売れる見込みは${w.day + 5}日目`));
+    assert.match(normal, new RegExp(`次の港の市　${second.start}〜${second.end - 1}日目.*残り10袋`));
+    assert.match(normal, /仕入れとの差.*-.*銀（赤字）/);
+    second.sold = 120;
+    w.day = second.start;
+    w.portRoom = 15;
+    await put(w);
+    const closed = await cli('quote', 'sell', 'spice', 'all');
+    assert.match(closed, /^今の売りに使う枠　市の枠 船を合わせて上限120袋・残り0袋/);
+    assert.match(closed, new RegExp(`ふつうの枠で売れるのは、市が閉じる${second.end}日目から`));
+    assert.doesNotMatch(closed, /仕入れとの差/);
+    delete m.cost.spice;
+    w.day = second.end;
+    await put(w);
+    const after = await cli('quote', 'sell', 'spice', 'all');
+    assert.match(after, /^今の売りに使う枠　ふつうの枠 15袋/);
+    assert.doesNotMatch(after, /仕入れとの差/);
   });
 
   await t.test('s5の予告と町ですぐ火入れの品が分かり、町の甘味も条件に使える', async () => {
@@ -424,10 +447,13 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), /家訓: 早耳.*売値 \+12%/);
   assert.match(await cli('help', 'rules'), /初回は90〜120日目/);
   assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
-  await assert.rejects(cli('new', 's6', '--trial', 's6Carrack'), { stdout: /試しの決まりは s6MarketCap/ });
-  assert.match(await cli('new', 's6', '--trial', 's6MarketCap'), /1回の市につき120袋/);
+  await assert.rejects(cli('new', 's6', '--trial', 's6MarketCap'), { stdout: /今は選べる試しの決まりがない/ });
+  assert.match(await cli('help'), /--trial 名前.*今は選べる試しなし/);
+  await cli('new', 's6');
+  assert.match(await cli('help', 'rules'), /1回の市につき120袋/);
   const s6 = G.deserialize(await readFile(target, 'utf8'));
-  assert.deepEqual(s6.trials, ['s6MarketCap']);
+  assert.equal(s6.trials, undefined);
+  assert.match(s6.scenario.intro, /1回の市につき120袋/);
   G.chooseFamily(s6, G.familyList(s6)[0].id);
   const startSite = G.foundSites(s6, 1)[0];
   assert.ok(G.foundPost(s6, startSite.x, startSite.y).ok);

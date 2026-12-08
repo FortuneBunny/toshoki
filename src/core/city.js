@@ -12,7 +12,7 @@ import { shiftNotes } from './shifts.js';
 import { blightActive, blightNotes, knownBlights } from './blights.js';
 import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix } from './festivals.js';
 import { gangNotes } from './gangs.js';
-import { marketNotes } from './markets.js';
+import { marketNotes, firstMarketUpgradeText } from './markets.js';
 
 export function cityTier(city) {
   let t = 0;
@@ -306,6 +306,7 @@ export function updateCity(world, city) {
   city.today = world.day;
   // 寺院: 供物が届いていれば、評判が少しずつ上がる
   if (city.civicSat?.temple > 0.5 && world.day % 2 === 0) gainRep(world, 1);
+  const oldPop = city.pop;
   const before = cityTier(city);
   produce(world, city);
   consume(world, city);
@@ -335,7 +336,8 @@ export function updateCity(world, city) {
   for (const id of Object.keys(city.stock)) if (city.stock[id] < 0.001) city.stock[id] = 0;
   const after = cityTier(city);
   if (after > before) {
-    emit(world, { type: 'tierUp', city: city.id, tier: after, big: true, text: `${city.name}が「${tierName(after)}」に成長した！` });
+    const market = firstMarketUpgradeText(world, city, oldPop);
+    emit(world, { type: 'tierUp', city: city.id, tier: after, big: true, text: `${city.name}が「${tierName(after)}」に成長した！${market}`, ...(market ? { market } : {}) });
   } else if (after < before) {
     emit(world, { type: 'tierDown', city: city.id, tier: after, text: `${city.name}が「${tierName(after)}」に衰えた` });
   }

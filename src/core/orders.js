@@ -14,7 +14,7 @@ import { PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
 import { portRoom, portWants } from './markets.js';
-import { festivalOn } from './festivals.js';
+import { festivalOn, knownFestivals } from './festivals.js';
 
 export function arriveAt(world, m) {
   observe(world, m.city);
@@ -74,13 +74,24 @@ function fireAtStop(world, m, city, stop) {
   for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
   if (city.rush > 0 || city.crash > 0 || city.ignite != null) return out;
   const goal = world.scenario.goals?.find((g) => g.type === 'rushes' && g.city === city.id && g.during === 'festival');
-  if (goal && !(goal.anyAfter && world.day >= goal.anyAfter) && !festivalOn(world, city.id) &&
-      (rushRipe(world, city) || m.order.festivalHolding === city.id)) {
-    out.waitFestival = true;
-    return out;
+  const ripe = rushRipe(world, city);
+  if (ripe && goal && !(goal.anyAfter && world.day >= goal.anyAfter) && !festivalOn(world, city.id)) {
+    const next = knownFestivals(world).find((x) => x.city === city.id && x.start > world.day);
+    const days = next ? next.start - world.day : Infinity;
+    if (days <= B.fireWaitDays) {
+      // 今の食卓が続くとき、開幕まで熟したままか。
+      const target = city.glucoseTarget ?? city.glucose;
+      const glucose = target + (city.glucose - target) * Math.pow(1 - B.glucoseFollow, days);
+      if (glucose >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep) {
+        // 待つ間に火入れに要る数が増えることがある。
+        for (const g of goods) out.keep[g] = m.cargo[g];
+        out.waitFestival = true;
+        return out;
+      }
+    }
   }
   const names = goods.map((g) => GOODS[g].name).join('・');
-  if (rushRipe(world, city)) {
+  if (ripe) {
     const sale = executeTrade(world, m, goods.map((g) => ({ good: g, qty: -Math.floor(m.cargo[g]) })), { auto: true, ignite: true });
     if (sale.ok) {
       out.keep = {};

@@ -1,7 +1,7 @@
 // 港の市の予告（29回目の相談。s6 で試作）: ふだんの港は、ある品を少しずつしか買い取らない（倉の空きが1日に少しずつ戻る）。
 // 予告された市の数日間だけ、大口の商人が来て、高く買う。目標の数え方は変えない（1袋は1袋。29回目の Opus）
 // 固定の便は、ふだんの空きの分しか売れない。読む人は、市に合わせて積荷を持って着く
-// 市で上限なしに売れるのは、よそから運んできた積荷だけ。その港の倉庫から積み直した分は、ふだんの空きに数える（倉庫に貯めて、たまたま市に当たった便で全部売る手を塞ぐ）
+// 市の枠で売れるのは、よそから運んできた積荷だけ。その港の倉庫から積み直した分は、ふだんの空きに数える（倉庫に貯めて、たまたま市に当たった便で全部売る手を塞ぐ）
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
 import { GOODS } from '../data/goods.js';
 import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
@@ -13,7 +13,8 @@ import { cityWants } from './market.js';
 import { dailyDemand, growthPlan } from './city.js';
 
 // シナリオの定義: portMarket: { city, good, first, gap（なければ1回だけ）, lead, days, rate: 空きの戻り（個/日）, max: 空きの上限, price: 市の値の倍率,
-//   from: あれば、市で上限なしに売れるのは、その港から直に来て、市の期間に着いた船だけ（30回目の相談。積んだまま泊めておく手を塞ぐ）,
+//   cap: 2回目からの市で、全船を合わせて買う上限。
+//   from: あれば、市の枠で売れるのは、その港から直に来て、市の期間に着いた船だけ（30回目の相談。積んだまま泊めておく手を塞ぐ）,
 //   trial: あれば、最初の市だけ、まだその品を買い取らない港でも、直に来た船から合わせて trial 個まで買う（33回目の相談: 最初の市が都市化の前に来て、何もできずに終わった） }
 export function planMarkets(world) {
   const sc = world.scenario.portMarket;
@@ -125,9 +126,10 @@ function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) 
   const here = m?.whLoaded?.city === city.id ? m.whLoaded[good] || 0 : 0;
   const carried = Math.max(0, (m?.cargo[good] || 0) - here);
   const normalRoom = normal ? portRoomLeft(world) : 0;
-  const room = eligible && (trial || (limit != null && carried > 0)) ? Math.min(left, carried)
+  const marketOnly = eligible && (trial || (limit != null && carried > 0));
+  const room = marketOnly ? Math.min(left, carried)
     : normalRoom + (eligible ? carried : 0);
-  return { x, open, trial, limit, left, eligible, here, carried, room };
+  return { x, open, trial, limit, left, eligible, here, carried, room, normal, normalRoom, marketOnly };
 }
 
 const marketLeft = (world, x) => marketTerms(world, world.cities[x.city], x.good, null, x).left;
@@ -141,6 +143,36 @@ export function marketCapacityText(world, x) {
 export function portMarketCapacityText(world, city, good) {
   const x = limited(world, city, good) && (activeMarket(world, city, good) || knownMarkets(world)[0]);
   return x ? marketCapacityText(world, x) : '';
+}
+
+// 今の船に効く枠を先に出す。
+export function portQuoteLines(world, m, city, good, qty) {
+  if (!limited(world, city, good)) return [];
+  const sc = world.scenario.portMarket;
+  const { x, eligible, carried, here, normal, normalRoom, marketOnly } = marketTerms(world, city, good, m);
+  const inMarket = eligible && (marketOnly || carried > 0);
+  const current = inMarket
+    ? `市の枠 ${marketCapacityText(world, x)}${!marketOnly && here > 0 ? `・倉庫から積んだ分はふつうの枠${normalRoom}袋` : ''}`
+    : `ふつうの枠 ${normalRoom}袋`;
+  const lines = [`今の売りに使う枠　${current}`];
+  if (marketOnly) lines.push(`この船がふつうの枠で売れるのは、市が閉じる${x.end}日目から${normal ? '' : '（港が都市になっていれば）'}`);
+  const target = Math.min(sc.max, qty);
+  if (normal && target > 0 && (target > normalRoom || marketOnly)) {
+    const days = Math.max(0, Math.ceil((target - (world.portRoom ?? sc.max)) / sc.rate));
+    const date = Math.max(world.day + days, marketOnly ? x.end : world.day);
+    if (Number.isFinite(date)) lines.push(`ふつうの枠で${target}袋売れる見込みは${date}日目（ほかの売りがない場合）`);
+  }
+  const next = knownMarkets(world).find((y) => y.start > world.day);
+  if (next) lines.push(`次の港の市　${next.start}〜${next.end - 1}日目（${marketCapacityText(world, next)}）`);
+  return lines;
+}
+
+export function firstMarketUpgradeText(world, city, oldPop) {
+  const sc = world.scenario.portMarket;
+  const x = world.markets?.[0];
+  if (!sc?.trial || sc.city !== city.id || !x || world.day < x.announce || world.day >= x.end) return '';
+  if (baseWants({ ...city, pop: oldPop }, sc.good) || !baseWants(city, sc.good)) return '';
+  return `最初の港の市（${x.start}〜${x.end - 1}日目）は「試しの市・${sc.trial}袋」から「上限なし」に変わった。`;
 }
 
 // 今この商人が、この港でその品を売れる数
