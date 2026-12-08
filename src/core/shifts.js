@@ -46,10 +46,12 @@ export function planShifts(world) {
     else fair = fairs[Math.floor(rnd() * fairs.length)];
     // want: 市が買う総量（予告に出す）。買い終えると閉じる。何人を回すかを、予告を読んで選ぶ（23回目の Sol の案。試作）
     // wants: 総量の候補から引く（小さい市と大きい市に分ける）
-    const want = sc.fair.wants ? sc.fair.wants[Math.floor(rnd() * sc.fair.wants.length)] : sc.fair.want ? 5 * between(sc.fair.want.map((v) => v / 5)) : undefined;
+    const drawnWant = sc.fair.wants ? sc.fair.wants[Math.floor(rnd() * sc.fair.wants.length)] : sc.fair.want ? 5 * between(sc.fair.want.map((v) => v / 5)) : undefined;
     let good = sc.good;
     if (sc.goods?.length) { if (!gbag.length) gbag = [...sc.goods]; good = gbag.splice(Math.floor(rnd() * gbag.length), 1)[0]; }
-    const extraLead = world.scenarioId === 's7' && list.length < 3 && world.trials?.includes('earlyFairs') ? B.trials.earlyFairs : 0;
+    const early = world.scenarioId === 's7' && list.length < 3;
+    const want = early && drawnWant !== undefined ? Math.max(B.trials.earlyFairMin, drawnWant) : drawnWant;
+    const extraLead = early ? B.trials.earlyFairs : 0;
     const rumor = Math.max(1, start - (sc.travelLead ? world.shiftTravelDays[fair] + 4 : sc.lead) - extraLead);
     const announce = noticeDay(world, rumor);
     list.push({ id: list.length + 1, good, low, fair, want, ...(sc.fair.rivals ? { rivals: true } : {}), ...(sc.fair.rivalCaravans ? { caravans: true } : {}), announce, ...(announce < rumor ? { rumor } : {}), start, end: start + sc.days, fairEnd: start + (sc.fairDays ?? sc.days), sold: 0, value: 0, lowValue: 0 });

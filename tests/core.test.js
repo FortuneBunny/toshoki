@@ -21,7 +21,7 @@ function startScenario(id, options = {}) {
   return w;
 }
 
-test('試しの決まりが切なら、seed 42 の80日目は追加前と同じ', () => {
+test('家訓なしの s1〜s6 は、seed 42 の80日目が R4-3 の前と同じ', () => {
   // 追加前の世界を記録した値。数の丸めで小さな計算誤差を吸収する。
   const expected = {
     s1: '5980242deb1f94ef74cd75a2ffba5bc5cf62566cb59689ed80e6f4a51b2c2bb6',
@@ -30,45 +30,47 @@ test('試しの決まりが切なら、seed 42 の80日目は追加前と同じ'
     s4: '0b960dd51368fcb3954ec882c799da360bfc3f103e2ad890394cd82be6d7407f',
     s5: 'efc3b92379ff0430c22449d0e61fbef667815595917d8eef4f6223488cce7c70',
     s6: '0d91428908d831d80c2f1d560db85964ad4403c990a0907ea4daa5c6147eb18d',
-    s7: '96ec884a74a4f989bcd29571cded261d796b850e5cbb40a4f0fac5e8145762b9',
-    s8: '966a8712526233cd614dc1e4ee6837a9e07b4f5ebe7d4784ef115c3cf90b2cf4',
-    free: '399536700549e4d5bf8e00119d4c87660b0880d8e9d779eb79bb598ab004a288',
   };
   for (const [id, hash] of Object.entries(expected)) {
-    const w = startScenario(id, id === 'free' ? { heirloom: 'kaitaku' } : {});
+    const w = startScenario(id);
     for (let i = 0; i < 80; i++) G.tick(w);
     const state = JSON.stringify(w, (_key, value) => Number.isFinite(value) ? Number(value.toFixed(6)) : value);
     assert.equal(createHash('sha256').update(state).digest('hex'), hash, id);
   }
 });
 
-test('開拓魂の維持費は自分の交易所ごとに毎日2銀で、格上げしても同じ', () => {
-  const w = startScenario('free', { trial: 'kaitakuUpkeep', heirloom: 'kaitaku' });
-  const off = startScenario('free', { heirloom: 'kaitaku' });
-  const noHeirloom = startScenario('free', { trial: 'kaitakuUpkeep' });
-  assert.equal(G.dailyCost(noHeirloom), G.dailyCost(off));
-  for (const world of [w, off]) {
-    for (let i = 0; i < 2; i++) {
-      const site = G.foundSites(world, 1)[0];
-      assert.ok(G.foundPost(world, site.x, site.y).ok);
-    }
-    assert.equal(G.postsFounded(world), 3);
-    assert.ok(G.expandMarket(world, 'post1').ok);
+test('開拓魂の維持費は格上げしていない交易所だけ毎日2銀', () => {
+  const w = startScenario('free', { heirloom: 'kaitaku' });
+  const base = G.dailyCost(startScenario('free'));
+  for (let i = 0; i < 2; i++) {
+    const site = G.foundSites(w, 1)[0];
+    assert.ok(G.foundPost(w, site.x, site.y).ok);
   }
-  assert.equal(G.dailyCost(w) - G.dailyCost(off), 6);
-  assert.equal(G.dailyCost(w, { guards: true }) - G.dailyCost(off, { guards: true }), 6);
-  const loaded = G.deserialize(G.serialize(w));
-  assert.deepEqual(loaded.trials, ['kaitakuUpkeep']);
+  assert.equal(G.dailyCost(w) - base, 6);
+  w.player.silver = 10000;
+  assert.ok(G.expandMarket(w, 'post1').ok);
+  assert.equal(G.dailyCost(w) - base, 4);
+  assert.ok(G.expandMarket(w, 'post1').ok);
+  assert.equal(G.dailyCost(w, { guards: true }) - base, 4);
+  const loaded = G.deserialize({ ...JSON.parse(G.serialize(w)), trials: [] });
+  assert.equal(loaded.trials, undefined);
+  const silver = loaded.player.silver;
   G.tick(loaded);
-  G.tick(off);
-  assert.equal(off.player.silver - loaded.player.silver, 6);
+  assert.equal(silver - loaded.player.silver, base + 4);
 });
 
-test('s7 の最初の3回だけ隊商市の予告が8日早まり、予定のくじは同じ', () => {
-  const off = startScenario('s7');
-  const w = startScenario('s7', { trial: 'earlyFairs' });
-  assert.deepEqual(w.shifts, off.shifts.map((x) => x.id <= 3 ? { ...x, announce: x.announce - 8 } : x));
-  assert.equal(w.rngState, off.rngState);
+test('s7 の最初の3回は予告が8日早く総量は15個以上で、予定のくじは同じ', () => {
+  const w = startScenario('s7');
+  // 追加前の版で引いた予定を、今回変える2項目だけ直して比べる。
+  const before = [
+    [55, 'hakuto', 'ido', 35, 5], [87, 'kanmi', 'hama', 67, 10], [120, 'hakuto', 'kita', 100, 25],
+    [149, 'kanmi', 'ido', 129, 10], [182, 'kanmi', 'hama', 162, 45], [213, 'hakuto', 'kita', 193, 5],
+    [243, 'hakuto', 'hama', 223, 40], [276, 'kanmi', 'ido', 256, 35], [307, 'hakuto', 'kita', 287, 30],
+    [340, 'kanmi', 'kita', 320, 25], [368, 'hakuto', 'ido', 348, 30], [398, 'hakuto', 'hama', 378, 50],
+    [429, 'kanmi', 'ido', 409, 25], [460, 'hakuto', 'kita', 440, 20],
+  ];
+  assert.deepEqual(w.shifts.map(({ start, low, fair, announce, want }) => [start, low, fair, announce, want]),
+    before.map(([start, low, fair, announce, want], i) => [start, low, fair, announce - (i < 3 ? 8 : 0), i < 3 ? Math.max(15, want) : want]));
   assert.deepEqual(G.deserialize(G.serialize(w)).shifts, w.shifts);
   for (let i = 0; i < w.shifts[0].announce - 1; i++) G.tick(w);
   assert.equal(G.knownShifts(w).length, 0);
@@ -76,13 +78,20 @@ test('s7 の最初の3回だけ隊商市の予告が8日早まり、予定のく
   assert.deepEqual(G.knownShifts(w).map((x) => x.id), [1]);
   assert.ok(w.events.some((e) => e.type === 'shift' && e.shift === 1));
   assert.deepEqual(G.deserialize(G.serialize(w)).shifts, w.shifts);
-  assert.deepEqual(startScenario('s3', { trial: 'earlyFairs' }).shifts, startScenario('s3').shifts);
+  const old = JSON.parse(G.serialize(w));
+  old.day = before[1][3] - 1;
+  old.shifts[0].announce = before[0][3];
+  old.shifts[0].want = before[0][4];
+  const loaded = G.deserialize(old);
+  assert.equal(loaded.shifts[0].want, before[0][4]);
+  assert.equal(loaded.shifts[1].announce, old.day + 1);
+  G.tick(loaded);
+  assert.ok(loaded.events.some((e) => e.type === 'shift' && e.shift === 2));
 });
 
-test('s8 の試しでは開拓団が3000銀で200人、大型帆船の造船術は150日目から', () => {
-  const w = startScenario('s8', { trial: 's8Sinks' });
-  const off = startScenario('s8');
-  const other = startScenario('free', { trial: 's8Sinks' });
+test('s8 は開拓団が3000銀で200人、大型帆船の造船術は150日目から', () => {
+  const w = startScenario('s8');
+  const other = startScenario('free');
   const m = w.player.merchants[0];
   m.city = 'kohaku';
   w.cities.kohaku.pop = G.BALANCE.tierPops[4] + 100;
@@ -105,18 +114,15 @@ test('s8 の試しでは開拓団が3000銀で200人、大型帆船の造船術�
   assert.equal(G.buyTech(loaded, 'carrack').ok, true);
   loaded.cities.seikai.pop = G.BALANCE.tierPops[G.TRANSPORTS.carrack.buyAt.tier];
   assert.equal(G.canBuyTransportAt(loaded, loaded.cities.seikai, 'carrack'), true);
-  off.day = 150;
-  assert.match(G.buyTech(off, 'carrack').error, /240日目/);
 });
 
 test('独占技術の使用料だけを1.2倍にし、ライバルの取得日と支払いは同じ', () => {
-  const w = startScenario('s7', { trial: 'licenseFee' });
-  const off = startScenario('s7');
-  const early = startScenario('s7', { trial: 'licenseFee' });
+  const w = startScenario('s7');
+  const early = startScenario('s7');
   const cost = G.TECHS.refinery.cost;
-  for (const world of [w, off, early]) world.player.silver = 10000;
+  for (const world of [w, early]) world.player.silver = 10000;
   assert.equal(G.buyTech(early, 'refinery').cost, cost);
-  for (const world of [w, off, early]) {
+  for (const world of [w, early]) {
     world.day = 79;
     rivalTechs(world);
     assert.equal(world.rivalTech.refinery, undefined);
@@ -125,7 +131,6 @@ test('独占技術の使用料だけを1.2倍にし、ライバルの取得日�
     assert.equal(world.rivalTech.refinery, true);
   }
   assert.equal(w.techs.refinery, 'rival');
-  assert.equal(off.techs.refinery, 'rival');
   assert.equal(early.player.silver, 10000 - cost + Math.round(cost * 0.6));
   const loaded = G.deserialize(G.serialize(w));
   const fee = Math.round(cost * 1.2);
@@ -134,7 +139,6 @@ test('独占技術の使用料だけを1.2倍にし、ライバルの取得日�
   assert.equal(loaded.player.silver, 10000 - fee);
   assert.equal(loaded.techs.refinery, 'licensed');
   assert.equal(G.buyTech(loaded, 'refinery').ok, false);
-  assert.equal(G.buyTech(off, 'refinery').cost, Math.round(cost * 0.6));
 });
 
 test('砂の海の表示用の候補は、目標の集落を開設時に取り込み、格上げで近くの集落に届く場所を先に出す', () => {
@@ -938,7 +942,7 @@ test('技術: 先に買えば独占し、ライバルの使用料が入る。ラ
   w2.player.silver = 9999;
   const r = G.buyTech(w2, 'wheel');
   assert.ok(r.ok);
-  assert.equal(r.cost, Math.round(G.TECHS.wheel.cost * G.LICENSE_RATE));
+  assert.equal(r.cost, Math.round(G.TECHS.wheel.cost * 1.2));
   assert.equal(w2.techs.wheel, 'licensed');
 });
 
@@ -1075,7 +1079,7 @@ test('暇を出したあとに雇っても、番号と名前が重ならない�
   assert.equal(new Set(names).size, names.length, names.join(','));
 });
 
-test('開拓団: 町から交易所へ60人を運び、続けて食卓がそろうと住みつく', () => {
+test('開拓団: 町から交易所へ200人を運び、続けて食卓がそろうと住みつく', () => {
   const w = G.createWorld('s8', { seed: 5, v3: true });
   w.player.silver = 60000;
   const site = G.foundSites(w)[0];
@@ -1088,10 +1092,10 @@ test('開拓団: 町から交易所へ60人を運び、続けて食卓がそろ�
   m2.city = 'hari';
   assert.equal(G.settlerCheck(w, m.id, 'kibi'), '開拓団を送れるのは自分で開いた交易所だけ');
   const hari = w.cities.hari.pop;
-  assert.equal(G.sendSettlers(w, m.id, post).cost, 6000);
-  assert.equal(w.cities.hari.pop, hari - 60);
+  assert.equal(G.sendSettlers(w, m.id, post).cost, 3000);
+  assert.equal(w.cities.hari.pop, hari - 200);
   // 同時に送っても値段は上がる
-  assert.equal(G.settlerCost(w, post), 9000);
+  assert.equal(G.settlerCost(w, post), 6000);
   assert.equal(G.trade(w, m.id, [{ good: 'silk', qty: G.cargoCap(m) }]).ok, false, '荷車の8割は開拓団');
   assert.equal(G.setOrder(w, m.id, { stops: [{ city: 'hari' }, { city: post }] }).ok, false);
   // 開いた直後の交易所は受け入れない
@@ -1115,9 +1119,9 @@ test('開拓団: 町から交易所へ60人を運び、続けて食卓がそろ�
     G.advance(w, 1, silent);
   }
   assert.equal(m.settlers, null);
-  assert.ok(c.pop >= pop + 55);
+  assert.ok(c.pop >= pop + 195);
   assert.equal(c.settlerGroups, 1);
-  assert.equal(G.settlerCost(w, post), 9000);
+  assert.equal(G.settlerCost(w, post), 6000);
   // 次の団はすぐには住みつかない
   m2.city = 'hari';
   G.sendSettlers(w, m2.id, post);

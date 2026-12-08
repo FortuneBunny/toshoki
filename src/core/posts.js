@@ -32,7 +32,12 @@ export function postsFounded(world) {
   return Object.values(world.cities).filter((c) => c.founded).length;
 }
 
-export const postUpkeep = (world) => world.player.heirloom === 'kaitaku' && world.trials?.includes('kaitakuUpkeep') ? B.trials.kaitakuUpkeep : 0;
+export const postUpkeep = (world) => world.player.heirloom === 'kaitaku' ? B.trials.kaitakuUpkeep : 0;
+
+export function postsUpkeep(world) {
+  const fee = postUpkeep(world);
+  return fee ? fee * Object.values(world.cities).filter((c) => c.founded && c.grade === 0).length : 0;
+}
 
 // その場所に開けるか（開けないなら理由）
 export function siteCheck(world, x, y) {

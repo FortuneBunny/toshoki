@@ -1,28 +1,23 @@
 // ルールの説明（CLI とブラウザで共通）
 import { BALANCE as B } from './balance.js';
 
-export function trialRuleText(world, id) {
-  if (!world?.trials?.includes(id)) return '';
+export function ruleText(world, id) {
   switch (id) {
-    case 'kaitakuUpkeep': return `開拓魂を選ぶと、自分の交易所1つにつき毎日${B.trials.kaitakuUpkeep}銀の維持費がかかる。`;
-    case 'earlyFairs': return world.scenarioId === 's7' ? `最初の3回の隊商市は、予告がふだんより${B.trials.earlyFairs}日早く出る。` : '';
+    case 'kaitakuUpkeep': return `開拓魂を選ぶと、格上げしていない交易所1つにつき毎日${B.trials.kaitakuUpkeep}銀の維持費がかかる。`;
+    case 'earlyFairs': return world?.scenarioId === 's7' ? `最初の3回の隊商市は、予告がふだんより${B.trials.earlyFairs}日早く出る。市が買う総量は最低${B.trials.earlyFairMin}個。` : '';
     case 's8Sinks': {
-      const { settlerCost, settlerGroup, carrackFrom } = B.trials.s8Sinks;
-      return world.scenarioId === 's8' ? `開拓団は1団${settlerGroup}人、1団目の基本費用は${settlerCost}銀。大型帆船の造船術は${carrackFrom}日目から買える。` : '';
+      const { carrackFrom } = B.trials.s8Sinks;
+      return world?.scenarioId === 's8' ? `大型帆船の造船術は${carrackFrom}日目から買える。` : '';
     }
     case 'licenseFee': return `ライバルが独占した技術を使うには、自分で買う値の${B.trials.licenseFee}倍を一度だけ払う。`;
     default: return '';
   }
 }
 
-export function trialRuleLines(world) {
-  return (world?.trials || []).map((id) => trialRuleText(world, id)).filter(Boolean);
-}
-
 export function rulesText(world) {
-  const lines = trialRuleLines(world);
-  const rules = trialRuleText(world, 's8Sinks') ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  return lines.length ? `${rules}\n\n【試しの決まり】\n${lines.map((line) => `・${line}`).join('\n')}` : rules;
+  const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 'licenseFee'].map((id) => ruleText(world, id)).filter(Boolean);
+  const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
+  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}`;
 }
 
 const baseRules = (group, cost) => `【ルールの説明】

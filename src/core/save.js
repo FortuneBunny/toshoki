@@ -69,7 +69,7 @@ export function deserialize(json) {
   if (!record(data) || !Number.isInteger(data.version)) throw new Error('セーブデータに版の情報がない');
   if (data.version !== 1 && data.version !== SAVE_VERSION) throw new Error(`セーブデータの版が違う（${data.version}）`);
   const badShape = () => new Error('セーブデータに町や商人などの情報が足りないか、形が違う');
-  if (data.trials !== undefined && (!Array.isArray(data.trials) || !data.trials.every((id) => typeof id === 'string'))) throw badShape();
+  delete data.trials;
   if (typeof data.scenarioId !== 'string' || !['string', 'number'].includes(typeof data.seed) || !Number.isFinite(data.day) ||
       !record(data.cities) || !Array.isArray(data.edges) || !record(data.player) || !record(data.stats) ||
       !Number.isFinite(data.player.silver) || !Array.isArray(data.player.merchants) || !Array.isArray(data.player.buildings) ||
@@ -123,7 +123,16 @@ export function deserialize(json) {
   if (data.shifts) {
     const saved = data.shifts;
     planShifts(data);
-    data.shifts = (data.shifts || []).map((x) => saved.find((y) => y.id === x.id) || x);
+    data.shifts = (data.shifts || []).map((x) => {
+      const known = saved.find((y) => y.id === x.id);
+      if (known) return known;
+      // 予告日がすでに過ぎていたら、翌日に知らせる。
+      if (data.scenarioId === 's7' && x.id <= 3 && x.announce <= data.day && data.day < x.start) {
+        x.announce = data.day + 1;
+        if (x.rumor <= x.announce) delete x.rumor;
+      }
+      return x;
+    });
   }
   if (data.blights) {
     const saved = data.blights;

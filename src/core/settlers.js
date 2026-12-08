@@ -16,8 +16,8 @@ export function settlersAllowed(world) {
   return !!world.scenario.branches && postsAllowed(world) > 0;
 }
 
-export const settlerBaseCost = (world) => world.scenarioId === 's8' && world.trials?.includes('s8Sinks') ? B.trials.s8Sinks.settlerCost : B.settlerCost;
-export const settlerGroup = (world) => world.scenarioId === 's8' && world.trials?.includes('s8Sinks') ? B.trials.s8Sinks.settlerGroup : B.settlerGroup;
+export const settlerBaseCost = (world) => world.scenarioId === 's8' ? B.trials.s8Sinks.settlerCost : B.settlerCost;
+export const settlerGroup = (world) => world.scenarioId === 's8' ? B.trials.s8Sinks.settlerGroup : B.settlerGroup;
 
 // その交易所に次の一団を送る費用（交易所ごとに 6000 → 9000 → 12000）。運んでいる途中の団も数える
 // （住みついた数だけ見ていたので、同時に送ると全部6000銀になった。13回目の Opus・Sol の指摘）

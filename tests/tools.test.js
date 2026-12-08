@@ -153,17 +153,18 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('expand'), price);
   assert.match(await cli('expand', 'confirm'), price);
 
-  pioneer.trials = ['kaitakuUpkeep'];
   await writeFile(target, G.serialize(pioneer));
   assert.match(await cli('found', at), /維持費が毎日2銀/);
-  assert.match(await cli('expand'), /格上げ後も毎日2銀/);
+  assert.match(await cli('expand'), /格上げすると開拓魂の維持費がなくなる/);
   assert.match(await cli('status'), /毎日の出費.*交易所の維持費 2銀/);
-  assert.match(await cli('new', 's7', '--trial', 'earlyFairs', '--trial', 'licenseFee'), /隊商市は、予告がふだんより8日早く/);
-  const trial = G.deserialize(await readFile(target, 'utf8'));
-  assert.deepEqual(trial.trials, ['earlyFairs', 'licenseFee']);
-  assert.match(await cli('help', 'rules'), /【試しの決まり】[\s\S]*自分で買う値の1\.2倍/);
+  const s7 = G.createWorld('s7');
+  G.chooseFamily(s7, G.familyList(s7)[0].id);
+  const site = G.foundSites(s7, 1)[0];
+  assert.ok(G.foundPost(s7, site.x, site.y).ok);
+  await writeFile(target, G.serialize(s7));
+  assert.match(await cli('shifts'), /予告がふだんより8日早く.*総量は最低15個/);
+  assert.match(await cli('help', 'rules'), /自分で買う値の1\.2倍/);
   assert.match(await cli('techs'), /自分で買う値の1\.2倍/);
-  assert.doesNotMatch((await run(process.execPath, ['cli/toshoki.js', 'help', 'rules'])).stdout, /【試しの決まり】/);
 });
 
 test('CLIの町と定期便と見積もりは火付け役の量を使う', async (t) => {
@@ -231,7 +232,7 @@ test('CLIの店は輸送手段の条件とレシピのある工房を案内す�
   assert.match(await cli('shop'), /大型帆船\(carrack\).*買える町: 白檀港/);
   const continent = await start('s8');
   const shop = await cli('shop');
-  assert.match(shop, /大型帆船\(carrack\).*港.*都市.*240日目.*大型帆船の造船術/);
+  assert.match(shop, /大型帆船\(carrack\).*港.*都市.*150日目.*大型帆船の造船術/);
   assert.doesNotMatch(shop, /麦芽小屋/);
   assert.doesNotMatch(await cli('status'), /麦芽小屋/);
   assert.match(await cli('prices'), /city で糖度の流れを見る/);

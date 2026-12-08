@@ -364,7 +364,7 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
 });
 
 test('開拓魂の開設と格上げに元の費用と試しの維持費を出す', async (t) => {
-  const { document } = browser(t, '#play=s2&seed=1&trial=kaitakuUpkeep');
+  const { document } = browser(t, '#play=s2&seed=1');
   localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['kaitaku'] }));
   await import('../src/ui/app.js?heirloom-cost');
   const app = window.__toshoki;
@@ -393,23 +393,22 @@ test('開拓魂の開設と格上げに元の費用と試しの維持費を出�
   assert.match(postCostText(w, id), /開拓魂で半額・もとは/);
   upgrade.click();
   assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w, id)));
-  assert.match(document.querySelector('.modal').textContent, /格上げ後も毎日2銀/);
+  assert.match(document.querySelector('.modal').textContent, /格上げすると開拓魂の維持費がなくなる/);
 });
 
-test('URL で入れた試しの決まりを技術の窓と手引きに出し、セーブに残す', async (t) => {
-  const { document } = browser(t, '#play=s8&seed=42&trial=s8Sinks,licenseFee&open=tech');
-  await import('../src/ui/app.js?trial-rules');
+test('s8 の決まりを技術の窓と手引きに出し、ロード後も使う', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=42&open=tech');
+  await import('../src/ui/app.js?s8-rules');
   const app = window.__toshoki;
-  assert.deepEqual(app.world.trials, ['s8Sinks', 'licenseFee']);
   const tech = document.querySelector('.modal').textContent;
   assert.match(tech, /大型帆船の造船術.*150日目から/);
   assert.match(tech, /自分で買う値の1\.2倍/);
   escape(document);
   document.body.find((e) => e.tag === 'button' && e.textContent === '遊び方').click();
-  assert.match(document.querySelector('.modal').textContent, /開拓団は1団200人、1団目の基本費用は3000銀/);
+  assert.match(document.querySelector('.modal').textContent, /200人を連れ出し.*1団目3000銀/);
   app.save();
   app.loadSave();
-  assert.deepEqual(app.world.trials, ['s8Sinks', 'licenseFee']);
+  assert.equal(G.settlerGroup(app.world), 200);
 });
 
 test('砂の海の候補と格上げの確かめに、届く集落と増えるものが出る', async (t) => {

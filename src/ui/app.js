@@ -93,8 +93,7 @@ app.startScenario = (id, heirloom, campaign = app.campaign) => {
   // 開発・テスト用: #play=free&seed=7 でシードを決められる
   const seed = Number(location.hash.match(/seed=(\d+)/)?.[1]) || Math.floor(Math.random() * 1e9);
   // 開発用: #play=s2&v3 で、版3の町のある形（自己テストと、古い画面の撮影用）
-  const trial = new URLSearchParams(location.hash.slice(1)).getAll('trial').join(',');
-  const w = G.createWorld(id, { seed, heirloom: heirloom || null, v3: /[&#]v3(&|$)/.test(location.hash), trial });
+  const w = G.createWorld(id, { seed, heirloom: heirloom || null, v3: /[&#]v3(&|$)/.test(location.hash) });
   mount(w);
   fx.banner(`${w.scenario.no}. ${w.scenario.title}`, heirloom ? `家訓「${G.HEIRLOOMS[heirloom].name}」を胸に` : '目標を確かめて、最初の商いへ', 'ui/logo');
 };
@@ -610,7 +609,7 @@ function renderTop(force = false) {
     app.els.posts.textContent = `交易所 ${count}/${limit}${cost}`;
   }
   const dc = G.dailyCost(w, { guards: true });
-  const postFee = G.postUpkeep(w) * G.postsFounded(w);
+  const postFee = G.postsUpkeep(w);
   app.els.cost.textContent = dc > 0 ? ` −${fmt(dc, 1)}/日` : '';
   app.els.silver.title = `銀（お金）。毎日 ${fmt(dc, 1)}銀かかる: 商人の給金と輸送手段の維持費${pl.buildings.length ? '・工房の維持費' : ''}${pl.branches?.length ? '・商館' : ''}${postFee ? `・交易所の維持費 ${postFee}銀（開拓魂）` : ''}（止まっていてもかかる）`;
   app.els.cost.title = postFee ? `うち交易所の維持費 ${postFee}銀／日（開拓魂）` : '';
