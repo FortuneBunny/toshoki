@@ -97,7 +97,7 @@ export function openTrade(app, merchantId) {
     const hist = k?.history?.[id] || [];
     const fee = kind === 'sell' ? outsideFeeText(world, city) : '';
     const effect = kind === 'sell' ? sellHeirloomText(world, city, id, m) : '';
-    return `<b>${g.name}</b>（基準 ${g.base} 銀）<br>
+    return `<b>${g.name}</b>（基準 ${G.goodBase(city, id)} 銀）<br>
       町の在庫 ${stock} / 町が持ちたい量 ${Math.round(target)}<br>
       → 在庫が少ないほど高く、多いほど安い<br>
       手数料 ${(spread * 100).toFixed(1)}%${lv ? `（評判Lv${lv}で割引）` : ''}${fee ? `・${fee}` : ''}<br>
@@ -118,7 +118,7 @@ export function openTrade(app, merchantId) {
     const pv = preview();
     const cap = G.cargoCap(m);
     const goods = [...world.scenario.goods];
-    if (sortBy === 'price') goods.sort((a, b) => GOODS[b].base - GOODS[a].base);
+    if (sortBy === 'price') goods.sort((a, b) => G.goodBase(city, b) - G.goodBase(city, a));
     else goods.sort((a, b) => Object.keys(CATEGORIES).indexOf(GOODS[a].cat) - Object.keys(CATEGORIES).indexOf(GOODS[b].cat));
     const wanted = goods.filter((id) => G.cityWants(city, id) || (city.stock[id] || 0) >= 1);
     const unwanted = goods.filter((id) => !wanted.includes(id) && (m.cargo[id] || 0) > 0);
@@ -168,7 +168,7 @@ export function openTrade(app, merchantId) {
       const { maxBuy, maxSell } = limits(id);
       const sell = maxSell > 0 || G.cityWants(city, id) ? G.unitSell(world, city, id, m) : null;
       const buy = stock > 0 ? G.unitBuy(world, city, id) : null;
-      const cheapness = (p) => (p < g.base * 0.75 ? 'cheap' : p > g.base * 1.35 ? 'dear' : '');
+      const cheapness = (p) => (p < G.goodBase(city, id) * 0.75 ? 'cheap' : p > G.goodBase(city, id) * 1.35 ? 'dear' : '');
       // 左側（買う方向: <<, <）
       const left = h('div', { class: 'arrows l' });
       if (q !== 0 || maxBuy > 0) {
@@ -202,12 +202,12 @@ export function openTrade(app, merchantId) {
       const sp = hist.length > 1 ? sparkline(hist.map((x) => x[1]), 56, 18) : h('span');
       // 基準価格に対する今の値段（真ん中が基準）と、最近の上げ下げ
       const mid = G.midPrice(city, id);
-      const ratio = Math.min(2, mid / g.base);
+      const ratio = Math.min(2, mid / G.goodBase(city, id));
       const trendUp = hist.length > 1 ? hist[hist.length - 1][1] - hist[Math.max(0, hist.length - 4)][1] : 0;
-      const bar = h('span', { class: 'pbar', title: `基準 ${g.base} 銀 / 今 ${fmt(mid, 1)} 銀（手数料抜き）` },
+      const bar = h('span', { class: 'pbar', title: `基準 ${G.goodBase(city, id)} 銀 / 今 ${fmt(mid, 1)} 銀（手数料抜き）` },
         h('i', { style: { width: `${ratio * 50}%`, background: ratio < 0.75 ? 'var(--good)' : ratio > 1.35 ? 'var(--bad)' : 'var(--amber)' } }),
         h('b'),
-        Math.abs(trendUp) > g.base * 0.03 ? h('em', { class: trendUp > 0 ? 'up' : 'down' }, trendUp > 0 ? '▲' : '▼') : null);
+        Math.abs(trendUp) > G.goodBase(city, id) * 0.03 ? h('em', { class: trendUp > 0 ? 'up' : 'down' }, trendUp > 0 ? '▲' : '▼') : null);
       const r = h('div', { class: `trow ${q ? 'active' : ''} ${dim ? 'unwanted' : ''}` },
         goodIcon(id), h('span', { class: 'nm', title: CATEGORIES[g.cat] }, h('span', {}, g.name, g.kind === 'sweet' ? h('span', { class: 'faint', style: { fontSize: '10px' } }, ' 甘') : null), bar),
         h('span', { class: 'r num' }, have ? fmt(have) : ''),
@@ -220,8 +220,8 @@ export function openTrade(app, merchantId) {
     };
     for (const id of shown) add(table, row(id, false));
     // ひとことの助言（原作の市場パネルにならって）
-    const dear = shown.filter((id) => G.midPrice(city, id) > GOODS[id].base * 1.35 && G.dailyDemand(city, id, false) > 0);
-    const cheap = shown.filter((id) => G.midPrice(city, id) < GOODS[id].base * 0.75 && (city.stock[id] || 0) >= 1);
+    const dear = shown.filter((id) => G.midPrice(city, id) > G.goodBase(city, id) * 1.35 && G.dailyDemand(city, id, false) > 0);
+    const cheap = shown.filter((id) => G.midPrice(city, id) < G.goodBase(city, id) * 0.75 && (city.stock[id] || 0) >= 1);
     add(table, h('div', { class: 'trade-hint' },
       dear.length ? `${city.name}では${dear.slice(0, 3).map((id) => GOODS[id].name).join('・')}が品薄で高い。届ければ高く売れて、町の糖度も上がる。` : `${city.name}の市場は落ち着いている。`,
       cheap.length ? ` ${cheap.slice(0, 3).map((id) => GOODS[id].name).join('・')}は安い──仕入れどき。` : ''));

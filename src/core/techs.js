@@ -39,7 +39,8 @@ export function techList(world) {
     const owner = world.techs?.[id] || null; // 'player' | 'rival' | 'licensed'
     const price = owner === 'rival' ? playerLicensePrice(t.cost) : t.cost;
     const from = id === 'carrack' && world.scenarioId === 's8' ? B.trials.s8Sinks.carrackFrom : d.from || 0;
-    return { id, ...t, from, available: world.day >= from, owner, price };
+    const text = id === 'carrack' && world.scenario.carrackMinTier ? '大型帆船（積載220）が「町」以上の港で買える' : t.text;
+    return { id, ...t, text, from, available: world.day >= from, owner, price };
   });
 }
 

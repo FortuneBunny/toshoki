@@ -417,6 +417,28 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
   assert.ok(!early.classes.has('sel'));
 });
 
+test('画面の #trial で早耳を選べて手引きとセーブに試しの決まりが残る', async (t) => {
+  const { document } = browser(t, '#trial=hayamimiEvent,kaitakuFirstFree&seed=77');
+  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s7: 'A' }, unlocked: ['hayamimi'] }));
+  await import('../src/ui/app.js?trial-rules');
+  const app = window.__toshoki;
+  app.startScenario('free');
+  const modal = document.querySelector('.modal');
+  const early = modal.find((e) => e.classes.has('heirloom') && e.textContent.includes('早耳'));
+  assert.ok(!early.classes.has('locked'));
+  assert.match(early.textContent, /売値 \+5%/);
+  early.click();
+  modal.find((e) => e.tag === 'button' && e.textContent === 'この家訓で始める').click();
+  assert.equal(app.world.player.heirloom, 'hayamimi');
+  assert.deepEqual(app.world.trials, ['hayamimiEvent', 'kaitakuFirstFree']);
+  assert.match(document.querySelector('.goalhint').textContent, /人口がいちばん多い自分の交易所で大祭/);
+  document.querySelector('.topbar').find((e) => e.tag === 'button' && e.textContent === '遊び方').click();
+  assert.match(document.querySelector('.modal').textContent, /【試しの決まり】/);
+  app.save();
+  const save = localStorage.getItem('toshoki.save.v1');
+  assert.deepEqual(G.deserialize(save).trials, app.world.trials);
+});
+
 test('開拓魂の開設と格上げに元の費用と試しの維持費を出す', async (t) => {
   const { document } = browser(t, '#play=s2&seed=1');
   localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['kaitaku'] }));

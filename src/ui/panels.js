@@ -2,7 +2,7 @@
 import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
-import { rulesText, ruleText } from '../data/help.js';
+import { rulesText, ruleText, trialRuleText } from '../data/help.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
 import { postUpgradeText } from './postUpgradeText.js';
 
@@ -149,7 +149,8 @@ function cityPanel(app, id) {
       if (p === undefined) continue;
       const hist = k.history?.[gid] || [];
       const want = k.wants?.[gid] !== false;
-      add(t, h('tr', {}, h('td', {}, goodIcon(gid, 'icon-sm'), ' ', GOODS[gid].name, want ? '' : h('span', { class: 'faint' }, ` ${noBuyWhy(world, c, gid)}`)), h('td', { class: `num ${p < GOODS[gid].base * 0.75 ? 'good' : p > GOODS[gid].base * 1.35 ? 'bad' : ''}` }, fmt(p, 1)), h('td', { class: 'num' }, k.stock?.[gid] ?? '?'), h('td', {}, hist.length > 1 ? sparkline(hist.map((x) => x[1]), 50, 16) : '')));
+      const base = G.goodBase(c, gid);
+      add(t, h('tr', {}, h('td', {}, goodIcon(gid, 'icon-sm'), ' ', GOODS[gid].name, want ? '' : h('span', { class: 'faint' }, ` ${noBuyWhy(world, c, gid)}`)), h('td', { class: `num ${p < base * 0.75 ? 'good' : p > base * 1.35 ? 'bad' : ''}` }, fmt(p, 1)), h('td', { class: 'num' }, k.stock?.[gid] ?? '?'), h('td', {}, hist.length > 1 ? sparkline(hist.map((x) => x[1]), 50, 16) : '')));
     }
     add(box, t);
   }
@@ -339,7 +340,8 @@ function overview(app) {
         const p = k?.prices?.[g];
         if (p === undefined) return h('td', { class: 'faint' }, '?');
         const want = k.wants?.[g] !== false;
-        return h('td', { class: `num ${p < GOODS[g].base * 0.75 ? 'good' : p > GOODS[g].base * 1.35 ? 'bad' : ''}`, style: want ? {} : { opacity: 0.4 } }, fmt(p, p < 10 ? 1 : 0));
+        const base = G.goodBase(c, g);
+        return h('td', { class: `num ${p < base * 0.75 ? 'good' : p > base * 1.35 ? 'bad' : ''}`, style: want ? {} : { opacity: 0.4 } }, fmt(p, p < 10 ? 1 : 0));
       })));
   }
   add(box, h('div', { class: 'table-scroll' }, t), h('div', { class: 'faint', style: { fontSize: '11px' } }, '緑=安い（仕入れどき）、赤=高い（売りどき）。一度訪れた町は、いつでも今の相場が分かる。'));
@@ -641,7 +643,7 @@ export function ledgerDialog(app) {
     return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
   });
   const body = h('div', {},
-    world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom), h('br'), '家訓つきの結果は別に残る。') : null,
+    world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom, world.trials), h('br'), '家訓つきの結果は別に残る。') : null,
     h('dl', { class: 'kv' },
       h('dt', {}, '資産'), h('dd', { class: 'num' }, `${fmt(parts.total)} 銀`,
         h('div', { class: 'dim', style: { fontSize: '12px' } }, [['銀', parts.silver], ['積荷', parts.cargo], ['倉庫の品', parts.warehouses], ['輸送手段', parts.transports], ['工房', parts.workshops], ['商館', parts.branches]].filter(([, v]) => v >= 1).map(([n, v]) => `${n} ${fmt(v)}`).join(' ＋ '),
@@ -794,6 +796,8 @@ export function techDialog(app) {
     if (world.rivals.length) add(body, h('p', { class: 'muted' }, 'ライバルも技術を狙っている。先に買えば独占でき、ライバルが使うと使用料が入る。'));
     const license = ruleText(world, 'licenseFee');
     if (license) add(body, h('p', { class: 'muted' }, license));
+    const trial = trialRuleText(world, 's6Carrack') || trialRuleText(world, 's8Port');
+    if (trial) add(body, h('p', { class: 'muted' }, trial));
   };
   draw();
   modal(app, '技術', body, (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, '閉じる')]);

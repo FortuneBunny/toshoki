@@ -12,6 +12,7 @@ import { linkPostHops } from './posts.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
 import { TALENTS } from '../data/talents.js';
 import { BALANCE } from '../data/balance.js';
+import { TRIALS } from '../data/trials.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
 
 export function serialize(world) {
@@ -69,7 +70,11 @@ export function deserialize(json) {
   if (!record(data) || !Number.isInteger(data.version)) throw new Error('セーブデータに版の情報がない');
   if (data.version !== 1 && data.version !== SAVE_VERSION) throw new Error(`セーブデータの版が違う（${data.version}）`);
   const badShape = () => new Error('セーブデータに町や商人などの情報が足りないか、形が違う');
-  delete data.trials;
+  if (data.trials !== undefined) {
+    if (!Array.isArray(data.trials) || !data.trials.every((id) => typeof id === 'string')) throw badShape();
+    data.trials = [...new Set(data.trials.filter((id) => TRIALS.includes(id)))];
+    if (!data.trials.length) delete data.trials;
+  }
   if (typeof data.scenarioId !== 'string' || !['string', 'number'].includes(typeof data.seed) || !Number.isFinite(data.day) ||
       !record(data.cities) || !Array.isArray(data.edges) || !record(data.player) || !record(data.stats) ||
       !Number.isFinite(data.player.silver) || !Array.isArray(data.player.merchants) || !Array.isArray(data.player.buildings) ||
@@ -104,7 +109,7 @@ export function deserialize(json) {
     if (pl.heirloom === 'kenkyaku') for (const m of pl.merchants) m.capMult = 1;
     pl.heirloom = null;
   }
-  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data) });
+  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data), trials: data.trials });
   if (!sc?.cities) throw new Error(`不明なシナリオ: ${data.scenarioId}`);
   if (data.version === 1) migrateV1(data);
   ensureNative(data);

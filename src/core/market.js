@@ -8,6 +8,9 @@ import { fairActive } from './shifts.js';
 import { festivalOn } from './festivals.js';
 import { portMarketSale } from './markets.js';
 import { weddingSale } from './events.js';
+import { hasTrial, HAYAMIMI_EVENT_BONUS } from '../data/trials.js';
+
+export const goodBase = (city, id) => city?.goodBases?.[id] ?? GOODS[id].base;
 
 export function targetStock(city, id) {
   const d = dailyDemand(city, id, false);
@@ -17,7 +20,6 @@ export function targetStock(city, id) {
 
 // 在庫が stock のときの中値（手数料抜き）
 export function midPrice(city, id, stock = city.stock[id] || 0) {
-  const g = GOODS[id];
   const target = targetStock(city, id);
   const r = Math.max(0, stock) / target;
   let mult = Math.pow(2 / (1 + r), B.priceElasticity);
@@ -25,7 +27,7 @@ export function midPrice(city, id, stock = city.stock[id] || 0) {
   // 需要施設の求める品は高く売れる（宮殿 +15%、寺院・学問所 +10%）
   for (const b of city.district?.buildings || []) { const cv = CIVICS[b.type]; if (cv?.priceUp && cv.wants[id]) mult *= 1 + cv.priceUp; }
   mult = Math.min(city.fairPriceMax?.[id] ?? B.priceMax, Math.max(B.priceMin, mult));
-  return g.base * mult;
+  return goodBase(city, id) * mult;
 }
 
 // 町がその品を買い取るか（需要がない品は売れない）
@@ -43,9 +45,13 @@ const workshopOutputs = new Set(Object.values(BUILDINGS).flatMap((b) => (b.recip
 export const isRawWorkshopInput = (id) => workshopInputs.has(id) && !workshopOutputs.has(id);
 export const outsideSellSpread = (world, city) => city && (!city.founded || city.rivalPost) ? (world.player.mods?.outsideSellSpread ?? 1) : 1;
 export const isRushSweet = (city, id) => city.rush > 0 && GOODS[id].kind === 'sweet';
-export const eventSaleAt = (world, city, id) =>
-  festivalOn(world, city.id) || weddingSale(world, city, id) ||
+const festivalOrFairSale = (world, city, id) =>
+  festivalOn(world, city.id) ||
   (world.shifts || []).some((x) => x.fair === city.id && x.good === id && fairActive(world, x));
+export const eventSaleAt = (world, city, id) => festivalOrFairSale(world, city, id) || weddingSale(world, city, id);
+export const hayamimiEventSale = (world, city, id, atPortMarket) =>
+  world.player.heirloom === 'hayamimi' && hasTrial(world, 'hayamimiEvent') &&
+  (atPortMarket || festivalOrFairSale(world, city, id));
 
 export function spreadFor(world, sellCity) {
   const lv = world.player.repLevel || 0;
@@ -81,6 +87,7 @@ export function sellBonus(world, city, id, player = true, eventSale = false) {
   let m = 1;
   if (isRushSweet(city, id)) m *= 1.15 * (mods?.rushSweetSell ?? 1);
   if (mods?.rawInputSell && isRawWorkshopInput(id)) m *= mods.rawInputSell;
-  if (mods?.sell && !eventSale && !eventSaleAt(world, city, id)) m *= 1 + mods.sell;
+  if (player && hayamimiEventSale(world, city, id, eventSale)) m *= 1 + HAYAMIMI_EVENT_BONUS / 100;
+  else if (mods?.sell && !eventSale && !eventSaleAt(world, city, id)) m *= 1 + mods.sell;
   return m;
 }

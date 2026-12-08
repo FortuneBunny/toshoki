@@ -1,7 +1,7 @@
 // 町: 生産、消費、糖度、人口、シュガーラッシュとクラッシュ
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
-import { cityWants, midPrice, targetStock } from './market.js';
+import { cityWants, goodBase, midPrice, targetStock } from './market.js';
 import { jitter, inStream } from './rng.js';
 import { emit, supplyWave, waveTrough } from './events.js';
 import { districtProduction, staffing, housingCap, updateHousing, civicDemand, civicsIn, civicSatisfaction, wildDemand } from './district.js';
@@ -39,7 +39,7 @@ export function dailyDemand(city, id, withPrice = true, { wild = true } = {}) {
     if (city.crash > 0) d *= B.crashSweetDemand;
   }
   const p = midPrice(city, id);
-  const e = Math.pow(g.base / p, B.consumeElasticity);
+  const e = Math.pow(goodBase(city, id) / p, B.consumeElasticity);
   // 甘味は安いとドカ食いされる（消費の上限が高い）
   const max = g.kind === 'sweet' ? B.sweetConsumeMax : B.consumeMax;
   return d * Math.min(max, Math.max(B.consumeMin, e));
@@ -76,7 +76,7 @@ function consume(world, city) {
     const wd = wildDemand(city, id);
     if (!wd) continue;
     const p = midPrice(city, id);
-    const want = wd * Math.min(B.consumeMax, Math.max(B.consumeMin, Math.pow(GOODS[id].base / p, B.consumeElasticity)));
+    const want = wd * Math.min(B.consumeMax, Math.max(B.consumeMin, Math.pow(goodBase(city, id) / p, B.consumeElasticity)));
     const eat = Math.min(city.stock[id] || 0, want);
     city.stock[id] = (city.stock[id] || 0) - eat;
     city.wildEat[id] = want > 0 ? eat / want : 0;
@@ -129,8 +129,8 @@ function consume(world, city) {
     const eat = Math.min(city.stock[id] || 0, d);
     city.eatRatio[id] = Math.min(1, eat / d);
     city.stock[id] -= eat;
-    luxWant += d * GOODS[id].base;
-    luxGot += eat * GOODS[id].base;
+    luxWant += d * goodBase(city, id);
+    luxGot += eat * goodBase(city, id);
   }
   city.luxury = luxWant > 0 ? luxGot / luxWant : 1;
   // 需要施設の満足度

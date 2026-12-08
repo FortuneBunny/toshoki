@@ -8,6 +8,7 @@ import { targetStock } from './market.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
 import { BALANCE as B } from '../data/balance.js';
+import { hasTrial } from '../data/trials.js';
 import { HQ_RANGE, absorbAround, sitePreview, finishSetup } from './pioneer.js';
 
 export const POST_COST = B.postCost;
@@ -34,9 +35,11 @@ export function postsFounded(world) {
 
 export const postUpkeep = (world) => world.player.heirloom === 'kaitaku' ? B.trials.kaitakuUpkeep : 0;
 
-export function postsUpkeep(world) {
+export function postsUpkeep(world, change = 0) {
   const fee = postUpkeep(world);
-  return fee ? fee * Object.values(world.cities).filter((c) => c.founded && c.grade === 0).length : 0;
+  if (!fee) return 0;
+  const count = Object.values(world.cities).filter((c) => c.founded && c.grade === 0).length;
+  return fee * Math.max(0, count + change - (hasTrial(world, 'kaitakuFirstFree') ? 1 : 0));
 }
 
 // その場所に開けるか（開けないなら理由）
@@ -243,6 +246,7 @@ export function createPost(world, x, y, { id, name, goods = [], founded = false,
     pop, basePop: pop, glucose: 70, glucoseTarget: 75, luxury: 1,
     produces, stock: {}, rush: 0, crash: 0, rushCount: 0,
     prodMods: {}, demandMods: {}, priceMods: {}, growthMod: 1,
+    ...(world.scenario.goodBases ? { goodBases: world.scenario.goodBases } : {}),
   };
   world.cities[id] = c;
   grid.cityTiles[id] = [x, y];

@@ -1,3 +1,5 @@
+import { HAYAMIMI_EVENT_BONUS } from './trials.js';
+
 // 家訓は達成で解放。フリープレイと達成済みのシナリオで1つ選べる。
 // mods の意味（world.player.mods に入る）:
 //   postCost 交易所の開設・格上げ費用の倍率 / outsideSellSpread 自分の交易所以外で売る手数料の倍率
@@ -13,7 +15,17 @@ export const HEIRLOOMS = {
 
 const LEGACY_UNLOCKS = { shousai: 's1', kenyaku: 's2', shokunin: 's3', youjin: 's4', jinbou: 's5', kenkyaku: 's6', motode: 's7' };
 
-export const heirloomText = (k) => `${HEIRLOOMS[k].name}（${HEIRLOOMS[k].plus}／${HEIRLOOMS[k].minus}）`;
+export function heirloomDetails(k, trials = []) {
+  const rule = HEIRLOOMS[k];
+  if (k === 'hayamimi' && trials.includes('hayamimiEvent')) return { ...rule, plus: `${rule.plus}、隊商市・港の市・大祭の対象の売値 +${HAYAMIMI_EVENT_BONUS}%` };
+  if (k === 'kaitaku' && trials.includes('kaitakuFirstFree')) return { ...rule, minus: rule.minus.replace('交易所に維持費', '交易所の2つ目から維持費') };
+  return rule;
+}
+
+export const heirloomText = (k, trials) => {
+  const { name, plus, minus } = heirloomDetails(k, trials);
+  return `${name}（${plus}／${minus}）`;
+};
 
 // そのシナリオを達成すると解放される家訓
 export const heirloomFor = (scenarioId) => Object.keys(HEIRLOOMS).find((k) => HEIRLOOMS[k].unlock === scenarioId) || null;
@@ -37,13 +49,13 @@ export function noticeLeadText(world, original, announced) {
   return world.player.heirloom === 'hayamimi' && days > 0 ? `（早耳で${days}日早く）` : '';
 }
 
-export function heirloomUnavailable(scenarioId, key) {
-  return scenarioId === 'free' && key === 'hayamimi' ? 'フリープレイには早まる予告がない' : '';
+export function heirloomUnavailable(scenarioId, key, trials = []) {
+  return scenarioId === 'free' && key === 'hayamimi' && !trials.includes('hayamimiEvent') ? 'フリープレイには早まる予告がない' : '';
 }
 
-export function selectableHeirlooms(scenarioId, campaign) {
+export function selectableHeirlooms(scenarioId, campaign, trials) {
   if (scenarioId !== 'free' && !campaign.cleared[scenarioId]) return [];
-  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k) && !heirloomUnavailable(scenarioId, k));
+  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k) && !heirloomUnavailable(scenarioId, k, trials));
 }
 
 export function recordCampaignResult(campaign, world) {

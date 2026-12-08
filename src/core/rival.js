@@ -2,7 +2,7 @@
 // 破産で止まらないよう、資金が尽きると一族から援助が入る。
 import { GOODS } from '../data/goods.js';
 import { TRANSPORTS } from '../data/transports.js';
-import { quote, cityWants, midPrice } from './market.js';
+import { quote, cityWants, goodBase, midPrice } from './market.js';
 import { findPath } from './caravan.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -231,7 +231,7 @@ export function updateRivals(world) {
         for (const id of Object.keys(world.cities)) {
           if (id === m.city) continue;
           const c = world.cities[id];
-          const score = (r.goods || world.scenario.goods).reduce((s, g) => s + ((c.stock[g] || 0) >= 6 && midPrice(c, g) < GOODS[g].base ? (GOODS[g].base - midPrice(c, g)) * Math.min(20, c.stock[g]) : 0), 0);
+          const score = (r.goods || world.scenario.goods).reduce((s, g) => s + ((c.stock[g] || 0) >= 6 && midPrice(c, g) < goodBase(c, g) ? (goodBase(c, g) - midPrice(c, g)) * Math.min(20, c.stock[g]) : 0), 0);
           if (score > bestScore && findPath(world, m.city, id, m.transport)) { bestScore = score; to = id; }
         }
         if (to) { const route = findPath(world, m.city, to, m.transport); m.cargo = {}; m.dest = to; m.travelDays = route.days; m.from = m.city; m.departDay = world.day; continue; }

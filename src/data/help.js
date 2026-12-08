@@ -1,5 +1,27 @@
 // ルールの説明（CLI とブラウザで共通）
 import { BALANCE as B } from './balance.js';
+import { TRIALS, hasTrial, S6_CARRACK_DAY, S8_GOOD_BASES, FREE_FESTIVALS, HAYAMIMI_EVENT_BONUS, S5_RELAX } from './trials.js';
+import { TECHS } from './techs.js';
+
+export function trialRuleText(world, id) {
+  if (!hasTrial(world, id)) return '';
+  switch (id) {
+    case 's6Carrack': return world.scenarioId === 's6' ? `大型帆船は${S6_CARRACK_DAY}日目から、造船術（${TECHS.carrack.cost}銀）を買うと使える。` : '';
+    case 's8Port': return world.scenarioId === 's8' ? `造船術を買うと「町」以上の港で大型帆船を買える。砂糖細工の基準価格は${S8_GOOD_BASES.sugarart}銀。` : '';
+    case 'hayamimiEvent': {
+      const f = FREE_FESTIVALS;
+      const sale = `早耳なら、隊商市・港の市・大祭の対象の売値が＋${HAYAMIMI_EVENT_BONUS}%。`;
+      return world.scenarioId === 'free'
+        ? `予告の日に人口がいちばん多い自分の交易所で大祭が開かれる。初回は${f.first.join('〜')}日目、会期は${f.days}日、閉幕から次の大祭まで${f.gap.join('〜')}日、予告は${f.lead}日前。早耳も選べる。${sale}`
+        : sale;
+    }
+    case 'kaitakuFirstFree': return `開拓魂なら、格上げしていない交易所の1つ目は維持費が無料。2つ目から1つにつき毎日${B.trials.kaitakuUpkeep}銀かかる。`;
+    case 's5Relax': return world.scenarioId === 's5' ? `祭都の目標は${S5_RELAX.relaxAfter}日目から大祭のラッシュ1回でよい。${S5_RELAX.anyAfter}日目からは大祭の外のラッシュも数える。` : '';
+    default: return '';
+  }
+}
+
+export const trialRuleLines = (world) => TRIALS.map((id) => trialRuleText(world, id)).filter(Boolean);
 
 export function ruleText(world, id) {
   switch (id) {
@@ -15,9 +37,14 @@ export function ruleText(world, id) {
 }
 
 export function rulesText(world) {
-  const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 'licenseFee'].map((id) => ruleText(world, id)).filter(Boolean);
-  const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}`;
+  const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 'licenseFee']
+    .filter((id) => id !== 'kaitakuUpkeep' || !hasTrial(world, 'kaitakuFirstFree'))
+    .map((id) => ruleText(world, id)).filter(Boolean);
+  const trials = trialRuleLines(world);
+  let rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
+  if (hasTrial(world, 'hayamimiEvent') && world.scenarioId === 'free') rules = rules.replace('フリープレイには早まる予告がないので選べない。', '');
+  if (hasTrial(world, 's5Relax') && world.scenarioId === 's5') rules = rules.replace('280日を過ぎる', `${S5_RELAX.relaxAfter}日を過ぎる`).replace('365日を過ぎる', `${S5_RELAX.anyAfter}日を過ぎる`);
+  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}${trials.length ? `\n\n【試しの決まり】\n${trials.map((line) => `・${line}`).join('\n')}` : ''}`;
 }
 
 const baseRules = (group, cost) => `【ルールの説明】

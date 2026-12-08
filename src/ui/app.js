@@ -9,6 +9,8 @@ import { openDistrict } from './district.js';
 import * as fx from './juice.js';
 import * as G from '../core/index.js';
 import { postCostText } from './heirloomText.js';
+import { trialIds } from '../data/trials.js';
+import { trialRuleText } from '../data/help.js';
 
 const { GOODS, TRANSPORTS } = G;
 const store = safeStorage();
@@ -87,27 +89,29 @@ G.migrateCampaignHeirlooms(app.campaign);
 
 // シナリオを始める。解放済みの家訓があれば、1つだけ選んでから始める
 app.startScenario = (id, heirloom, campaign = app.campaign) => {
-  const unlocked = G.selectableHeirlooms(id, campaign);
-  if (heirloom === undefined && (unlocked.length || campaign.unlocked.some((k) => G.heirloomUnavailable(id, k)))) return heirloomPicker(id, unlocked, campaign);
+  const trial = new URLSearchParams(location.hash.slice(1)).getAll('trial').join(',');
+  const trials = trialIds(trial);
+  const unlocked = G.selectableHeirlooms(id, campaign, trials);
+  if (heirloom === undefined && (unlocked.length || campaign.unlocked.some((k) => G.heirloomUnavailable(id, k, trials)))) return heirloomPicker(id, unlocked, campaign, trials);
   if (!unlocked.includes(heirloom)) heirloom = null;
   // 開発・テスト用: #play=free&seed=7 でシードを決められる
   const seed = Number(location.hash.match(/seed=(\d+)/)?.[1]) || Math.floor(Math.random() * 1e9);
   // 開発用: #play=s2&v3 で、版3の町のある形（自己テストと、古い画面の撮影用）
-  const w = G.createWorld(id, { seed, heirloom: heirloom || null, v3: /[&#]v3(&|$)/.test(location.hash) });
+  const w = G.createWorld(id, { seed, heirloom: heirloom || null, v3: /[&#]v3(&|$)/.test(location.hash), trial });
   mount(w);
   fx.banner(`${w.scenario.no}. ${w.scenario.title}`, heirloom ? `家訓「${G.HEIRLOOMS[heirloom].name}」を胸に` : '目標を確かめて、最初の商いへ', 'ui/logo');
 };
 
-function heirloomPicker(id, unlocked, campaign) {
+function heirloomPicker(id, unlocked, campaign, trials) {
   let chosen = app.campaign.lastHeirloom && unlocked.includes(app.campaign.lastHeirloom) ? app.campaign.lastHeirloom : null;
   const grid = h('div', { class: 'heirlooms' });
   const draw = () => {
     clear(grid);
     add(grid, h('div', { class: `heirloom ${chosen === null ? 'sel' : ''}`, onclick: () => { chosen = null; draw(); } }, h('b', {}, '家訓なし'), h('div', { class: 'dim' }, '素の腕前で挑む')));
     for (const k of Object.keys(G.HEIRLOOMS)) {
-      const x = G.HEIRLOOMS[k];
+      const x = G.heirloomDetails(k, trials);
       const ok = unlocked.includes(k);
-      const why = G.heirloomUnavailable(id, k);
+      const why = G.heirloomUnavailable(id, k, trials);
       add(grid, h('div', { class: `heirloom ${chosen === k ? 'sel' : ''} ${ok ? '' : 'locked'}`, 'aria-disabled': ok ? undefined : 'true', onclick: () => { if (ok) { chosen = k; draw(); } } },
         h('b', {}, ok || why ? x.name : '？？？'),
         ok ? [h('div', { class: 'good' }, `＋ ${x.plus}`), h('div', { class: 'bad' }, `－ ${x.minus}`)] : h('div', { class: 'faint' }, why || `「${G.SCENARIOS[x.unlock].title}」を達成で解放`)));
@@ -550,8 +554,9 @@ function foundAt(x, y) {
       h('p', { class: 'muted' }, `人口${pv.pop}人から始まる。${pv.later.wilds.length ? `「市場」に格上げすると、${pv.later.wilds.map((w) => G.CIVICS[w.type].name).join('、')}も入る。` : ''}違う食べ物を届けると育つ`),
     ];
   } else what = h('p', { class: 'muted' }, `採れそうな品: ${G.siteGoods(W, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。食べ物と甘味を届けると育つ`);
-  const upkeep = G.postUpkeep(W);
-  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), upkeep ? h('p', {}, `開拓魂の維持費が毎日${upkeep}銀かかります（市場に格上げすると消えます）。`) : null, what),
+  const upkeep = G.postsUpkeep(W, 1) - G.postsUpkeep(W);
+  const fee = upkeep ? `開拓魂の維持費が毎日${upkeep}銀かかります（市場に格上げすると消えます）。` : W.player.heirloom === 'kaitaku' ? trialRuleText(W, 'kaitakuFirstFree') : '';
+  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), fee ? h('p', {}, fee) : null, what),
   () => {
     const r = app.run(() => G.foundPost(W, x, y), 'build');
     if (r.ok) {
@@ -603,7 +608,7 @@ function renderTop(force = false) {
       app.els.silver, app.els.rep, app.els.streak, app.els.date, app.els.speed,
       G.postsAllowed(app.world) ? (app.els.posts = h('button', { class: 'btn ghost small', title: '地図のどこかに新しい町を開く', onclick: () => app.startFound() }, '')) : null,
       G.techList(app.world).length ? h('button', { class: 'btn ghost small', title: '技術を買う', onclick: () => { setSpeed(0); techDialog(app); } }, '技術') : null,
-      pl.heirloom ? h('button', { class: 'btn ghost small', title: G.heirloomText(pl.heirloom), onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, `家訓 ${G.HEIRLOOMS[pl.heirloom].name}`) : null,
+      pl.heirloom ? h('button', { class: 'btn ghost small', title: G.heirloomText(pl.heirloom, w.trials), onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, `家訓 ${G.HEIRLOOMS[pl.heirloom].name}`) : null,
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, '帳簿'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); helpDialog(app); } }, '遊び方'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); settingsDialog(app); } }, '設定'));
@@ -649,6 +654,8 @@ function renderGoals() {
     add(el, h('div', { class: `goal ${g.done ? 'done' : ''} ${g.p > 0.85 && !g.done ? 'near' : ''}` }, g.done ? '✔' : '◇', h('span', {}, g.text.split('（')[0]), h('div', { class: 'bar' }, h('i', { style: { width: `${percent}%` } })), h('span', { class: 'num dim' }, `${/（今 (\d+)/.test(g.text) ? `今 ${fmt(Number(g.text.match(/（今 (\d+)/)[1]))}・` : ''}${percent}%`)));
   }
   const left = w.scenario.deadline - w.day;
+  const trial = trialRuleText(w, w.scenarioId === 'free' ? 'hayamimiEvent' : 's5Relax');
+  if (trial) add(el, h('div', { class: 'goalhint' }, trial));
   const hints = w.finished ? [] : G.goalHints(w, G.getMerchant(w, app.state.selMerchant));
   if (hints.length) add(el, h('div', { class: 'goalhint' }, hints.flatMap((x) => [h('span', { role: 'button', class: x.warn ? 'bad' : '', title: 'この町の様子を見る', onclick: () => { app.state.selCity = x.city; app.render(); } }, '▸ ', x.text), x.plan ? h('span', { class: 'plan', role: 'button', title: 'この町の様子を見る', onclick: () => { app.state.selCity = x.city; app.render(); } }, '　💡 ', x.plan) : null].filter(Boolean))));
   // 「(S: 0日)」の意味が分かりにくかった（15回目の Opus）
@@ -703,8 +710,9 @@ function transportButton(m) {
   const w = app.world;
   const city = w.cities[m.city];
   const opts = Object.keys(TRANSPORTS).filter((t) => t !== m.transport && G.canBuyTransportAt(w, city, t));
+  const trial = trialRuleText(w, 's6Carrack') || trialRuleText(w, 's8Port');
   // 替えられない町でも、ボタンを消さずに理由を出す（5回目の Opus: 雇った商人に「乗り物を替える」がなく、理由が分からなかった）
-  if (!opts.length) { const at = Object.values(w.cities).filter((c) => c.id !== city.id && Object.keys(TRANSPORTS).some((t) => t !== m.transport && G.canBuyTransportAt(w, c, t))).map((c) => c.name).slice(0, 3); return h('button', { class: 'btn small', disabled: true, title: `${city.name}では乗り物を買えない${at.length ? `（${at.join('・')}で替えられる）` : ''}` }, '乗り物を替える'); }
+  if (!opts.length) { const at = Object.values(w.cities).filter((c) => c.id !== city.id && Object.keys(TRANSPORTS).some((t) => t !== m.transport && G.canBuyTransportAt(w, c, t))).map((c) => c.name).slice(0, 3); return h('button', { class: 'btn small', disabled: true, title: `${city.name}では乗り物を買えない${at.length ? `（${at.join('・')}で替えられる）` : ''}${trial ? `。${trial}` : ''}` }, '乗り物を替える'); }
   return h('button', { class: 'btn small', onclick: (e) => {
     e.stopPropagation();
     app.state.modals++;
@@ -713,7 +721,7 @@ function transportButton(m) {
       const d = TRANSPORTS[t];
       return h('div', { class: 'contract' }, icon(`transport/${t}`, 'icon-lg'), h('div', { style: { flex: 1 } }, h('b', {}, d.name), h('div', { class: 'dim' }, `積載${d.cap}・速さ${d.speed}・維持費${d.upkeep}/日・${d.modes.map((x) => G.ROUTE_KINDS[x].name).join('/')}`)),
         h('button', { class: 'btn primary small', onclick: () => { const r = app.run(() => G.buyTransport(w, m.id, t)); if (r.ok) { sfx.fanfare(); md.close(); } } }, `${d.cost - TRANSPORTS[m.transport].cost * 0.5}銀`));
-    }), h('div', { class: 'faint' }, `今の${TRANSPORTS[m.transport].name}は半額で下取り。`));
+    }), h('div', { class: 'faint' }, `今の${TRANSPORTS[m.transport].name}は半額で下取り。`), trial ? h('p', { class: 'muted' }, trial) : null);
     const md = modal(app, `${m.name}の輸送手段`, body);
   } }, '乗り物を替える');
 }

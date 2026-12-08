@@ -3,7 +3,7 @@ import { GOODS, GOOD_IDS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { chance, pick, randInt, nextRandom, inStream } from './rng.js';
 import { cityTier, dailyDemand, sourceText } from './city.js';
-import { midPrice } from './market.js';
+import { goodBase, midPrice } from './market.js';
 import { TRANSPORTS } from '../data/transports.js';
 import { isVisited } from './knowledge.js';
 import { goodLocked } from './techs.js';
@@ -226,7 +226,7 @@ function rollContract(world) {
   // 産地として挙げるのは、地元の消費より多く作っている町だけ（仕入れられる見込みのある町）
   const where = Object.values(world.cities).filter((c) => (c.produces?.[id] || 0) > dailyDemand(c, id, false) * 1.1).map((c) => c.name);
   const capTotal = world.player.merchants.reduce((s, m) => s + TRANSPORTS[m.transport].cap, 0);
-  const qty = Math.max(5, Math.min(Math.round(capTotal * 0.8), Math.round((randInt(world, 15, 40) * 10) / Math.max(4, GOODS[id].base))));
+  const qty = Math.max(5, Math.min(Math.round(capTotal * 0.8), Math.round((randInt(world, 15, 40) * 10) / Math.max(4, goodBase(city, id)))));
   // 一番近い商人から往復できる日数 + 余裕
   let near = 99;
   for (const m of world.player.merchants) {
@@ -234,7 +234,7 @@ function rollContract(world) {
     near = Math.min(near, (world.hopDistance[from]?.[city.id] ?? 4) * 9);
   }
   const days = Math.max(randInt(world, 25, 45), near * 2 + 12);
-  const reward = Math.round(qty * GOODS[id].base * 0.8 + 40);
+  const reward = Math.round(qty * goodBase(city, id) * 0.8 + 40);
   const c = { id: world.nextId++, city: city.id, good: id, qty, delivered: 0, deadline: world.day + days, reward };
   world.contracts.push(c);
   emit(world, { type: 'contract', city: city.id, contract: c.id, rare: true, text: `大口注文: ${city.name}が${GOODS[id].name}を${qty}個求めている（${days}日以内、報酬 ${reward} 銀）。${city.name}でこの品を売れば数に入る。${where.length ? `仕入れられそうな町: ${where.join('、')}` : (sourceText(world, id, city.id) ? `仕入れ先: ${sourceText(world, id, city.id)}` : '余って売られている町は少ない（工房でつくるか、産地の在庫を待つ）')}` });
@@ -266,7 +266,7 @@ function rollRumor(world) {
   entry.priceDay[id] = world.day - delay;
   world.player.knowledge[city.id] = entry;
   const g = GOODS[id];
-  const tone = price > g.base * 1.4 ? '高値' : price < g.base * 0.7 ? '安値' : '平常';
+  const tone = price > goodBase(city, id) * 1.4 ? '高値' : price < goodBase(city, id) * 0.7 ? '安値' : '平常';
   emit(world, { type: 'rumor', city: city.id, text: `【噂】${city.name}では${g.name}が${tone}らしい（約${price.toFixed(1)}銀、${delay}日前の話）` });
 }
 

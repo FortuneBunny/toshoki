@@ -1,4 +1,5 @@
-import { eventSaleAt, isRawWorkshopInput, isRushSweet, outsideSellSpread } from '../core/market.js';
+import { eventSaleAt, hayamimiEventSale, isRawWorkshopInput, isRushSweet, outsideSellSpread } from '../core/market.js';
+import { HAYAMIMI_EVENT_BONUS } from '../data/trials.js';
 import { portMarketSale } from '../core/markets.js';
 import { postCost } from '../core/posts.js';
 import { expandCost } from '../core/actions.js';
@@ -19,7 +20,10 @@ export function sellHeirloomText(world, city, good, merchant) {
   const { mods } = world.player;
   if (mods?.rawInputSell && isRawWorkshopInput(good)) return '材料の売値 −20%（職人気質）';
   if (mods?.rushSweetSell && isRushSweet(city, good)) return 'ラッシュ中の甘味の売値 +25%（甘味狂）';
-  if (world.player.heirloom === 'hayamimi' && mods?.sell && !eventSaleAt(world, city, good) &&
-      !(merchant && portMarketSale(world, merchant, city, good))) return 'ふつうの売値 −3%（早耳）';
+  if (world.player.heirloom === 'hayamimi') {
+    const atPortMarket = merchant && portMarketSale(world, merchant, city, good);
+    if (hayamimiEventSale(world, city, good, atPortMarket)) return `催しの売値 +${HAYAMIMI_EVENT_BONUS}%（早耳）`;
+    if (mods?.sell && !eventSaleAt(world, city, good) && !atPortMarket) return 'ふつうの売値 −3%（早耳）';
+  }
   return '';
 }

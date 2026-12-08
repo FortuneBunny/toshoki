@@ -283,6 +283,13 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await start('s2', '--cleared', proof('s2'), '--cleared', proof('s3')), /家訓: 職人気質/);
   assert.match(await start('free', '--cleared', proof('s3')), /家訓: 職人気質/);
   await assert.rejects(cli('new', '--scenario', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), { stdout: /フリープレイには早まる予告がない/ });
+  assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
+  await assert.rejects(cli('new', 'free', '--trial', 'unknown'), { stdout: /試しの決まりは/ });
+  assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7'), '--trial', 'hayamimiEvent,kaitakuFirstFree'), /家訓: 早耳.*売値 \+5%/);
+  assert.deepEqual(JSON.parse(await readFile(target, 'utf8')).trials, ['hayamimiEvent', 'kaitakuFirstFree']);
+  assert.match(await cli('help', 'rules'), /【試しの決まり】[\s\S]*初回は90〜120日目[\s\S]*2つ目から1つにつき毎日2銀/);
+  await cli('new', 's6', '--trial', 's6Carrack');
+  assert.match(await cli('techs'), /140日目から、造船術（2000銀）/);
   assert.match(await cli('new', '--scenario', 's7', '--heirloom', 'hayamimi', '--cleared', proof('s7')), /家訓: 早耳/);
   const w = G.createWorld('s2', { heirloom: 'shokunin' });
   G.chooseFamily(w, G.familyList(w)[0].id);

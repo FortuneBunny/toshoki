@@ -20,7 +20,7 @@ import { PRODUCERS, CIVICS } from '../data/district.js';
 import { emit } from './events.js';
 import { checkGoals } from './scoring.js';
 import { gainRep as gainRepFromAction } from './trade.js';
-import { postGrade, gradeName, postUpkeep } from './posts.js';
+import { postGrade, gradeName, postsUpkeep } from './posts.js';
 import { absorbAround } from './pioneer.js';
 import { gridKey, P } from './grid.js';
 import { buildingUsable, producerUsable, neededTech } from './techs.js';
@@ -78,11 +78,15 @@ export function routeInfo(world, mid, to) {
   return { ...r, days: tripDays(r, m), danger: r.danger || 0, desertDays: r.desertDays || 0 };
 }
 
+export const transportBuyAt = (world, type) => type === 'carrack' && world.scenario.carrackMinTier
+  ? { ...TRANSPORTS[type].buyAt, tier: world.scenario.carrackMinTier }
+  : TRANSPORTS[type].buyAt;
+
 export function canBuyTransportAt(world, city, type) {
-  const t = TRANSPORTS[type];
   if (!world.allowedTransports.includes(type)) return false;
-  if (t.buyAt.tier !== undefined && cityTier(city) < t.buyAt.tier) return false;
-  if (t.buyAt.tags && !t.buyAt.tags.every((tag) => city.tags.includes(tag))) return false;
+  const { tier, tags } = transportBuyAt(world, type);
+  if (tier !== undefined && cityTier(city) < tier) return false;
+  if (tags && !tags.every((tag) => city.tags.includes(tag))) return false;
   return true;
 }
 
@@ -273,8 +277,8 @@ export function expandMarket(world, cityId) {
     const cost = expandCost(world, cityId);
     if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
     world.player.silver -= cost;
+    const upkeep = city.grade === 0 ? postsUpkeep(world) - postsUpkeep(world, -1) : 0;
     city.grade += 1;
-    const upkeep = city.grade === 1 ? postUpkeep(world) : 0;
     emit(world, { type: 'expand', city: cityId, big: true, text: `${city.name}を「${gradeName(city.grade)}」に格上げした！市場の圏は${cityRadius(city, cityTier(city))}マス${upkeep ? `。開拓魂の維持費（毎日${upkeep}銀）が消えた` : ''}` });
     absorbAround(world, city);
     return { ok: true, cost, grade: city.grade };

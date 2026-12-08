@@ -3,7 +3,7 @@ import { GOODS } from '../data/goods.js';
 import { BUILDINGS } from '../data/buildings.js';
 import { TRANSPORTS } from '../data/transports.js';
 import { cityTier, tierName } from './city.js';
-import { cityWants, quote } from './market.js';
+import { cityWants, goodBase, quote } from './market.js';
 import { emit } from './events.js';
 import { openFairNotes } from './shifts.js';
 import { portRoomLeft } from './markets.js';
@@ -20,7 +20,7 @@ export function netWorthParts(world) {
     let v = 0;
     for (const [id, q] of Object.entries(stock)) {
       if (q <= 0 || !city || !cityWants(city, id)) continue;
-      v += Math.min(q * GOODS[id].base, quote(world, city, id, -Math.floor(q))) * 0.8;
+      v += Math.min(q * goodBase(city, id), quote(world, city, id, -Math.floor(q))) * 0.8;
     }
     return v;
   };

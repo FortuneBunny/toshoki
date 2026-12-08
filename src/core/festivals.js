@@ -4,6 +4,7 @@
 // 予告を読む人は、大祭の前に甘味を止めて、期間に合わせてまとめて届ける
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
 import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
+import { hasTrial } from '../data/trials.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -25,14 +26,14 @@ export function planFestivals(world) {
   const list = [];
   let start = between(sc.first);
   while (start < (world.scenario.deadline || 600)) {
-    list.push({ id: list.length + 1, city: sc.city, announce: noticeDay(world, start - sc.lead), start, end: start + sc.days });
+    list.push({ id: list.length + 1, city: sc.city === 'topPost' ? null : sc.city, announce: noticeDay(world, start - sc.lead), start, end: start + sc.days });
     start += sc.days + between(sc.gap);
   }
   world.festivals = list;
 }
 
 export function knownFestivals(world) {
-  return (world.festivals || []).filter((x) => world.day >= x.announce && world.day < x.end);
+  return (world.festivals || []).filter((x) => x.city && world.day >= x.announce && world.day < x.end);
 }
 export const festivalActive = (world, x) => world.day >= x.start && world.day < x.end;
 export const festivalOn = (world, cityId) => (world.festivals || []).some((x) => x.city === cityId && festivalActive(world, x));
@@ -44,6 +45,7 @@ const nm = (world, id) => world.cities[id]?.name || id;
 function countText(world, cityId) {
   const g = (world.scenario.goals || []).find((x) => x.type === 'rushes' && x.city === cityId);
   if (!g) return '';
+  if (hasTrial(world, 's5Relax') && g.anyAfter && world.day >= g.anyAfter) return '大祭の外のラッシュも目標に数える';
   if (g.during === 'festival') return B.rushIgnite ? '目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える' : '目標のラッシュは、大祭の期間に始まったものだけを数える';
   if (g.festivalWeight) return `大祭の期間に始まったラッシュは、目標に${g.festivalWeight}回ぶん数える`;
   return '';
@@ -78,14 +80,21 @@ export function updateFestivals(world) {
     if (g.anyAfter && world.day === g.anyAfter) emit(world, { type: 'goalRelax', big: true, text: `${g.anyAfter}日目を過ぎた。大祭の外のラッシュも目標に数える。${B.rushIgnite ? `${nm(world, g.city)}は、熟せば火を入れなくてもラッシュが起きる` : ''}` });
   }
   for (const x of world.festivals || []) {
+    // 予告の日に、いちばん人口の多い自分の交易所を選ぶ。
+    if (sc.city === 'topPost' && world.day === x.announce) {
+      x.city = Object.values(world.cities).filter((c) => c.founded && !c.rivalPost).sort((a, b) => b.pop - a.pop)[0]?.id ?? null;
+    }
+    if (!x.city) continue;
     const c = nm(world, x.city);
-    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${countText(world, x.city)}。ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
+    const count = sc.city === 'topPost' ? '' : `${countText(world, x.city)}。`;
+    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
     const city = world.cities[x.city];
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
     // 大祭の間に届いた最高の糖度と甘味の摂取（逃したわけに、実際の値を出す。34回目の Opus）
     if (city && world.day >= x.start && world.day < x.end) { x.peakGlu = Math.max(x.peakGlu || 0, city.glucose); x.peakSweet = Math.max(x.peakSweet || 0, city.sweetLevel || 0); }
     if (world.day === x.end && city && (city.festRushCount || 0) === (x.countAtStart ?? 0) && !(city.ignite != null && city.ignite >= x.start)) emit(world, { type: 'grandFestMissed', city: x.city, text: `${c}の大祭で、ラッシュが起きなかった。${missReason(world, city, x)}` });
-    if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: `${c}の大祭が始まった（${x.end - 1}日目まで）。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}${B.rushIgnite && world.cities[x.city] ? (rushRipe(world, world.cities[x.city]) ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ` : `。${c}はまだ熟していない（糖度${Math.round(world.cities[x.city].glucose)}/${(world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap}）。食べ物と甘味を届けて熟させよ`) : ''}` });
+    const rush = sc.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
+    if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}${B.rushIgnite && city ? (rushRipe(world, city) ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ` : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${(world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap}）。食べ物と甘味を届けて熟させよ`) : ''}` });
     if (world.day === x.end) emit(world, { type: 'grandFestEnd', city: x.city, text: `${c}の大祭が終わった` });
   }
 }

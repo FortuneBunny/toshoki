@@ -4,6 +4,7 @@ import { TRANSPORTS } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
+import { trialIds, S6_CARRACK_DAY, S8_GOOD_BASES, FREE_FESTIVALS, S5_RELAX } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
 import { SCENARIOS_V3 } from '../data/scenarios-v3.js';
@@ -57,24 +58,35 @@ function hopTable(cities, edges) {
 
 // シナリオの定義を引く。フリープレイはシードから生成する
 // v3: 版3までの定義（フリープレイは町のある地図、s2〜s8 は最初から町がある形）。古いセーブと、町のある形を確かめるテスト用
-export function resolveScenario(id, seed, { v3 = false } = {}) {
-  if (id === 'free') return v3 ? generateFreeplayV3(seed) : generateFreeplay(seed);
-  return (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
+export function resolveScenario(id, seed, { v3 = false, trials = [] } = {}) {
+  const sc = id === 'free' ? (v3 ? generateFreeplayV3(seed) : generateFreeplay(seed)) : (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
+  if (id === 's6' && trials.includes('s6Carrack')) return {
+    ...sc, transports: sc.transports.filter((t) => t !== 'carrack'),
+    techs: { ...sc.techs, carrack: { from: S6_CARRACK_DAY } },
+  };
+  if (id === 's8' && trials.includes('s8Port')) return { ...sc, goodBases: S8_GOOD_BASES, carrackMinTier: 2 };
+  if (id === 'free' && trials.includes('hayamimiEvent')) return { ...sc, festivals: FREE_FESTIVALS };
+  if (id === 's5' && trials.includes('s5Relax')) return {
+    ...sc, goals: sc.goals.map((g) => g.type === 'rushes' && g.during === 'festival' ? { ...g, ...S5_RELAX } : g),
+  };
+  return sc;
 }
 // セーブがどちらの定義で作られたか（フリープレイは freeVersion、s2〜s8 は scenVersion）
 export function savedAsV3(data) {
   return data.scenarioId === 'free' ? data.freeVersion !== 4 : data.scenVersion !== 5;
 }
 
-export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false } = {}) {
+export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false, trial = '' } = {}) {
   // 家訓は1つだけ（古い呼び出しの heirlooms 配列は先頭だけ使う）
   const key = heirloom || heirlooms[0] || null;
   const chosen = Object.hasOwn(HEIRLOOMS, key) ? HEIRLOOMS[key] : null;
-  const sc = resolveScenario(scenarioId, seed, { v3 });
+  const trials = trialIds(trial);
+  const sc = resolveScenario(scenarioId, seed, { v3, trials });
   if (!sc) throw new Error(`不明なシナリオ: ${scenarioId}`);
   const world = {
     version: SAVE_VERSION,
     scenarioId,
+    ...(trials.length ? { trials } : {}),
     seed: String(seed),
     rngState: hashSeed(`${scenarioId}:${seed}`),
     day: 0,
@@ -112,6 +124,7 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
       pop: c.pop, basePop: c.pop, glucose: c.glucose ?? 75, glucoseTarget: 75, luxury: 1,
       produces: { ...(c.produces || {}) }, stock: {}, rush: 0, crash: 0, rushCount: 0,
       prodMods: {}, demandMods: {}, priceMods: {}, growthMod: 1,
+      ...(sc.goodBases ? { goodBases: sc.goodBases } : {}),
       // 町のないシナリオの古い町: 格は「市場」扱い（宮殿は建てられない）。steady なら人口が動かない
       ...(sc.pioneer ? { oldTown: true } : {}), ...(c.steady ? { steady: true } : {}),
     };
