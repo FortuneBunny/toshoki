@@ -15,6 +15,6 @@ export function postUpgradeText(world, city) {
   const [x, y] = world.grid.cityTiles[city.id];
   const { hamlets, wilds } = G.coveredBy(world, x, y, radius);
   const gains = [...hamlets.map((hm) => `${hm.name}（人口+${hm.pop}）`), ...wilds.map((w) => G.CIVICS[w.type].name)];
-  const upkeep = city.grade === 0 && G.postsUpkeep(world) > G.postsUpkeep(world, -1);
+  const upkeep = G.postDailyUpkeep(world, city);
   return `圏 ${G.cityRadius(city, tier)}→${radius}マス。空きマス ${after > before ? `${before}→${after}（今ある建物で数えた場合）` : `${before}のまま（増えない）`}。工房 ${workshops.length ? `${workshops.join('・')}を建てられる` : '増えない'}。需要施設 ${civics.length ? `${civics.join('・')}を建てられる` : '建てられる種類は増えない'}。${gains.length ? `翌日、圏に入る: ${gains.join('、')}。` : ''}${upkeep ? '格上げすると開拓魂の維持費がなくなる。' : ''}`;
 }

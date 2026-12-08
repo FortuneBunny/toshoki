@@ -1,4 +1,4 @@
-import { HAYAMIMI_EVENT_BONUS } from './trials.js';
+export const HAYAMIMI_EVENT_BONUS = 12;
 
 // 家訓は達成で解放。フリープレイと達成済みのシナリオで1つ選べる。
 // mods の意味（world.player.mods に入る）:
@@ -7,23 +7,18 @@ import { HAYAMIMI_EVENT_BONUS } from './trials.js';
 //   rushSweetSell ラッシュ中の甘味の売値の倍率 / rushGrowth ラッシュの育ちの上乗せの倍率
 //   extraCrashDays クラッシュに足す日数 / noticeLead 予告を早める日数 / sell ふつうの売値の増減
 export const HEIRLOOMS = {
-  kaitaku: { name: '開拓魂', unlock: 's1', plus: '交易所の開設・格上げ費用 −50%', minus: '自分の交易所以外で売る手数料 ×1.5、格上げしていない交易所に維持費 毎日2銀', mods: { postCost: 0.5, outsideSellSpread: 1.5 } },
+  kaitaku: { name: '開拓魂', unlock: 's1', plus: '交易所の開設・格上げ費用 −50%', minus: '自分の交易所以外で売る手数料 ×1.5、最初の無料の交易所と有料の1つ目を除き、格上げしていない交易所に維持費 毎日2銀', mods: { postCost: 0.5, outsideSellSpread: 1.5 } },
   shokunin: { name: '職人気質', unlock: 's3', plus: '工房が1日に1回多く動く', minus: '加工品以外の工房材料をそのまま売ると −20%', mods: { batchBonus: 1, rawInputSell: 0.8 } },
   amamikyou: { name: '甘味狂', unlock: 's5', plus: 'ラッシュ中の甘味の売値 +25%、育ちの上乗せ ×1.5', minus: 'クラッシュが6日長い', mods: { rushSweetSell: 1.25, rushGrowth: 1.5, extraCrashDays: 6 } },
-  hayamimi: { name: '早耳', unlock: 's7', plus: '大祭・隊商市・港の市・売り場の交代の予告が10日早い', minus: 'ふつうの売値 −3%', mods: { noticeLead: 10, sell: -0.03 } },
+  hayamimi: { name: '早耳', unlock: 's7', plus: `大祭・隊商市・港の市・売り場の交代の予告が10日早い、隊商市・港の市・大祭の対象の売値 +${HAYAMIMI_EVENT_BONUS}%`, minus: 'ふつうの売値 −3%', mods: { noticeLead: 10, sell: -0.03 } },
 };
 
 const LEGACY_UNLOCKS = { shousai: 's1', kenyaku: 's2', shokunin: 's3', youjin: 's4', jinbou: 's5', kenkyaku: 's6', motode: 's7' };
 
-export function heirloomDetails(k, trials = []) {
-  const rule = HEIRLOOMS[k];
-  if (k === 'hayamimi' && trials.includes('hayamimiEvent')) return { ...rule, plus: `${rule.plus}、隊商市・港の市・大祭の対象の売値 +${HAYAMIMI_EVENT_BONUS}%` };
-  if (k === 'kaitaku' && trials.includes('kaitakuFirstFree')) return { ...rule, minus: rule.minus.replace('交易所に維持費', '交易所の2つ目から維持費') };
-  return rule;
-}
+export const heirloomDetails = (k) => HEIRLOOMS[k];
 
-export const heirloomText = (k, trials) => {
-  const { name, plus, minus } = heirloomDetails(k, trials);
+export const heirloomText = (k) => {
+  const { name, plus, minus } = heirloomDetails(k);
   return `${name}（${plus}／${minus}）`;
 };
 
@@ -49,13 +44,9 @@ export function noticeLeadText(world, original, announced) {
   return world.player.heirloom === 'hayamimi' && days > 0 ? `（早耳で${days}日早く）` : '';
 }
 
-export function heirloomUnavailable(scenarioId, key, trials = []) {
-  return scenarioId === 'free' && key === 'hayamimi' && !trials.includes('hayamimiEvent') ? 'フリープレイには早まる予告がない' : '';
-}
-
-export function selectableHeirlooms(scenarioId, campaign, trials) {
+export function selectableHeirlooms(scenarioId, campaign) {
   if (scenarioId !== 'free' && !campaign.cleared[scenarioId]) return [];
-  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k) && !heirloomUnavailable(scenarioId, k, trials));
+  return campaign.unlocked.filter((k) => Object.hasOwn(HEIRLOOMS, k));
 }
 
 export function recordCampaignResult(campaign, world) {

@@ -227,8 +227,8 @@ const s5 = {
   // 固定の手（甘味を流し続ける）の S は 82.5% → 3〜8%、予告を読む手は 54%（確かめ 5801〜6000）。線は選抜で一度だけ決めた（253日）
   // 救いは2段: 280日を過ぎたら大祭のラッシュは1回でよい、365日（A の線のあと）を過ぎたら大祭の外のラッシュも数える
   festivals: { city: 'saito', first: [50, 70], gap: [40, 60], lead: 30, days: 10 },
-  goals: [{ type: 'rushes', city: 'saito', count: 2, during: 'festival', relaxAfter: 280, anyAfter: 365 }, { type: 'cityTier', city: 'saito', tier: 3 }, { type: 'network', cities: ['saito', 'ine', 'satou'], posts: 1, mode: 'road' }],
-  deadline: 480, rankS: 276 / 480, // 276日（35回目。火入れの版。280日の救いの直前で、線+3日も救いの前に収まる日。前は249日）
+  goals: [{ type: 'rushes', city: 'saito', count: 2, during: 'festival', relaxAfter: 361, anyAfter: 365 }, { type: 'cityTier', city: 'saito', tier: 3 }, { type: 'network', cities: ['saito', 'ine', 'satou'], posts: 1, mode: 'road' }],
+  deadline: 480, rankS: 276 / 480, // 276日（35回目。火入れの版）
   transports: ['donkey', 'cart'],
   techs: { refinery: { from: 30 }, wheel: { from: 0 } },
   buildings: ['malthouse', 'winery', 'confectionery', 'road'],

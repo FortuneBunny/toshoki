@@ -8,7 +8,6 @@ import { targetStock } from './market.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
 import { BALANCE as B } from '../data/balance.js';
-import { hasTrial } from '../data/trials.js';
 import { HQ_RANGE, absorbAround, sitePreview, finishSetup } from './pioneer.js';
 
 export const POST_COST = B.postCost;
@@ -35,12 +34,18 @@ export function postsFounded(world) {
 
 export const postUpkeep = (world) => world.player.heirloom === 'kaitaku' ? B.trials.kaitakuUpkeep : 0;
 
-export function postsUpkeep(world, change = 0) {
-  const fee = postUpkeep(world);
-  if (!fee) return 0;
-  const count = Object.values(world.cities).filter((c) => c.founded && c.grade === 0).length;
-  return fee * Math.max(0, count + change - (hasTrial(world, 'kaitakuFirstFree') ? 1 : 0));
+// 無料の交易所と、有料で最初に開いた交易所は維持費がかからない。
+const upkeepExempt = (world, id) => id === 'post1' || (world.scenario.pioneer && id === 'post2');
+
+export const postDailyUpkeep = (world, city) =>
+  city.founded && city.grade === 0 && !upkeepExempt(world, city.id) ? postUpkeep(world) : 0;
+
+export function postsUpkeep(world) {
+  return Object.values(world.cities).reduce((sum, c) => sum + postDailyUpkeep(world, c), 0);
 }
+
+export const nextPostUpkeep = (world) =>
+  upkeepExempt(world, `post${postsFounded(world) + 1}`) ? 0 : postUpkeep(world);
 
 // その場所に開けるか（開けないなら理由）
 export function siteCheck(world, x, y) {

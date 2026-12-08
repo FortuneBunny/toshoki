@@ -60,10 +60,15 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
   });
 
   await t.test('開拓魂の見込みと格上げの結果に維持費が消えると出る', async () => {
-    const w = setup('s4', { heirloom: 'kaitaku' });
+    const w = setup('s2', { heirloom: 'kaitaku' });
+    const second = G.foundSites(w, 1)[0];
+    assert.ok(G.foundPost(w, second.x, second.y).ok);
     const site = G.foundSites(w, 1)[0];
     await put(w);
     assert.match(await cli('found', `${site.x},${site.y}`), /維持費.*市場に格上げすると消える/);
+    assert.ok(G.foundPost(w, site.x, site.y).ok);
+    w.player.merchants[0].city = 'post3';
+    await put(w);
     assert.match(await cli('expand', 'confirm'), /維持費.*消えた/);
   });
 
@@ -282,14 +287,24 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   await assert.rejects(start('s2', '--cleared', proof('s2')), { stdout: /まだ解放されていない/ });
   assert.match(await start('s2', '--cleared', proof('s2'), '--cleared', proof('s3')), /家訓: 職人気質/);
   assert.match(await start('free', '--cleared', proof('s3')), /家訓: 職人気質/);
-  await assert.rejects(cli('new', '--scenario', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), { stdout: /フリープレイには早まる予告がない/ });
+  assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), /家訓: 早耳.*売値 \+12%/);
+  assert.match(await cli('help', 'rules'), /初回は90〜120日目/);
   assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
-  await assert.rejects(cli('new', 'free', '--trial', 'unknown'), { stdout: /試しの決まりは/ });
-  assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7'), '--trial', 'hayamimiEvent,kaitakuFirstFree'), /家訓: 早耳.*売値 \+5%/);
-  assert.deepEqual(JSON.parse(await readFile(target, 'utf8')).trials, ['hayamimiEvent', 'kaitakuFirstFree']);
-  assert.match(await cli('help', 'rules'), /【試しの決まり】[\s\S]*初回は90〜120日目[\s\S]*2つ目から1つにつき毎日2銀/);
-  await cli('new', 's6', '--trial', 's6Carrack');
-  assert.match(await cli('techs'), /140日目から、造船術（2000銀）/);
+  await assert.rejects(cli('new', 's6', '--trial', 's6Carrack'), { stdout: /試しの決まりは s6MarketCap/ });
+  assert.match(await cli('new', 's6', '--trial', 's6MarketCap'), /1回の市につき120袋/);
+  const s6 = G.deserialize(await readFile(target, 'utf8'));
+  assert.deepEqual(s6.trials, ['s6MarketCap']);
+  G.chooseFamily(s6, G.familyList(s6)[0].id);
+  const startSite = G.foundSites(s6, 1)[0];
+  assert.ok(G.foundPost(s6, startSite.x, startSite.y).ok);
+  const market = s6.markets[1];
+  s6.day = market.start;
+  market.sold = 95;
+  s6.cities.byakudan.pop = 4000;
+  Object.assign(s6.player.merchants[0], { city: 'byakudan', lastFrom: 'koshou', arriveDay: market.start, cargo: { spice: 40 } });
+  await writeFile(target, G.serialize(s6));
+  assert.match(await cli('quote', 'sell', 'spice', '40'), /上限120袋・残り25袋[\s\S]*売 香辛料\(spice\) ×25/);
+  assert.match(await cli('status'), /上限120袋・残り25袋/);
   assert.match(await cli('new', '--scenario', 's7', '--heirloom', 'hayamimi', '--cleared', proof('s7')), /家訓: 早耳/);
   const w = G.createWorld('s2', { heirloom: 'shokunin' });
   G.chooseFamily(w, G.familyList(w)[0].id);
@@ -317,9 +332,9 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('expand', 'confirm'), price);
 
   await writeFile(target, G.serialize(pioneer));
-  assert.match(await cli('found', at), /維持費が毎日2銀/);
-  assert.match(await cli('expand'), /格上げすると開拓魂の維持費がなくなる/);
-  assert.match(await cli('status'), /毎日の出費.*交易所の維持費 2銀/);
+  assert.match(await cli('found', at), /開設費を払った1つ目は維持費なし/);
+  assert.doesNotMatch(await cli('expand'), /格上げすると開拓魂の維持費がなくなる/);
+  assert.doesNotMatch(await cli('status'), /交易所の維持費 2銀/);
   const s7 = G.createWorld('s7');
   G.chooseFamily(s7, G.familyList(s7)[0].id);
   const site = G.foundSites(s7, 1)[0];
@@ -395,7 +410,7 @@ test('CLIの店は輸送手段の条件とレシピのある工房を案内す�
   assert.match(await cli('shop'), /大型帆船\(carrack\).*買える町: 白檀港/);
   const continent = await start('s8');
   const shop = await cli('shop');
-  assert.match(shop, /大型帆船\(carrack\).*港.*都市.*150日目.*大型帆船の造船術/);
+  assert.match(shop, /大型帆船\(carrack\).*港.*「町」以上.*150日目.*大型帆船の造船術/);
   assert.doesNotMatch(shop, /麦芽小屋/);
   assert.doesNotMatch(await cli('status'), /麦芽小屋/);
   assert.match(await cli('prices'), /city で糖度の流れを見る/);

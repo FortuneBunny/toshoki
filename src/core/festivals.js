@@ -4,7 +4,6 @@
 // 予告を読む人は、大祭の前に甘味を止めて、期間に合わせてまとめて届ける
 // 予定は世界を作るときに、プレイヤーの行動と別の乱数で決める。予告したあとは変えない
 import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
-import { hasTrial } from '../data/trials.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -45,7 +44,7 @@ const nm = (world, id) => world.cities[id]?.name || id;
 function countText(world, cityId) {
   const g = (world.scenario.goals || []).find((x) => x.type === 'rushes' && x.city === cityId);
   if (!g) return '';
-  if (hasTrial(world, 's5Relax') && g.anyAfter && world.day >= g.anyAfter) return '大祭の外のラッシュも目標に数える';
+  if (world.scenarioId === 's5' && g.anyAfter && world.day >= g.anyAfter) return '大祭の外のラッシュも目標に数える';
   if (g.during === 'festival') return B.rushIgnite ? '目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える' : '目標のラッシュは、大祭の期間に始まったものだけを数える';
   if (g.festivalWeight) return `大祭の期間に始まったラッシュは、目標に${g.festivalWeight}回ぶん数える`;
   return '';
@@ -58,7 +57,7 @@ export function festRushSuffix(world, cityId, fest) {
   if (g?.festivalWeight) return fest ? `（大祭のラッシュ。目標に${g.festivalWeight}回ぶん数える）` : '';
   if (g?.during === 'festival') {
     if (fest) return '（大祭のラッシュ。目標に数える）';
-    if (g.anyAfter && world.day >= g.anyAfter) return `（${g.anyAfter}日目を過ぎたので、大祭の外のラッシュも目標に数える）`;
+    if (g.anyAfter && world.day >= g.anyAfter) return `（${g.anyAfter}日目から大祭の外のラッシュも目標に数える）`;
     const next = (world.festivals || []).find((x) => x.city === cityId && x.start > world.day && x.announce <= world.day);
     const clash = next && next.start - world.day < B.rushDays + crashDays(world) ? `。反動のクラッシュが、${next.start - world.day}日後の大祭に重なる` : '';
     return `（大祭の期間ではないので、目標には数えない${next ? `。次の大祭まで${next.start - world.day}日` : ''}${clash}）`;
@@ -76,8 +75,8 @@ export function updateFestivals(world) {
   // 救いの日を知らせる（画面だけのテスト7回目の Opus: 目標が「2回」から「1回」に、知らせなしで変わった）
   for (const g of world.scenario.goals || []) {
     if (g.type !== 'rushes') continue;
-    if (g.relaxAfter && world.day === g.relaxAfter) emit(world, { type: 'goalRelax', big: true, text: `${g.relaxAfter}日目を過ぎた。目標の大祭のラッシュは、1回でよくなった` });
-    if (g.anyAfter && world.day === g.anyAfter) emit(world, { type: 'goalRelax', big: true, text: `${g.anyAfter}日目を過ぎた。大祭の外のラッシュも目標に数える。${B.rushIgnite ? `${nm(world, g.city)}は、熟せば火を入れなくてもラッシュが起きる` : ''}` });
+    if (g.relaxAfter && world.day === g.relaxAfter) emit(world, { type: 'goalRelax', big: true, text: `${g.relaxAfter}日目から、目標の大祭のラッシュは1回でよい` });
+    if (g.anyAfter && world.day === g.anyAfter) emit(world, { type: 'goalRelax', big: true, text: `${g.anyAfter}日目から、大祭の外のラッシュも目標に数える。${B.rushIgnite ? `${nm(world, g.city)}は、熟せば火を入れなくてもラッシュが起きる` : ''}` });
   }
   for (const x of world.festivals || []) {
     // 予告の日に、いちばん人口の多い自分の交易所を選ぶ。
@@ -131,7 +130,8 @@ function missReason(world, city, x) {
 export function festivalNotes(world, city) {
   const out = [];
   for (const x of knownFestivals(world).filter((y) => y.city === city.id)) {
-    out.push({ kind: festivalActive(world, x) ? 'up' : 'shift', text: `🎆大祭 ${festivalStateText(world, x)}。${countText(world, city.id) || 'この間に始まったラッシュは祝いが大きい'}${B.rushIgnite && !festivalActive(world, x) && !rushRipe(world, city) ? `。${festGluForecast(world, city, x)}` : ''}` });
+    const count = countText(world, city.id);
+    out.push({ kind: festivalActive(world, x) ? 'up' : 'shift', text: `🎆大祭 ${festivalStateText(world, x)}${count ? `。${count}` : ''}${B.rushIgnite && !festivalActive(world, x) && !rushRipe(world, city) ? `。${festGluForecast(world, city, x)}` : ''}` });
     // 今ラッシュが起きると、反動が大祭に重なる（29回目の相談の Opus）
     const left = x.start - world.day;
     if (B.rushIgnite) { if (left > 0 && left < B.rushDays + crashDays(world) && rushRipe(world, city)) out.push({ kind: 'down', text: `⚠今火を入れると、クラッシュ（${crashDays(world)}日）が${left}日後の大祭に重なる。火を入れるのは大祭に入ってから（熟した町は、売らなければ起きない）` }); }

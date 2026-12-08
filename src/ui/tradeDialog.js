@@ -148,6 +148,8 @@ export function openTrade(app, merchantId) {
     const why = Object.keys(m.cargo).map((id) => [id, G.portWhy(world, m, city, id)]).filter(([, t]) => t);
     const whyBox = why.length ? h('div', { class: 'amber', style: { fontSize: '12px', margin: '4px 0' } }, why.map(([id, t]) => h('div', {}, `⚠ ${GOODS[id].name}: ${t}`))) : null;
     const table = h('div', {});
+    const market = G.portMarketCapacityText(world, city, world.scenario.portMarket?.good);
+    if (market) add(table, h('div', { class: 'trade-hint' }, `港の市: ${market}`));
     if (fee || effects.length) add(table, h('div', { class: 'trade-hint' }, [fee ? `売るときの${fee}` : '', ...effects].filter(Boolean).join('・')));
     add(table, h('div', { class: 'trow head' },
       h('span'), h('span', {}, '品物'), h('span', { class: 'r' }, '積荷'), h('span', { class: 'r' }, '売値'), h('span', { class: 'r' }, ''),

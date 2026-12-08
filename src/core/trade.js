@@ -138,7 +138,7 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
       world.stats.boughtValue[good] = (world.stats.boughtValue[good] || 0) + cost;
     } else {
       // 総量のある隊商市は、残りの分しか買わない
-      // 港の買い取りの空き（s6 の香辛料。市の間は運んできた分は上限なし）
+      // 港の買い取りの残り
       const n = Math.min(-qty, fairRoom(world, city, good), portRoom(world, m, city, good));
       if (n <= 0) continue;
       // 読み的中: 出発時に知っていた相場より高く売れたか

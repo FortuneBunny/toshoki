@@ -6,7 +6,7 @@ import { cityTier, tierName } from './city.js';
 import { cityWants, goodBase, quote } from './market.js';
 import { emit } from './events.js';
 import { openFairNotes } from './shifts.js';
-import { portRoomLeft } from './markets.js';
+import { knownMarkets, marketCapacityText, marketStateText, portRoomLeft } from './markets.js';
 import { BALANCE as B } from '../data/balance.js';
 import { GRID_W, GRID_H, T } from './grid.js';
 
@@ -149,8 +149,10 @@ export function goalProgress(world, g) {
       const v = g.city ? s.sold[g.city]?.[g.good] || 0 : s.soldTotal[g.good] || 0;
       const where = g.city ? `${world.cities[g.city].name}で` : '';
       const pm = world.scenario.portMarket;
-      const room = pm && pm.city === g.city && pm.good === g.good ? `。ふだんの買い取りの空き ${portRoomLeft(world)}個（市の間は上限なし）` : '';
-      const notYet = g.city && !cityWants(world.cities[g.city], g.good) ? `。${world.cities[g.city].name}はまだ${GOODS[g.good].name}を買い取らない──町が育つと買い取る` : room;
+      const port = pm && pm.city === g.city && pm.good === g.good;
+      const market = port ? knownMarkets(world).map((x) => `。港の市 ${marketStateText(world, x)}（${marketCapacityText(world, x)}）`).join('') : '';
+      const room = port ? `。ふだんの買い取りの空き ${portRoomLeft(world)}個${market}` : '';
+      const notYet = g.city && !cityWants(world.cities[g.city], g.good) ? `。${world.cities[g.city].name}はまだ${GOODS[g.good].name}を買い取らない──町が育つと買い取る${market}` : room;
       return { p: v / g.amount, text: `${where}${GOODS[g.good].name}を ${g.amount} 個売る（今 ${v}${notYet}）` };
     }
     case 'rushes': {
@@ -160,13 +162,13 @@ export function goalProgress(world, g) {
       const c = g.city ? world.cities[g.city] : null;
       const w = g.festivalWeight || 0;
       const need = goalRushCount(world, g);
-      // anyAfter: 日: その日を過ぎたら、大祭の外のラッシュも数える（2段目の救い。A の線より後に置き、見落とした人も B で完走できる）
+      // anyAfter: 日: その日から、大祭の外のラッシュも数える（2段目の救い。A の線より後に置き、見落とした人も B で完走できる）
       const any = fest && g.anyAfter && world.day >= g.anyAfter;
       const v = c ? (fest && !any ? c.festRushCount || 0 : (c.rushCount || 0) + (w ? (w - 1) * (c.festRushCount || 0) : 0)) : s.rushes || 0;
       const where = c ? `${c.name}で` : '';
       const note = w ? `。大祭の期間に始まったラッシュは${w}回に数える` : '';
-      const relax = g.relaxAfter ? (world.day >= g.relaxAfter ? `。${g.relaxAfter}日目を過ぎたので${need}回でよい` : `。${g.relaxAfter}日目を過ぎると${g.relaxCount ?? 1}回でよくなる`) : '';
-      const anyNote = g.anyAfter ? (any ? `。${g.anyAfter}日目を過ぎたので、大祭の外のラッシュも数える` : `。${g.anyAfter}日目を過ぎると、大祭の外のラッシュも数える`) : '';
+      const relax = g.relaxAfter ? (world.day >= g.relaxAfter ? `。${g.relaxAfter}日目からは${need}回でよい` : `。${g.relaxAfter}日目から${g.relaxCount ?? 1}回でよくなる`) : '';
+      const anyNote = g.anyAfter ? `。${g.anyAfter}日目から大祭の外のラッシュも数える` : '';
       return { p: v / need, text: `${where}${fest && !any ? '大祭の期間に' : ''}シュガーラッシュを ${need} 回起こす（今 ${v}${note}${relax}${anyNote}）` };
     }
     case 'totalPop': {

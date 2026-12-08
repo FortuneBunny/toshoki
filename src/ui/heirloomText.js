@@ -1,5 +1,5 @@
 import { eventSaleAt, hayamimiEventSale, isRawWorkshopInput, isRushSweet, outsideSellSpread } from '../core/market.js';
-import { HAYAMIMI_EVENT_BONUS } from '../data/trials.js';
+import { HAYAMIMI_EVENT_BONUS } from '../data/heirlooms.js';
 import { portMarketSale } from '../core/markets.js';
 import { postCost } from '../core/posts.js';
 import { expandCost } from '../core/actions.js';

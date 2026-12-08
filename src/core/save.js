@@ -16,7 +16,7 @@ import { TRIALS } from '../data/trials.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
 
 export function serialize(world) {
-  const base = resolveScenario(world.scenarioId, world.seed, { v3: savedAsV3(world) });
+  const base = resolveScenario(world.scenarioId, world.seed, { v3: savedAsV3(world), trials: world.trials });
   // 売り場の交代は、予告ずみの分だけを書く（先の予定がセーブに平文で入っていた。20回目の Opus）。続きはロードのときに同じ乱数で作り直す
   const shifts = world.shifts ? world.shifts.filter((x) => x.announce <= world.day) : undefined;
   const blights = world.blights ? world.blights.filter((x) => x.announce <= world.day) : undefined;
@@ -144,10 +144,21 @@ export function deserialize(json) {
     planBlights(data);
     data.blights = (data.blights || []).map((x) => saved.find((y) => y.id === x.id) || x);
   }
-  if (data.festivals) {
-    const saved = data.festivals;
+  if (data.scenarioId === 's6' && sc.transports.includes('carrack') && !data.allowedTransports.includes('carrack')) {
+    data.allowedTransports.push('carrack');
+  }
+  if (sc.goodBases) {
+    for (const c of Object.values(data.cities)) c.goodBases = sc.goodBases;
+  }
+  if (sc.festivals) {
+    const saved = data.festivals || [];
     planFestivals(data);
-    data.festivals = (data.festivals || []).map((x) => saved.find((y) => y.id === x.id) || x);
+    data.festivals = data.festivals.map((x) => {
+      const known = saved.find((y) => y.id === x.id);
+      if (known) return known;
+      if (data.scenarioId === 'free' && x.announce <= data.day && data.day + 1 <= x.start) x.announce = data.day + 1;
+      return x;
+    });
   }
   if (data.gangs && !data.scenario.gangs) {
     // 強盗団を外したシナリオの古いセーブ（34回目の相談で s4 から外した）: 予定と定期便の待つ設定を消す。足止め中の便は、その日まで待って終わる

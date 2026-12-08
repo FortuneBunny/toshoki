@@ -8,7 +8,7 @@ import { fairActive } from './shifts.js';
 import { festivalOn } from './festivals.js';
 import { portMarketSale } from './markets.js';
 import { weddingSale } from './events.js';
-import { hasTrial, HAYAMIMI_EVENT_BONUS } from '../data/trials.js';
+import { HAYAMIMI_EVENT_BONUS } from '../data/heirlooms.js';
 
 export const goodBase = (city, id) => city?.goodBases?.[id] ?? GOODS[id].base;
 
@@ -50,7 +50,7 @@ const festivalOrFairSale = (world, city, id) =>
   (world.shifts || []).some((x) => x.fair === city.id && x.good === id && fairActive(world, x));
 export const eventSaleAt = (world, city, id) => festivalOrFairSale(world, city, id) || weddingSale(world, city, id);
 export const hayamimiEventSale = (world, city, id, atPortMarket) =>
-  world.player.heirloom === 'hayamimi' && hasTrial(world, 'hayamimiEvent') &&
+  world.player.heirloom === 'hayamimi' &&
   (atPortMarket || festivalOrFairSale(world, city, id));
 
 export function spreadFor(world, sellCity) {

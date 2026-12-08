@@ -1,31 +1,24 @@
 // ルールの説明（CLI とブラウザで共通）
 import { BALANCE as B } from './balance.js';
-import { TRIALS, hasTrial, S6_CARRACK_DAY, S8_GOOD_BASES, FREE_FESTIVALS, HAYAMIMI_EVENT_BONUS, S5_RELAX } from './trials.js';
-import { TECHS } from './techs.js';
+import { hasTrial, S6_MARKET_CAP } from './trials.js';
+import { HAYAMIMI_EVENT_BONUS } from './heirlooms.js';
 
-export function trialRuleText(world, id) {
-  if (!hasTrial(world, id)) return '';
-  switch (id) {
-    case 's6Carrack': return world.scenarioId === 's6' ? `大型帆船は${S6_CARRACK_DAY}日目から、造船術（${TECHS.carrack.cost}銀）を買うと使える。` : '';
-    case 's8Port': return world.scenarioId === 's8' ? `造船術を買うと「町」以上の港で大型帆船を買える。砂糖細工の基準価格は${S8_GOOD_BASES.sugarart}銀。` : '';
-    case 'hayamimiEvent': {
-      const f = FREE_FESTIVALS;
-      const sale = `早耳なら、隊商市・港の市・大祭の対象の売値が＋${HAYAMIMI_EVENT_BONUS}%。`;
-      return world.scenarioId === 'free'
-        ? `予告の日に人口がいちばん多い自分の交易所で大祭が開かれる。初回は${f.first.join('〜')}日目、会期は${f.days}日、閉幕から次の大祭まで${f.gap.join('〜')}日、予告は${f.lead}日前。早耳も選べる。${sale}`
-        : sale;
-    }
-    case 'kaitakuFirstFree': return `開拓魂なら、格上げしていない交易所の1つ目は維持費が無料。2つ目から1つにつき毎日${B.trials.kaitakuUpkeep}銀かかる。`;
-    case 's5Relax': return world.scenarioId === 's5' ? `祭都の目標は${S5_RELAX.relaxAfter}日目から大祭のラッシュ1回でよい。${S5_RELAX.anyAfter}日目からは大祭の外のラッシュも数える。` : '';
-    default: return '';
-  }
-}
-
-export const trialRuleLines = (world) => TRIALS.map((id) => trialRuleText(world, id)).filter(Boolean);
+export const trialRuleLines = (world) => world?.scenario.portMarket?.cap != null && hasTrial(world, 's6MarketCap')
+  ? [`2回目からの港の市では、船を合わせて1回の市につき${S6_MARKET_CAP}袋まで買う。`] : [];
 
 export function ruleText(world, id) {
   switch (id) {
-    case 'kaitakuUpkeep': return `開拓魂を選ぶと、格上げしていない交易所1つにつき毎日${B.trials.kaitakuUpkeep}銀の維持費がかかる。`;
+    case 'kaitakuUpkeep': return `開拓魂なら、最初の無料の交易所と開設費を払った1つ目は維持費なし。そのあとは、格上げしていない交易所1つにつき毎日${B.trials.kaitakuUpkeep}銀。`;
+    case 's8Port': return world?.scenarioId === 's8' ? `造船術を買うと「町」以上の港で大型帆船を買える。砂糖細工の基準価格は${world.scenario.goodBases.sugarart}銀。` : '';
+    case 'freeFestivals': {
+      if (world?.scenarioId !== 'free') return '';
+      const f = world.scenario.festivals;
+      return `予告の日に人口がいちばん多い自分の交易所で大祭が開かれる。初回は${f.first.join('〜')}日目、会期は${f.days}日、閉幕から次の大祭まで${f.gap.join('〜')}日、予告は${f.lead}日前。`;
+    }
+    case 's5Relax': {
+      const g = world?.scenarioId === 's5' && world.scenario.goals.find((g) => g.during === 'festival');
+      return g ? `${g.relaxAfter}日目から大祭のラッシュ1回でよい。${g.anyAfter}日目からは大祭の外のラッシュも数え、祭都は熟せば火を入れなくても起きる。` : '';
+    }
     case 'earlyFairs': return world?.scenarioId === 's7' ? `最初の3回の隊商市は、予告がふだんより${B.trials.earlyFairs}日早く出る。市が買う総量は最低${B.trials.earlyFairMin}個。` : '';
     case 's8Sinks': {
       const { carrackFrom } = B.trials.s8Sinks;
@@ -37,13 +30,10 @@ export function ruleText(world, id) {
 }
 
 export function rulesText(world) {
-  const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 'licenseFee']
-    .filter((id) => id !== 'kaitakuUpkeep' || !hasTrial(world, 'kaitakuFirstFree'))
+  const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
   const trials = trialRuleLines(world);
-  let rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  if (hasTrial(world, 'hayamimiEvent') && world.scenarioId === 'free') rules = rules.replace('フリープレイには早まる予告がないので選べない。', '');
-  if (hasTrial(world, 's5Relax') && world.scenarioId === 's5') rules = rules.replace('280日を過ぎる', `${S5_RELAX.relaxAfter}日を過ぎる`).replace('365日を過ぎる', `${S5_RELAX.anyAfter}日を過ぎる`);
+  const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
   return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}${trials.length ? `\n\n【試しの決まり】\n${trials.map((line) => `・${line}`).join('\n')}` : ''}`;
 }
 
@@ -58,9 +48,9 @@ const baseRules = (group, cost) => `【ルールの説明】
   - 甘味（サトウキビ、蜂蜜、糖蜜、粗糖、白糖、水飴、菓子、砂糖細工、果実酒）は糖度を大きく押し上げる。町が持ちたい量より多く届けると、安くなった甘味をドカ食いする。
   - 糖度が130以上（s5 は120以上）で甘味をよく食べている町は「🔥熟す」。熟した町で、取引の画面の「🔥火を入れて売る」（CLI: trade ... --fire）で甘味をまとめて売ると（1品を2日分以上、町に甘味が2種類）、翌日「シュガーラッシュ」: 8日間、甘味が飛ぶように売れる。ふつうに売っても起きないので、始まる日は自分で選べる。いったん熟したら、糖度が20下がるまで熟したまま。定期便の売る品に「🔥火入れ」を付けると、熟した日に自動で火を入れる。
   - ラッシュの8日は町の育ちが大きく上乗せされる。その後は「シュガークラッシュ」（12日）: 甘味が売れにくく、町の成長が止まる。ゆっくり育つ町では得、もう速く育っている町では損になりやすい。
-  - 大祭（s5）: 祭都の大祭が約30日前に予告され、10日間開かれる。目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える。大祭の直前に火を入れると、反動のクラッシュ（12日）で大祭を逃すので、祭都を熟させておいて、大祭に入ってから火を入れる（最終日に入れた火も数える。始まるのが大祭の翌日でもよい）。280日を過ぎると大祭のラッシュは1回でよく、365日を過ぎると大祭の外のラッシュも数え、祭都は熟せば火を入れなくても起きる。
+  - 大祭（s5）: 祭都の大祭が約30日前に予告され、10日間開かれる。目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える。大祭の直前に火を入れると、反動のクラッシュ（12日）で大祭を逃すので、祭都を熟させておいて、大祭に入ってから火を入れる（最終日に入れた火も数える。始まるのが大祭の翌日でもよい）。
   - 絹と白糖の隊商市（s8）: 琥珀京に絹か白糖が大量に入って約130日安くなり、同時に北の山並みの向こう（北端の村か北東端の村）に隊商市が28日間立つ。市は総量（40か80個）まで高く買い、サルマン商会は噂を聞いて、市のちょうど真ん中（開いてから14日目）に着くように玻璃の都で仕入れて運ぶ（玻璃の都に白糖がないと来ない）。予告に、ライバルが買い付ける日と着く日が出る。予告は玻璃の都からラクダで市まで行く日数＋4日前に出る。
-  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、上限なしで約1.3倍で売れる（市の前に着いて泊めていた船、ほかの港から来た船、白檀港の倉庫から積んだ分は、ふだんの空きの分だけ）。
+  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、約1.3倍で売れる（市の前に着いて泊めていた船、ほかの港から来た船、白檀港の倉庫から積んだ分は、ふだんの空きの分だけ）。
 ・町は人口に応じて 集落→村→町→都市→大都市 と育ち、育つと新しい品の需要が生まれる。
 ・どのシナリオも、自分の交易所はゼロから始まる。s1 とフリープレイには市場のある町がなく、s2〜s8 には「古い町」（一族のものではない、最初からある町）がある。一族を選ぶと館の立つ地域が決まり、館の近くの集落のそばに最初の交易所を無料で置く。置くと商人が館から出てくる（それまで時間は進まない）。
   - 集落（家が数軒と畑）は、交易所の圏に入ると、その人と畑が交易所のものになる。集落のままでは育たない。
@@ -87,7 +77,7 @@ const baseRules = (group, cost) => `【ルールの説明】
   - 開拓魂: 交易所の開設と格上げは半額。自分の交易所以外で売ると手数料×1.5。費用はボタンと確かめの窓、手数料は町と取引の画面で分かる。
   - 職人気質: 工房が1日に1回多く動く。加工品以外の工房材料をそのまま売ると、売値が20%下がる。
   - 甘味狂: ラッシュ中の甘味の売値が25%上がり、育ちの上乗せが1.5倍になる。クラッシュは6日長くなる。
-  - 早耳: 大祭・隊商市・港の市・売り場の交代の予告が10日早い。ふつうの売値は3%下がる。隊商市・港の市・大祭・婚礼の祭りの売りには代償が掛からない。フリープレイには早まる予告がないので選べない。
+  - 早耳: 大祭・隊商市・港の市・売り場の交代の予告が10日早い。ふつうの売値は3%下がる。隊商市・港の市・大祭・婚礼の祭りの売りには代償が掛からない。隊商市・港の市・大祭の対象の売値は${HAYAMIMI_EVENT_BONUS}%上がる。
 ・雇う候補は3人。才能は商いに役立つものだけが現れ、才能なしの候補もいる。火付け役は手売りでも定期便でも、火入れに要る甘味が半分（切り上げ）になる。
 ・定期便を設定すると、商人が自動で売り買いと移動を繰り返す。最低売値・上限買値で赤字を防げる（定期便は、その品を自分で買った値（仕入れ値）も割って売らない。仕入れ値の縛りで60日売れないままなら、最低売値だけで売る。自分の工房や交易所の畑で作った品には仕入れ値がない）。組んだ定期便は、ほかの商人にも写せる（定期便の画面 / CLI: copyorder）。
 ・臨時の便（期間予約）: 決めた期間のあいだだけ、別の停泊地を回らせる。期間に入ってから町に着いたとき（または町を出るとき）切り替わり、過ぎたら いつもの便に戻る。切り替わった町が臨時の便に無ければ、市で売る品を積んでいれば市へ直に向かい、積んでいなければ臨時の便の最初の停泊地へ向かう（定期便の画面の「臨時の便」 / CLI: order alt）。
