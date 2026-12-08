@@ -95,7 +95,11 @@ export function updateFestivals(world) {
       x.peakSweet = Math.max(x.peakSweet || 0, city.sweetLevel || 0);
       x.wasRipe = x.wasRipe || rushRipe(world, city);
     }
-    if (world.day === x.end && city && (city.festRushCount || 0) === (x.countAtStart ?? 0) && !(city.ignite != null && city.ignite >= x.start)) emit(world, { type: 'grandFestMissed', city: x.city, text: `${c}の大祭で、ラッシュが起きなかった。${missReason(world, city, x)}` });
+    if (world.day === x.end && city && (city.festRushCount || 0) === (x.countAtStart ?? 0) && !(city.ignite != null && city.ignite >= x.start)) {
+      const visits = x.fireVisits?.map((v) => `${v.name} ${v.day}日目（${v.result || '火入れの分は確認できない'}）`).join('、');
+      const detail = world.scenarioId === 's5' ? `。会期中に${c}へ寄った火入れの便：${visits || 'なし。火入れの分は確認できない'}` : '';
+      emit(world, { type: 'grandFestMissed', city: x.city, text: `${c}の大祭で、ラッシュが起きなかった。${missReason(world, city, x)}${detail}` });
+    }
     const rush = sc.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
     if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}${B.rushIgnite && city ? (rushRipe(world, city) ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ` : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${(world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap}）。食べ物と甘味を届けて熟させよ`) : ''}` });
     if (world.day === x.end) emit(world, { type: 'grandFestEnd', city: x.city, text: `${c}の大祭が終わった` });

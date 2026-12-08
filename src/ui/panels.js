@@ -252,6 +252,8 @@ function cityPanel(app, id) {
       add(box, h('div', { class: 'contract' }, icon(`cities/${b.type}`, 'icon'), h('div', { style: { flex: 1 } }, h('b', {}, BUILDINGS[b.type].name), h('div', { class: 'faint' }, recipeText(BUILDINGS[b.type], world))),
         h('button', { class: 'btn tiny', onclick: () => app.run(() => G.setBuilding(world, b.id, { active: !b.active })) }, b.active ? '稼働中' : '停止中'),
         h('button', { class: 'btn tiny', title: '足りない材料を市場から買う', onclick: () => app.run(() => G.setBuilding(world, b.id, { autoBuy: !b.autoBuy })) }, b.autoBuy ? '自動購入あり' : '自動購入なし')));
+      if (b.type === 'confectionery') add(box, G.recipeList(world, b.type).map((r) =>
+        h('div', { class: 'dim', style: { fontSize: '12px' } }, G.workshopRecipeText(world, b, r))));
     }
     const wh = world.player.warehouses[id];
     const items = Object.entries(wh?.stock || {}).filter(([, q]) => q >= 1);
@@ -375,14 +377,16 @@ export function departDialog(app, mid, to) {
   const food = G.PROVISIONS.reduce((s, g) => s + (m.cargo[g] || 0), 0);
   const need = G.foodNeeded(world, m, desertDays);
   const k = world.player.knowledge[to];
+  const md = G.marketDepart(world, m, to, route.days);
   const body = h('div', {});
   let dlg;
   const draw = () => {
     clear(body);
     add(body, 
+      md ? h('div', { class: md.late ? 'bad' : 'total-big' }, `着く見込み ${md.at}日目／市は ${md.x.end - 1}日目まで${md.late ? '（間に合わない）' : ''}`) : null,
       h('div', {}, `${route.path.map((id) => world.cities[id].name).join(' → ')}`),
       h('div', { class: 'total-big' }, `約 ${route.days} 日`),
-      ...(() => { const md = G.marketDepart(world, m, to, route.days); if (!md) return []; return [h('div', { class: md.open && !md.early ? 'good' : 'amber' }, md.text, md.day != null && md.open ? h('button', { class: 'btn small', style: { marginLeft: '6px' }, title: 'その日まで時間を進めて、この画面をもう一度開く（途中で大きな知らせがあれば、そこで止まる）', onclick: () => { dlg?.close(); setTimeout(() => app.waitUntil(md.day, mid, to), 0); } }, `${md.day}日目まで進める`) : null)]; })(),
+      md ? h('div', { class: md.open && !md.early ? 'good' : 'amber' }, md.text, md.day != null ? h('button', { class: 'btn small', style: { marginLeft: '6px' }, title: 'その日まで時間を進めて、この画面をもう一度開く（途中で大きな知らせがあれば、そこで止まる）', onclick: () => { dlg?.close(); setTimeout(() => app.waitUntil(md.day, mid, to), 0); } }, `${md.day}日目まで進める`) : null) : null,
       // 予告された強盗団の区域を通る日（31回目の Opus）
       ...(() => { const hs = G.gangCrossings(world, m, route.tiles, route.steps); if (!hs.length) return []; const caught = hs.some((x) => x.caught); const safe = caught ? G.safeDepartDay(world, m, route) : null; return [h('div', { class: caught ? 'bad' : 'amber' }, `🗡 今出ると、${G.gangCrossText(world, hs)}`), caught ? h('div', { class: 'amber' }, `→ ${safe}日目（あと${safe - world.day}日）に出れば捕まらない${(() => { const g = G.gambleDepartDay(world, m, route); return g ? `。賭けるなら${g.day}日目（あと${g.day - world.day}日）に出ると、捕まる見込み約${Math.round(g.risk * 100)}%` : ''; })()} `, h('button', { class: 'btn small', title: 'その日まで時間を進めて、この画面をもう一度開く（途中で大きな知らせがあれば、そこで止まる）', onclick: () => { dlg?.close(); setTimeout(() => app.waitUntil(safe, mid, to), 0); } }, `${safe}日目まで進める`)) : null]; })(),
       route.edges.some((e) => e.monsoon) ? h('div', { class: 'dim' }, `季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（追い風なら速く、向かい風なら遅い）`) : null,
@@ -395,12 +399,13 @@ export function departDialog(app, mid, to) {
       // 噂だけで、相場を見たことのない町は「まだ知らない」（「null日前の情報」と出ていた）
       // 着く頃の町を読む材料（版4: 相場はいつも最新。変わるのは、着くまでの町の糖度の流れ）
       G.isVisited(world, to) ? h('div', { class: 'dim', style: { marginTop: '6px' } }, `${dest.name}の今の様子（着くのは約${route.days}日後）`, h('div', { class: 'outlook' }, G.cityOutlook(world, dest, m).map((o) => h('div', { class: `ol ${o.kind}` }, o.text)))) : h('div', { class: 'dim' }, `${dest.name}の相場はまだ知らない。着いてから確かめる。`),
-      Object.keys(m.cargo).length && k ? h('div', { class: 'chips' }, Object.entries(m.cargo).map(([g, q]) => {
-        const p = k.prices?.[g];
-        const want = k.wants?.[g] !== false;
+      Object.keys(m.cargo).length && (k || md) ? h('div', { class: 'chips' }, Object.entries(m.cargo).map(([g, q]) => {
+        const p = k?.prices?.[g];
+        const want = k?.wants?.[g] !== false;
         // 港の市の品は、着く日の市の扱いで言う（試しの市で売れるのに「買取なし?」と出た）
-        const md = G.marketDepart(world, m, to, route.days);
-        const mk = md && world.scenario.portMarket.good === g ? (md.open && !md.early ? '市で売れる見込み' : md.open ? '市の前に着く' : '着いても売れない') : null;
+        const mk = md && world.scenario.portMarket.good === g ? (md.sell > 0
+          ? `市で売れる見込み${md.sell}袋${md.sell < q ? `・持ち越し${q - md.sell}袋` : ''}`
+          : '市で売れる見込み0袋') : null;
         return h('span', { class: 'chip' }, goodIcon(g, 'icon-sm'), `${GOODS[g].name}×${q} ${mk || (p !== undefined && want ? `≈${fmt(p, 1)}` : '買取なし?')}`);
       })) : null);
   };

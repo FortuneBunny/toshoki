@@ -59,9 +59,10 @@ function hopTable(cities, edges) {
 
 // シナリオの定義を引く。フリープレイはシードから生成する
 // v3: 版3までの定義（フリープレイは町のある地図、s2〜s8 は最初から町がある形）。古いセーブと、町のある形を確かめるテスト用
-export function resolveScenario(id, seed, { v3 = false } = {}) {
+export function resolveScenario(id, seed, { v3 = false, trials = [] } = {}) {
   const sc = id === 'free' ? (v3 ? generateFreeplayV3(seed) : generateFreeplay(seed)) : (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
-  if (id === 's8') return { ...sc, goodBases: { sugarart: 162 }, carrackMinTier: 2 };
+  if (id === 's8') return { ...sc, goodBases: { sugarart: trials?.includes('s8SugarArt2') ? 190 : 162 }, carrackMinTier: 2 };
+  if (id === 's6' && trials?.includes('s6FirstCap')) return { ...sc, intro: sc.intro.replace('都市なら上限なし', '都市なら全船で60袋まで') };
   if (id === 'free') return { ...sc, festivals: FREE_FESTIVALS };
   return sc;
 }

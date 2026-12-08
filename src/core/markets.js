@@ -95,18 +95,22 @@ export function portWhy(world, m, city, good) {
 export function marketDepart(world, m, to, days) {
   const sc = world.scenario.portMarket;
   if (!sc?.from || m.city !== sc.from || to !== sc.city) return null;
-  const x = knownMarkets(world).find((y) => world.day + days < y.end);
+  const x = knownMarkets(world)[0];
   if (!x) return null;
   const at = world.day + days;
-  const open = marketOpenFor(world, x) && marketLeft(world, x) > 0;
+  const { open: buys, left, carried } = marketTerms(world, world.cities[to], sc.good, m, x);
+  const late = at >= x.end;
+  const open = buys && left > 0 && !late;
   const early = at < x.start;
   const day = early && open ? marketSailDay(world, x, sc, m, world.day + 1) : null;
+  const sell = open && !early ? Math.floor(Math.min(left, carried)) : 0;
   const g = GOODS[sc.good].name;
-  const text = marketLeft(world, x) === 0 ? `⚠ 市の買い取りは終了（${marketCapacityText(world, x)}）`
+  const text = late ? `⚠ 今出ると、この市には間に合わない（${marketCapacityText(world, x)}）`
+    : left === 0 ? `⚠ 市の買い取りは終了（${marketCapacityText(world, x)}）`
     : !open ? `⚠ ${at}日目ごろ着く。市（${x.start}〜${x.end - 1}日目）は開くが、今の${world.cities[sc.city].name}はまだ${g}を買い取らないので、着いても売れない（都市に育ててから）`
-    : early ? `⚠ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の前。市の扱いになるのは市の間に着いた船だけ。${day == null ? '今の船で市の間に着く出航日はない' : `${day}日目（あと${day - world.day}日）に出ると市の間に着く`}`
+    : early ? `⚠ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の前（${marketCapacityText(world, x)}）。市の扱いになるのは市の間に着いた船だけ。${day == null ? '今の船で市の間に着く出航日はない' : `${day}日目（あと${day - world.day}日）に出ると市の間に着く`}`
     : `⚓ ${at}日目ごろ着く → 市（${x.start}〜${x.end - 1}日目）の間。${g}は${marketCapacityText(world, x)}。市の値は約${Math.round(sc.price * 10) / 10}倍で売れる`;
-  return { x, at, open, early, day, text };
+  return { x, at, open, early, late, day, sell, text };
 }
 
 // ふだんの空き（最初は上限まで空いている）

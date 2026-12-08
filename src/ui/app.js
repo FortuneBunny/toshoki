@@ -247,7 +247,8 @@ app.depart = (mid, to, guards) => {
 };
 
 function setSpeed(s) {
-  if (s === 0) app.state.skip = null;
+  if (s === 0) { app.state.skip = null; acc = 0; }
+  if (s > 0 && skipToast) { skipToast.remove(); skipToast = null; }
   if (s > 0 && !app.state.skip) app.lastSpeed = s;
   app.state.speed = s;
   renderTop();
@@ -256,6 +257,7 @@ function setSpeed(s) {
 // 次の知らせまで進める（画面だけのテスト4回目: 止めたい日に止められず、待ちすぎた・期限まで飛んだ。33回目の相談）
 // 止まるのは、行動を変える必要があるときだけ。定期便の到着では止まらない。30日で必ず止めて、その間をまとめる
 const SKIP_DAYS = 30;
+let skipToast;
 const SKIP_STOP = new Set(['orderFireWarn', 'gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'monsoon', 'victory', 'defeat', 'aid']);
 // 止めた理由の短い名前（知らせの本文は別に出るので、同じ文を二度出さない）
 const SKIP_WHY = { orderFireWarn: '会期の外で火入れの見込み', monsoon: '季節風の切り替わり', gang: '強盗団の予告', gangSoon: '強盗団が5日後から', portMarket: '港の市の予告', portMarketSail: '出航の目安の日', portMarketStart: '港の市の始まり', grandFest: '大祭の予告', grandFestStart: '大祭の始まり', grandFestMissed: '大祭を逃した', goalRelax: '目標が変わった', blight: '不作の予告', shift: '売り場の交代の予告', gangHeld: '強盗団に捕まった', tierUp: '町の段階が上がった', tierDown: '町の段階が下がった', contract: '新しい大口注文', debt: '銀が尽きた', orderStuck: '定期便が止まった', settled: '開拓団が住みついた', settlersLost: '開拓団を失った', popMilestone: '町の人口の節目', gangDodged: '強盗団を避けた', portMarketReady: '市で売れる船がいる', rushRipe: '町が熟した', ignite: '火が入った', rush: 'シュガーラッシュ', crash: 'ラッシュの決算', crashEnd: '反動の終わり', victory: '目標の達成', defeat: '期限', arrive: '商人が着いた', robbed: '盗賊に襲われた', starve: '食料が切れた' };
@@ -264,8 +266,9 @@ function skipStop(w, evs) {
   const sugar = evs.find((e) => ['rush', 'crash', 'crashEnd', 'rushRipe', 'ignite'].includes(e.type) && e.mine);
   if (sugar) return sugar;
   // 定期便でも、大きな損（200銀以上）は止める（画面だけのテスト6回目の Opus: 648銀を奪われても⏭が止まらなかった）
-  return evs.find((e) => (SKIP_STOP.has(e.type) && !e.minor) || (e.type === 'robbed' && (e.value || 0) >= 200) || (['arrive', 'robbed', 'starve'].includes(e.type) && !(G.getMerchant(w, e.merchant)?.order && !G.getMerchant(w, e.merchant).order.paused)));
+  return evs.find((e) => ((SKIP_STOP.has(e.type) || SKIP_MARKET[e.type]) && !e.minor) || (e.type === 'robbed' && (e.value || 0) >= 200) || (['arrive', 'robbed', 'starve'].includes(e.type) && !(G.getMerchant(w, e.merchant)?.order && !G.getMerchant(w, e.merchant).order.paused)));
 }
+const SKIP_MARKET = { shiftStart: '隊商市の開幕', shiftEnd: '隊商市の閉幕', portMarketEnd: '港の市の閉幕', grandFestEnd: '大祭の閉幕', orderAlt: '予約した臨時の便の切り替え' };
 app.skip = () => {
   const w = app.world;
   if (!w || w.setup || app.state.modals) return;
@@ -276,14 +279,12 @@ app.skip = () => {
   app.state.skip = { from: w.day, until: w.day + SKIP_DAYS, silver: w.player.silver };
   renderTop();
 };
-function endSkip(why) {
-  const s = app.state.skip;
+function showSkipResult(s, why) {
   const w = app.world;
-  setSpeed(0);
   if (!s) return;
   const d = Math.round(w.player.silver - s.silver);
   const idle = w.player.merchants.filter((m) => !m.travel && (!m.order || m.order.paused));
-  fx.toast(why ? `⏭ ${w.day}日目で止めた（${w.day - s.from}日進めた）: ${why}` : `⏭ ${w.day - s.from}日進めた（${s.from + 1}〜${w.day}日目、銀 ${d >= 0 ? '+' : ''}${fmt(d)}）。行動を変えるような知らせはなかった${idle.length ? `。町で待っている商人: ${idle.map((m) => m.name).join('、')}` : ''}`, { icon: 'ui/star' });
+  skipToast = fx.toast(why ? `⏭ ${w.day}日目で止めた（${w.day - s.from}日進めた）: ${why}` : `⏭ ${w.day - s.from}日進めた（${s.from + 1}〜${w.day}日目、銀 ${d >= 0 ? '+' : ''}${fmt(d)}）。行動を変えるような知らせはなかった${idle.length ? `。町で待っている商人: ${idle.map((m) => m.name).join('、')}` : ''}`, { icon: 'ui/star' });
 }
 // 出発の画面の「その日まで進める」: その日になったら止めて、出発の画面をもう一度開く
 app.waitUntil = (day, mid, to) => {
@@ -299,7 +300,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
   for (const e of evs) {
     if (e.quiet) continue;
     if (feed) addFeed(e);
-    if (quiet && !['orderFireWarn', 'orderFirePass', 'orderFireShortage'].includes(e.type)) continue;
+    if (quiet && !['orderFireWarn', 'orderFirePass', 'orderFireShortage', 'orderFoodPrice'].includes(e.type)) continue;
     const at = cityScreen(e.city);
     switch (e.type) {
       case 'tierUp': fx.banner(`${app.world.cities[e.city].name}が「${G.tierName(e.tier)}」に！`, e.market || '新しい需要が生まれた', `cities/tier${e.tier}`); sfx.fanfare(); fx.burst(at[0], at[1], 30); break;
@@ -340,6 +341,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       case 'aid': if (!app.state.skip) setSpeed(0); fx.toast(e.text, { icon: 'ui/star' }); break;
       case 'unlock': case 'transport': case 'hire': case 'build': case 'road': case 'donate': case 'place': case 'civic': case 'expand': case 'branch': case 'settlers': case 'settled': fx.toast(e.text, { icon: 'ui/star' }); break;
       case 'orderStuck': case 'debt': fx.toast(e.text, { kind: 'bad' }); sfx.bad(); break;
+      case 'orderFoodPrice': fx.toast(e.text, { kind: 'bad', icon: 'ui/famine' }); break;
       case 'milestone': fx.toast(e.text, { icon: 'ui/star' }); sfx.rare(); break;
       case 'portMarketReady': fx.toast(e.text, { kind: 'rare', icon: 'ui/star' }); sfx.rare(); break;
       case 'gangDodged': fx.banner('読みが当たった！', e.text.replace(/^読みが当たった: /, ''), 'transport/guard'); sfx.fanfare(); fx.burst(at[0], at[1], 20); break;
@@ -358,7 +360,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
         else fx.toast(e.text, { kind: e.type === 'gangHeld' ? 'bad' : 'rare', icon: 'ui/festival' });
         break;
       }
-      case 'shiftStart': fx.toast(e.text, { icon: 'ui/festival' }); break;
+      case 'shiftStart': case 'portMarketEnd': case 'grandFestEnd': fx.toast(e.text, { icon: 'ui/festival' }); break;
       case 'shiftEnd': fx.toast(e.text, { kind: e.rare ? 'rare' : undefined, icon: 'ui/silver' }); if (e.rare) sfx.rare(); break;
       case 'orderFirePass': case 'orderFireShortage': fx.toast(e.text, { icon: 'ui/festival' }); break;
       case 'orderAlt': fx.toast(e.text, { icon: 'ui/star' }); break;
@@ -682,11 +684,13 @@ function renderMerchants() {
     const held = m.travel && w.day < (m.travel.gangHeldUntil ?? -Infinity) ? `。🗡強盗団に足止め中、${m.travel.gangHeldUntil}日目まで` : m.travel && G.travelGangCrossings(w, m).some((x) => x.caught) ? '。🗡⚠この旅で強盗団の区域に入る' : '';
     const where = m.travel ? `→ ${w.cities[m.travel.to].name}（あと${G.remainingTravelDays(m)}日${held}）` : `${w.cities[m.city].name}に滞在`;
     const cargo = Object.entries(m.cargo);
+    const fire = G.fireOrderOutlook(w, m);
     const card = h('div', { class: `mcard ${app.state.selMerchant === m.id ? 'sel' : ''}`, onclick: () => { app.state.selMerchant = m.id; if (!m.travel) app.state.selCity = m.city; app.render(); } },
       h('img', { class: 'portrait', src: `assets/svg/transport/${m.portrait}.svg`, alt: '' }),
       h('div', { class: 'info' },
         h('div', { class: 'name' }, h('span', { title: m.talent ? G.TALENTS[m.talent].text : '' }, `${m.id}. ${m.name}`, m.talent ? h('small', { class: 'talent' }, ` ${G.TALENTS[m.talent].name}`) : null), h('span', { class: 'dim', style: { fontWeight: 500, fontSize: '12px' } }, icon(`transport/${m.transport}`, 'icon-sm'), ` ${used}/${cap}`)),
         h('div', { class: 'where' }, where, m.order ? (m.order.paused ? ' ・定期便(停止)' : m.order.altOn ? ((m.order.alts || []).find((a) => a.id === m.order.altOn)?.until <= w.day ? ' ・臨時の便（期間が過ぎた。次の町でいつもの便に戻す）' : ' ・臨時の便') : ' ・定期便') : '', ...G.orderShiftWarnings(w, m).filter((x) => !x.covered).map((x) => h('span', { class: 'bad', title: x.text, style: { cursor: 'help' } }, ' ⚠売り先が安くなる')), m.settlers ? ` ・開拓団${m.settlers.n}人→${w.cities[m.settlers.to].name}` : ''),
+        fire ? h('div', { class: 'dim', style: { fontSize: '12px' } }, fire) : null,
         h('div', { class: 'cargo-bar' }, h('i', { style: { width: `${(used / cap) * 100}%` } })),
         m.travel ? h('div', { class: 'progress-bar' }, h('i', { style: { width: `${Math.min(100, (m.travel.elapsed / Math.max(1, m.travel.totalDays)) * 100)}%` } })) : null,
         h('div', { style: { display: 'flex', gap: '2px', flexWrap: 'wrap', minHeight: '18px' } }, cargo.slice(0, 6).map(([g, q]) => h('span', { title: `${GOODS[g].name} ${q}` }, goodIcon(g, 'icon-sm'), h('small', { class: 'num' }, q)))),
@@ -721,10 +725,12 @@ function transportButton(m) {
     e.stopPropagation();
     app.state.modals++;
     setSpeed(0);
-    const body = h('div', {}, opts.map((t) => {
+    const body = h('div', {}, h('p', { class: 'dim' }, G.recentOrderLoadText(w, m)), opts.map((t) => {
       const d = G.transportDef(w, t);
-      return h('div', { class: 'contract' }, icon(`transport/${t}`, 'icon-lg'), h('div', { style: { flex: 1 } }, h('b', {}, d.name), h('div', { class: 'dim' }, `積載${d.cap}・速さ${d.speed}・維持費${d.upkeep}/日・${d.modes.map((x) => G.ROUTE_KINDS[x].name).join('/')}`)),
-        h('button', { class: 'btn primary small', onclick: () => { const r = app.run(() => G.buyTransport(w, m.id, t)); if (r.ok) { sfx.fanfare(); md.close(); } } }, `${d.cost - G.transportDef(w, m.transport).cost * 0.5}銀`));
+      const cost = G.transportCosts(w, m, t);
+      return h('div', { class: 'contract' }, icon(`transport/${t}`, 'icon-lg'), h('div', { style: { flex: 1 } }, h('b', {}, d.name), h('div', { class: 'dim' }, `積載${d.cap}・速さ${d.speed}・維持費${d.upkeep}/日・${d.modes.map((x) => G.ROUTE_KINDS[x].name).join('/')}`),
+        h('div', { class: 'dim' }, `維持費の差 ${cost.upkeepDiff > 0 ? '+' : ''}${cost.upkeepDiff}銀/日・購入直後の資産${fmt(cost.worthLoss)}銀減`)),
+        h('button', { class: 'btn primary small', onclick: () => { const r = app.run(() => G.buyTransport(w, m.id, t)); if (r.ok) { sfx.fanfare(); md.close(); } } }, `${cost.price}銀`));
     }), h('div', { class: 'faint' }, `今の${TRANSPORTS[m.transport].name}は半額で下取り。`), trial ? h('p', { class: 'muted' }, trial) : null);
     const md = modal(app, `${m.name}の輸送手段`, body);
   } }, '乗り物を替える');
@@ -797,15 +803,28 @@ function loop() {
       acc -= 1;
       const adv = G.advance(w, 1, { stopOn: new Set() });
       ticked = true;
-      const evs = flushEvents({ events: adv.events });
+      const evs = adv.events;
+      const wake = app.state.wake;
+      const waking = wake && w.day >= wake.day;
+      const skipping = app.state.skip;
+      let why;
+      if (waking) {
+        why = `${G.getMerchant(w, wake.mid)?.name || ''}の出発の日（${wake.day}日目）`;
+      } else if (skipping) {
+        const e = skipStop(w, evs);
+        const name = e && (SKIP_WHY[e.type] || SKIP_MARKET[e.type]);
+        if (e) why = name ? `${name}${e.merchant ? `（${G.getMerchant(w, e.merchant)?.name || ''}）` : e.city ? `（${w.cities[e.city]?.name || ''}）` : ''}` : e.text.slice(0, 40);
+        else if (w.day >= skipping.until) why = '';
+      }
+      if (why !== undefined) setSpeed(0);
+      flushEvents({ events: evs });
+      if (why !== undefined) showSkipResult(skipping, why);
       if (w.day % 10 === 0) app.save();
       if (evs.some((e) => e.type === 'victory' || e.type === 'defeat')) { finish(); break; }
       // 出発の画面で「その日まで進める」を押した日。同じ日に知らせの窓が開いていても、閉じてから出発の画面を開く（1日遅れた）
-      const wake = app.state.wake;
-      if (wake && w.day >= wake.day) {
+      if (waking) {
         app.state.wake = null;
         const m = G.getMerchant(w, wake.mid);
-        endSkip(`${m?.name || ''}の出発の日（${wake.day}日目）`);
         app.state.hold = true;
         const open = () => { if (app.world !== w) return; if (app.state.modals) return setTimeout(open, 200); app.state.hold = false; setSpeed(0); if (m && !m.travel) openDepart(wake.mid, wake.to); };
         setTimeout(open, 50);
@@ -813,11 +832,6 @@ function loop() {
       }
       // 予告などで止めたら、この描画のうちに残りの日を進めない（速いと数日進みすぎた）
       if (!app.state.speed) break;
-      if (app.state.skip) {
-        const e = skipStop(w, evs);
-        if (e) { endSkip(SKIP_WHY[e.type] ? `${SKIP_WHY[e.type]}${e.merchant ? `（${G.getMerchant(w, e.merchant)?.name || ''}）` : e.city ? `（${w.cities[e.city]?.name || ''}）` : ''}` : e.text.slice(0, 40)); break; }
-        if (w.day >= app.state.skip.until) { endSkip(''); break; }
-      }
       // 町で待っているだけの商人がいたら知らせる（行き先を選び損ねたまま35日が過ぎた。画面だけのテストの指摘）
       for (const m of w.player.merchants) {
         if (m.travel || (m.order && !m.order.paused) || w.player.buildings.some((b) => b.city === m.city)) { m.idleSince = null; continue; } // 工房の町で待つのは、手引きどおりのことがある

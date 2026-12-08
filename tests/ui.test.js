@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as G from '../src/core/index.js';
 import { modal, orderDialog, renderSide, settingsDialog } from '../src/ui/panels.js';
 import { openTrade } from '../src/ui/tradeDialog.js';
@@ -63,6 +64,7 @@ function browser(t, hash = '') {
   document.createElementNS = (_, tag) => new Element(tag);
   document.createTextNode = (text) => new Element('#text', text);
   document.querySelector = (selector) => document.body.querySelector(selector);
+  document.querySelectorAll = (selector) => document.body.querySelector(selector) ? [document.body.querySelector(selector)] : [];
   const ids = Object.fromEntries(['app', 'toasts', 'fx-layer'].map((id) => [id, new Element('div')]));
   document.body.append(...Object.values(ids));
   document.getElementById = (id) => ids[id];
@@ -303,6 +305,60 @@ test('s6の早送りは季節風が変わる日に止まり、停止理由を出
   assert.match(f.document.body.textContent, /180日目で止めた.*季節風の切り替わり/);
 });
 
+test('s8 seed 107の早送りは再開したら前の停止日を消し、隊商市の開閉と臨時便の切り替えで止まる', async (t) => {
+  const f = browser(t, '#play=s8&seed=107');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?skip-market');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  const tick = () => { now += 250; loop(); };
+  const x = w.shifts[0];
+  w.shifts = [];
+  w.day = 24;
+  w.events.push({ type: 'tierUp', city: x.low, tier: 2, text: '町になった' });
+  app.skip();
+  tick();
+  assert.equal(w.day, 25);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /25日目で止めた/);
+  app.skip();
+  tick();
+  tick();
+  assert.ok(w.day >= 30);
+  assert.doesNotMatch(f.document.body.textContent, /25日目で止めた/);
+
+  w.shifts = [x];
+  w.day = x.start - 1;
+  app.skip();
+  tick();
+  assert.equal(w.day, x.start);
+  assert.match(f.document.body.textContent, /日目で止めた.*隊商市の開幕/);
+  w.day = G.fairEnd(x) - 1;
+  app.skip();
+  tick();
+  assert.equal(w.day, G.fairEnd(x));
+  assert.match(f.document.body.textContent, /日目で止めた.*隊商市の閉幕/);
+
+  const m = w.player.merchants[0];
+  const edge = w.edges.find((e) => G.findPath(w, e.a, e.b, m.transport));
+  m.city = edge.a;
+  const stops = [{ city: edge.a }, { city: edge.b }];
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  const from = w.day + 1;
+  m.order.alts = [{ id: 1, from, until: from + 10, stops: structuredClone(stops) }];
+  m.order.paused = false;
+  m.order.holding = true;
+  app.skip();
+  tick();
+  assert.equal(w.day, from);
+  assert.match(f.document.body.textContent, /日目で止めた.*予約した臨時の便/);
+});
+
 test('s6の取引画面は閉市中に通常枠で売れる荷に警告を出さない', (t) => {
   const { document } = browser(t);
   const world = G.createWorld('s6', { seed: 99 });
@@ -313,12 +369,24 @@ test('s6の取引画面は閉市中に通常枠で売れる荷に警告を出さ
   const pop = city.pop;
   world.day = world.markets[0].start - 1;
   world.portRoom = 1;
-  Object.assign(m, { city: city.id, cargo: { spice: 1 } });
+  Object.assign(m, { city: city.id, cargo: { spice: 47 } });
   city.pop = 4000;
   const app = { world, sfx: { click() {} }, modalClosed() {} };
   const dialog = openTrade(app, m.id);
   const modal = () => document.querySelector('.trade-modal');
   assert.doesNotMatch(modal().textContent, /⚠ 香辛料:/);
+  const footer = () => modal().lastChild;
+  assert.equal(footer().tag, 'footer');
+  assert.match(modal().textContent, /ふつうの枠で15袋売れる見込み/);
+  const input = modal().querySelector('input[aria-label="香辛料の数量"]');
+  input.value = '-1';
+  input.dispatchEvent(new Event('change'));
+  assert.doesNotMatch(modal().textContent, /ふつうの枠で15袋売れる見込み/);
+  assert.equal(footer().tag, 'footer');
+  assert.ok(footer().find((e) => e.tag === 'button' && e.textContent === '取引を確定'));
+  const css = readFileSync(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.modal\.trade-modal \{ height: min\(720px, 100%\); \}/);
+  assert.match(css, /\.modal\.trade-modal footer \{ flex-shrink: 0; \}/);
   dialog.close();
   city.pop = pop;
   openTrade(app, m.id);
@@ -537,6 +605,19 @@ test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', asyn
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
   const first = w.markets[0], m = w.player.merchants[0];
+  app.render();
+  assert.doesNotMatch(document.body.textContent, /都市なら上限なし/);
+  assert.match(document.body.textContent, /都市なら全船で60袋まで/);
+  w.day = first.start - 16;
+  Object.assign(m, { city: 'koshou', transport: 'dhow', cargo: { spice: 48 } });
+  app.openDepart(m.id, 'byakudan');
+  assert.match(document.querySelector('.modal').textContent, /着く見込み \d+日目／市は \d+日目まで/);
+  assert.match(document.querySelector('.modal').textContent, /市で売れる見込み15袋.*持ち越し33袋/);
+  escape(document);
+  w.day = first.end - 1;
+  app.openDepart(m.id, 'byakudan');
+  assert.match(document.querySelector('.modal').textContent, /市は \d+日目まで.*間に合わない/);
+  escape(document);
   w.day = first.start;
   first.sold = 15;
   w.cities.byakudan.pop = 4000;
@@ -566,6 +647,7 @@ test('#trial=s5FirePassで定期便を見送りに切り替え、セーブして
     { city: 'saito', sell: [{ good: 'honey', min: 0, fire: true }] }, { city: 'ine' },
   ] }).ok);
   app.render();
+  assert.match(document.querySelector('.mcard').textContent, /一巡約\d+日.*会期中の寄港見込み/);
   const button = (label) => document.body.find((e) => e.tag === 'button' && e.textContent === label);
   const check = (checked) => {
     const input = document.querySelector('.modal').find((e) => e.tag === 'label' && e.textContent === '大祭前は見送る').firstChild;
@@ -613,12 +695,16 @@ test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造�
   assert.match(modal().textContent, /白糖2\+蜂蜜1→砂糖細工1/);
   button('決定', modal()).click();
   assert.equal(w.player.buildings[0].type, 'confectionery');
+  assert.match(document.body.textContent, /砂糖細工.*不足.*白糖2個.*蜂蜜1個.*1回あたりの見込み/);
   const port = w.cities.seikai;
   port.pop = 4000;
   Object.assign(m, { city: port.id, transport: 'dhow' });
+  m.order = { paused: true, stops: [], lastLoad: { day: 149, from: port.id, to: port.id, used: 40, cap: 90 } };
   app.render();
   button('乗り物を替える').click();
   assert.match(modal().textContent, /大型帆船.*維持費5\/日/);
+  assert.match(modal().textContent, /149日目.*積載40\/90/);
+  assert.match(modal().textContent, /維持費の差 \+2銀\/日.*資産900銀減/);
   button('1350銀', modal()).click();
   assert.equal(m.transport, 'carrack');
 });

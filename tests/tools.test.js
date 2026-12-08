@@ -29,6 +29,7 @@ test('CLIで試しを入れ、祭都の停泊地の fire:品@pass を設定と�
   await writeFile(save, G.serialize(w));
   assert.match(await cli('order', 'add', 'saito fire:honey@pass', 'post1', '--hold', '-m', '1'), /大祭の会期（10日）より長い/);
   assert.match(await cli('order', 'list'), /祭都\(saito\)（大祭前は見送る）/);
+  assert.match(await cli('order', 'list'), /一巡約\d+日.*会期中の寄港見込み 大祭の予告待ち/);
   assert.equal((await load()).player.merchants[0].order.stops[0].firePass, true);
   await cli('order', 'edit', '1', 'saito fire:honey', '-m', '1');
   assert.doesNotMatch(await cli('order', 'list'), /大祭前は見送る/);
@@ -268,6 +269,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.match(await cli('ships'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('order', 'list'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('transport', 'carrack', ...mid), /直近の便.*荷90個・積載90\/90/);
+    assert.match(await cli('transport', 'carrack', ...mid), /積載実績（直近1便、出発時）.*積載90\/90[\s\S]*維持費の差 \+4銀\/日・購入直後の資産1300銀減/);
     const enRoute = await load();
     for (const hold of [true, false]) {
       await put(enRoute);
@@ -280,6 +282,46 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
       assert.equal(arrived.cargo.rice || 0, hold ? 90 : 0);
       assert.equal(arrived.order.lastLoad.used, 90);
     }
+  });
+
+  await t.test('s8のCLIは菓子工房の不足・買える町・差益を出し、waitは隊商市の開閉を越える', async () => {
+    const w = setup('s8', { seed: 107, trial: 's8SugarArt2' });
+    const x = w.shifts[0];
+    w.day = x.start - 1;
+    const c = w.cities.post1;
+    c.pop = 4000;
+    w.player.silver = 20000;
+    assert.ok(G.expandMarket(w, c.id).ok);
+    assert.ok(G.buyTech(w, 'sugarcraft').ok);
+    assert.ok(G.build(w, c.id, 'confectionery').ok);
+    w.player.warehouses[c.id].stock.whitesugar = 1;
+    c.stock.honey = 2;
+    await put(w);
+    const info = await cli('workshops');
+    assert.match(info, /砂糖細工.*倉庫の不足 白糖1個.*蜂蜜1個（買える町 風見の辻.*1回あたりの見込み [+-]\d/);
+    assert.match(info, /香辛糖.*1回あたりの見込み/);
+    assert.match(info, /茶菓子.*1回あたりの見込み/);
+
+    const opened = await cli('wait', '2');
+    assert.match(opened, /隊商市が立った/);
+    assert.equal((await load()).day, x.start + 1);
+    w.day = G.fairEnd(x) - 1;
+    await put(w);
+    const closed = await cli('wait', '2');
+    assert.match(closed, /隊商市が閉じた/);
+    assert.equal((await load()).day, G.fairEnd(x) + 1);
+
+    const m = w.player.merchants[0];
+    const edge = w.edges.find((e) => G.findPath(w, e.a, e.b, m.transport));
+    m.city = edge.a;
+    const stops = [{ city: edge.a }, { city: edge.b }];
+    assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+    const from = w.day + 1;
+    assert.ok(G.setOrderAlt(w, m.id, { stops, from, until: from + 10 }).ok);
+    Object.assign(m.order, { holding: true, paused: false });
+    await put(w);
+    assert.match(await cli('wait', '2'), /予約どおり臨時の便.*切り替えた/);
+    assert.equal((await load()).day, from + 1);
   });
 
   await t.test('s3の未達成目標、工房のレシピ、荷台が埋まる設定の注意', async () => {

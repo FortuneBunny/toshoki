@@ -1090,7 +1090,11 @@ function run(world, cmd, pos, opts) {
       if (!t) throw new Error(`種類を指定: ${Object.keys(TRANSPORTS).join(', ')}（費用と買える町は shop）`);
       // 移動中の定期便の商人なら、予約しておいて、買える町に着いたときに買い替える
       const pm = pickMerchant(world, opts);
-      if (pos[1] !== 'confirm' && G.isShip(pm.transport)) out.push(lastOrderLoadText(world, pm));
+      if (pos[1] !== 'confirm') {
+        const cost = G.transportCosts(world, pm, pos[0]);
+        out.push(G.recentOrderLoadText(world, pm));
+        out.push(`維持費の差 ${cost.upkeepDiff > 0 ? '+' : ''}${cost.upkeepDiff}銀/日・購入直後の資産${cost.worthLoss}銀減`);
+      }
       if (pm.travel && pm.order) {
         if (pos[1] !== 'confirm') { out.push(`${pm.name}は定期便で移動中。予約すると、${t.name}を買える町に着いたときに買い替える（${t.cost}銀）。予約するには: transport ${pos[0]} confirm -m ${pm.id}`); break; }
         pm.pendingTransport = pos[0];
@@ -1172,6 +1176,8 @@ function run(world, cmd, pos, opts) {
           const days = Math.max(1, world.day - x.order.since);
           out.push(`#${x.id} ${x.name}: ${x.order.paused ? '（停止中）' : ''}${days}日で損益 ${Math.round(x.order.profit || 0)}銀（1日あたり ${fmt((x.order.profit || 0) / days)}）`);
           if (G.isShip(x.transport)) out.push(`    ${lastOrderLoadText(world, x)}`);
+          const fire = G.fireOrderOutlook(world, x);
+          if (fire) out.push(`    ${fire}`);
           for (const a of x.order.alts || []) out.push(`    臨時の便#${a.id} ${a.from}〜${a.until}日目${x.order.altOn === a.id ? '（今はこちらを回っている）' : ''}: ${a.stops.map((s) => world.cities[s.city].name).join(' → ')}（消すなら order alt clear ${a.id} -m ${x.id}）`);
           for (const w of G.orderShiftWarnings(world, x)) out.push(`    ${w.covered ? "✔" : "⚠"} ${w.text}`);
           for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
@@ -1382,6 +1388,7 @@ function run(world, cmd, pos, opts) {
         const wh = world.player.warehouses[b.city];
         out.push(`#${b.id} ${def.name}（${world.cities[b.city].name}）${b.active ? '稼働中' : '停止中'}  自動仕入れ${b.autoBuy ? `あり（手元の銀が${G.BALANCE.autoBuyReserve}を切ると止まる）` : 'なし'}  昨日 ${b.lastMade || 0}回  累計 ${Object.entries(b.made || {}).map(([g, n]) => `${GOODS[g].name}${n}`).join(' ') || 'なし'}`);
         out.push(`   レシピ（${b.recipe ? `「${b.recipe}」だけ` : '上から順に試す'}。1日${def.batches + (world.player.mods?.batchBonus || 0)}回。固定するには workshop ${b.id} recipe <名前>）: ${G.recipeList(world, b.type).map((r) => `「${r.name}」${G.recipeLine(r)}`).join(' / ')}`);
+        if (b.type === 'confectionery') for (const r of G.recipeList(world, b.type)) out.push(`   ${G.workshopRecipeText(world, b, r)}`);
         const why = b.active ? G.productionBlocker(world, b) : null;
         out.push(`   材料は倉庫から使い、足りなければ自動仕入れの設定に従って市場で買う（基準価格の${b.priceCap ?? 1.5}倍まで。変えるには workshop ${b.id} maxprice <倍率>）。できた品は倉庫に入る（load で積む）。`);
         if (b.active) out.push(why ? `   ⚠ 今の稼働条件: ${why}` : '   今の材料と銀で1回分を加工できる');

@@ -1,8 +1,8 @@
 // 工房: 倉庫の材料を加工する。足りない材料は、許可されていれば町の市場から買う。
 import { BUILDINGS } from '../data/buildings.js';
 import { GOODS } from '../data/goods.js';
-import { quote } from './market.js';
-import { cityTier } from './city.js';
+import { quote, cityWants } from './market.js';
+import { cityTier, sourceText } from './city.js';
 import { emit } from './events.js';
 import { recipeUsable, neededTech } from './techs.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -41,6 +41,26 @@ export function howToMake(world, good) {
   return out;
 }
 export const recipeLine = (r) => `${Object.entries(r.in).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}→${Object.entries(r.out).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}${r.lock ? `（要: ${r.lock}）` : ''}`;
+
+export function workshopRecipeText(world, b, r) {
+  const city = world.cities[b.city];
+  const stock = world.player.warehouses[b.city]?.stock || {};
+  const missing = Object.entries(r.in).flatMap(([g, n]) => {
+    const lack = n - Math.floor(stock[g] || 0);
+    if (lack <= 0) return [];
+    const shops = Object.values(world.cities).filter((c) =>
+      (c.id === city.id ? c.stock : world.player.knowledge[c.id]?.stock)?.[g] >= lack).slice(0, 3);
+    const where = shops.length ? `買える町 ${shops.map((c) => c.name).join('・')}（把握している在庫）`
+      : sourceText(world, g) || '仕入れ先の情報なし';
+    return [`${GOODS[g].name}${lack}個（${where}）`];
+  });
+  const output = Object.entries(r.out);
+  const revenue = output.reduce((sum, [g, n]) => sum + (cityWants(city, g) ? quote(world, city, g, -n) : 0), 0);
+  const inputs = Object.entries(r.in).reduce((sum, [g, n]) => sum + quote(world, city, g, n), 0);
+  const profit = revenue - inputs;
+  const unsold = output.filter(([g]) => !cityWants(city, g)).map(([g]) => GOODS[g].name);
+  return `${r.name} ${recipeLine(r)}。倉庫の不足 ${missing.join('・') || 'なし'}。1回あたりの見込み ${profit >= 0 ? '+' : ''}${profit.toFixed(1)}銀（この町の相場、維持費別${unsold.length ? `、${unsold.join('・')}はこの町で買取なし` : ''}）`;
+}
 
 function usableRecipes(world, b) {
   return recipesFor(world, b.type).filter((r) => (r.minTier ?? 0) <= cityTier(world.cities[b.city]) &&

@@ -115,6 +115,15 @@ export function dismissMerchant(world, mid) {
   return { ok: true, gain: Math.round(gain) };
 }
 
+export function transportCosts(world, m, type) {
+  const before = transportDef(world, m.transport);
+  const after = transportDef(world, type);
+  const refund = before.cost * 0.5;
+  const price = after.cost - refund;
+  return { refund, price, worthLoss: price - (after.cost - before.cost) * 0.5,
+    upkeepDiff: (after.upkeep - before.upkeep) * (world.player.mods?.upkeep ?? 1) };
+}
+
 export function buyTransport(world, mid, type) {
   const [m, err] = idle(world, mid);
   if (err) return err;
@@ -128,8 +137,7 @@ export function buyTransport(world, mid, type) {
   if (!canDepart(world, m.city, type)) {
     return fail(`${city.name}からは${t.name}で通れる道がない（${t.modes.map((x) => ROUTE_KINDS[x].name).join('・')}が必要）`);
   }
-  const refund = transportDef(world, m.transport).cost * 0.5;
-  const price = t.cost - refund;
+  const { price } = transportCosts(world, m, type);
   if (world.player.silver < price) return fail(`銀が足りない（${Math.ceil(price)}必要）`);
   world.player.silver -= price;
   m.transport = type;
