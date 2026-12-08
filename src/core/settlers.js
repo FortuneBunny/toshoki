@@ -16,11 +16,14 @@ export function settlersAllowed(world) {
   return !!world.scenario.branches && postsAllowed(world) > 0;
 }
 
+export const settlerBaseCost = (world) => world.scenarioId === 's8' && world.trials?.includes('s8Sinks') ? B.trials.s8Sinks.settlerCost : B.settlerCost;
+export const settlerGroup = (world) => world.scenarioId === 's8' && world.trials?.includes('s8Sinks') ? B.trials.s8Sinks.settlerGroup : B.settlerGroup;
+
 // その交易所に次の一団を送る費用（交易所ごとに 6000 → 9000 → 12000）。運んでいる途中の団も数える
 // （住みついた数だけ見ていたので、同時に送ると全部6000銀になった。13回目の Opus・Sol の指摘）
 export function settlerCost(world, postId) {
   const n = (world.cities[postId]?.settlerGroups || 0) + pendingTo(world, postId);
-  return Math.round((B.settlerCost + B.settlerCostStep * n) * (world.player.mods?.buildCost ?? 1));
+  return Math.round((settlerBaseCost(world) + B.settlerCostStep * n) * (world.player.mods?.buildCost ?? 1));
 }
 
 // 食卓のならし（交易所ごとに毎日）。受け入れは、その日の食卓ではなく、ここ10日ほどの食卓で見る
@@ -38,7 +41,7 @@ export function trackPosts(world) {
 
 // 移っても住みつけるか（理由を返す。住みつけるなら null）。
 // ここ10日ほどの食卓に食べ物が3種類あり、糖度が足りていること（増えた人で食べ物を分けるので、ぎりぎりで送ると糖度が下がって伸び悩む）
-export function settleCheck(world, postId, n = B.settlerGroup) {
+export function settleCheck(world, postId, n = settlerGroup(world)) {
   const c = world.cities[postId];
   const tier = cityTier(c);
   // 開いた直後は、配られた在庫で食卓がそろって見えるので受け入れない（13回目の Opus の指摘）
@@ -61,10 +64,11 @@ export function settleCheck(world, postId, n = B.settlerGroup) {
 export function settlerSourceCheck(world, from) {
   if (from.founded) return '開拓団は交易所からは出せない';
   if (cityTier(from) < B.settlerMinTier) return `開拓団を出せるのは「${B.tierNames[B.settlerMinTier]}」以上の町`;
+  const n = settlerGroup(world);
   for (const g of world.scenario.goals || []) {
     if (g.city !== from.id) continue;
     const need = g.type === 'cityPop' ? g.pop : g.type === 'cityTier' ? B.tierPops[g.tier] : 0;
-    if (need && from.pop - B.settlerGroup < need) return `${from.name}は目標の町。人口が${need + B.settlerGroup}を超えるまでは開拓団を出さない（目標を割るため）`;
+    if (need && from.pop - n < need) return `${from.name}は目標の町。人口が${need + n}を超えるまでは開拓団を出さない（目標を割るため）`;
   }
   return null;
 }
@@ -99,7 +103,7 @@ export function sendSettlers(world, mid, postId) {
   if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
   world.player.silver -= cost;
   const from = world.cities[m.city];
-  const n = B.settlerGroup;
+  const n = settlerGroup(world);
   from.pop -= n;
   m.settlers = { n, from: from.id, to: postId, day: world.day };
   world.stats.spentSettlers = (world.stats.spentSettlers || 0) + cost;

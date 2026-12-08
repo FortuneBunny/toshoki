@@ -152,6 +152,18 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('found', at, 'confirm'), price);
   assert.match(await cli('expand'), price);
   assert.match(await cli('expand', 'confirm'), price);
+
+  pioneer.trials = ['kaitakuUpkeep'];
+  await writeFile(target, G.serialize(pioneer));
+  assert.match(await cli('found', at), /維持費が毎日2銀/);
+  assert.match(await cli('expand'), /格上げ後も毎日2銀/);
+  assert.match(await cli('status'), /毎日の出費.*交易所の維持費 2銀/);
+  assert.match(await cli('new', 's7', '--trial', 'earlyFairs', '--trial', 'licenseFee'), /隊商市は、予告がふだんより8日早く/);
+  const trial = G.deserialize(await readFile(target, 'utf8'));
+  assert.deepEqual(trial.trials, ['earlyFairs', 'licenseFee']);
+  assert.match(await cli('help', 'rules'), /【試しの決まり】[\s\S]*自分で買う値の1\.2倍/);
+  assert.match(await cli('techs'), /自分で買う値の1\.2倍/);
+  assert.doesNotMatch((await run(process.execPath, ['cli/toshoki.js', 'help', 'rules'])).stdout, /【試しの決まり】/);
 });
 
 test('CLIの町と定期便と見積もりは火付け役の量を使う', async (t) => {

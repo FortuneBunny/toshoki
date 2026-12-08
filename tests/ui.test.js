@@ -363,8 +363,8 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
   assert.ok(!early.classes.has('sel'));
 });
 
-test('開拓魂の開設と格上げはボタンと確かめの窓で元の費用も出す', async (t) => {
-  const { document } = browser(t, '#play=s2&seed=1');
+test('開拓魂の開設と格上げに元の費用と試しの維持費を出す', async (t) => {
+  const { document } = browser(t, '#play=s2&seed=1&trial=kaitakuUpkeep');
   localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['kaitaku'] }));
   await import('../src/ui/app.js?heirloom-cost');
   const app = window.__toshoki;
@@ -379,18 +379,37 @@ test('開拓魂の開設と格上げはボタンと確かめの窓で元の費�
   const id = w.player.merchants[0].city;
   app.state.selCity = id;
   app.render();
+  assert.match(document.querySelector('.daily-cost').title, /交易所の維持費 2銀／日/);
   const opening = document.querySelector('.topbar').find((e) => e.tag === 'button' && e.textContent.includes('開設'));
   assert.ok(opening.textContent.includes(postCostText(w)));
   assert.match(postCostText(w), /開拓魂で半額・もとは/);
   opening.click();
   app.foundAt(second.x, second.y);
   assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w)));
+  assert.match(document.querySelector('.modal').textContent, /維持費が毎日2銀/);
   escape(document);
   const upgrade = document.body.find((e) => e.tag === 'button' && e.textContent.includes('に格上げ'));
   assert.ok(upgrade.textContent.includes(postCostText(w, id)));
   assert.match(postCostText(w, id), /開拓魂で半額・もとは/);
   upgrade.click();
   assert.ok(document.querySelector('.modal').textContent.includes(postCostText(w, id)));
+  assert.match(document.querySelector('.modal').textContent, /格上げ後も毎日2銀/);
+});
+
+test('URL で入れた試しの決まりを技術の窓と手引きに出し、セーブに残す', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=42&trial=s8Sinks,licenseFee&open=tech');
+  await import('../src/ui/app.js?trial-rules');
+  const app = window.__toshoki;
+  assert.deepEqual(app.world.trials, ['s8Sinks', 'licenseFee']);
+  const tech = document.querySelector('.modal').textContent;
+  assert.match(tech, /大型帆船の造船術.*150日目から/);
+  assert.match(tech, /自分で買う値の1\.2倍/);
+  escape(document);
+  document.body.find((e) => e.tag === 'button' && e.textContent === '遊び方').click();
+  assert.match(document.querySelector('.modal').textContent, /開拓団は1団200人、1団目の基本費用は3000銀/);
+  app.save();
+  app.loadSave();
+  assert.deepEqual(app.world.trials, ['s8Sinks', 'licenseFee']);
 });
 
 test('砂の海の候補と格上げの確かめに、届く集落と増えるものが出る', async (t) => {

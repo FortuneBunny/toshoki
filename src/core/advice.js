@@ -2,7 +2,7 @@
 import { GOODS, PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { quote, cityWants } from './market.js';
-import { settlersAllowed, settlerCost, settleCheck, settlerSourceCheck } from './settlers.js';
+import { settlersAllowed, settlerCost, settlerGroup, settleCheck, settlerSourceCheck } from './settlers.js';
 import { routeInfo, merchantCap, hireCost, branchesAllowed, branchCost, branchCheck, donateCost, hasPresence } from './actions.js';
 import { dailyCost } from './world.js';
 import { glucoseNeed, cityTier, dailyDemand, rushSweetPlan, growthPlanText, rushLineOf, rushRipe, igniteNeed } from './city.js';
@@ -190,7 +190,7 @@ export function silverAdvice(world) {
     const cost = settlerCost(world, bigPost.id);
     const src = Object.values(world.cities).filter((x) => !x.founded && cityTier(x) >= B.settlerMinTier && !settlerSourceCheck(world, x)).sort((a, b) => b.pop - a.pop).slice(0, 3).map((x) => x.name);
     const why = settleCheck(world, bigPost.id);
-    if (src.length && spare >= cost) out.push({ kind: 'settlers', text: `${name(bigPost.id)}へ開拓団（${cost}銀、${B.settlerGroup}人。${src.join('・')}から）を送れる。${why ? `受け入れの準備がまだ: ${why}` : '今なら住みつける'}` });
+    if (src.length && spare >= cost) out.push({ kind: 'settlers', text: `${name(bigPost.id)}へ開拓団（${cost}銀、${settlerGroup(world)}人。${src.join('・')}から）を送れる。${why ? `受け入れの準備がまだ: ${why}` : '今なら住みつける'}` });
   }
   if (goal) {
     const c = world.cities[goal.city];

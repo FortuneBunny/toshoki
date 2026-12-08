@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
 import { portMarketSale } from '../src/core/markets.js';
-import { RULES } from '../src/data/help.js';
+import { rulesText, trialRuleLines, trialRuleText } from '../src/data/help.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { postUpgradeText } from '../src/ui/postUpgradeText.js';
 
@@ -72,6 +72,7 @@ function parseArgs(argv) {
     else if (a === '--hold') opts.hold = true;
     else if (a === '--fire') opts.fire = true;
     else if (a === '--cleared') (opts.cleared ??= []).push(argv[++i]);
+    else if (a === '--trial') (opts.trials ??= []).push(argv[++i] ?? '');
     else if (a.startsWith('--')) opts[a.slice(2)] = argv[++i];
     else if (a === '-m') opts.merchant = argv[++i];
     else pos.push(a);
@@ -213,6 +214,7 @@ function statusText(world, opts = {}) {
   const out = [];
   out.push(`■ ${world.scenario.no}. ${world.scenario.title}   ${G.dateString(world.day)}（${world.day}日目 / 期限 ${world.scenario.deadline}日）`);
   if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom)}`);
+  for (const line of trialRuleLines(world)) out.push(`試しの決まり: ${line}`);
   out.push(`銀 ${Math.floor(pl.silver)}   資産 ${Math.floor(G.netWorth(world))}（銀＋積荷と倉庫の品はその町で売った値の8割（積荷は移動中なら行き先）＋輸送手段・工房・商館×半額。区画の施設・道・交易所・技術・寄進は入らない）   評判 Lv${pl.repLevel}（${pl.rep}）   連続黒字 ${pl.streak}`);
   if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${180 - (world.day % 180)}日。夏は東へ、冬は西へ追い風）`);
   const sc = world.scenario;
@@ -244,7 +246,8 @@ function statusText(world, opts = {}) {
   if (skipped.length) out.push(`⚠ 定期便が買値の上限で仕入れを見送っている（直近: ${skipped[skipped.length - 1].text}）。上げるなら order edit`);
   // 毎日の出費と、今の銀で何日もつか
   const daily = G.dailyCost(world, { guards: true });
-  if (daily > 0) out.push(`毎日の出費 ${fmt(daily, 1)}銀（給金・維持費・工房・護衛代。工房の材料費は別）${pl.silver < daily * 20 ? `  ⚠ 売らずにいると約${Math.max(0, Math.floor(pl.silver / daily))}日で銀が尽きる` : ''}`);
+  const postFee = G.postUpkeep(world) * G.postsFounded(world);
+  if (daily > 0) out.push(`毎日の出費 ${fmt(daily, 1)}銀（給金・維持費・工房・護衛代${postFee ? `。交易所の維持費 ${postFee}銀（開拓魂）` : ''}。工房の材料費は別）${pl.silver < daily * 20 ? `  ⚠ 売らずにいると約${Math.max(0, Math.floor(pl.silver / daily))}日で銀が尽きる` : ''}`);
   // 工房の自動仕入れが止まりそうなら、先に知らせる
   const ab = pl.buildings.filter((b) => b.active && b.autoBuy);
   if (ab.length && pl.silver < G.BALANCE.autoBuyReserve * 2) out.push(`⚠ 手元の銀 ${Math.floor(pl.silver)}。${G.BALANCE.autoBuyReserve}銀を切ると工房の自動仕入れが止まる（倉庫の製品を売って銀に戻そう）`);
@@ -578,6 +581,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
 
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
+    --trial 名前   試しの決まりを入れる（${Object.keys(G.BALANCE.trials).join(' / ')}。複数はカンマ区切り）
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -630,7 +634,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
   expand [confirm]                     市場の圏を1マス広げる（置ける場所が増える）。自分の交易所では格上げ（交易所→市場→大市場）
   civic <種類> [座標] [confirm]        需要施設を建てる（teahouse 茶館 / temple 寺院 / academy 学問所 / palace 宮殿）
   branch [confirm]                     今いる町に商館を開く（雇える商人 +1、その町の倉庫と相場。2つ目からは倍々に高い）
-  settle <交易所> [-m 番号] [confirm]  町以上の町から開拓団（60人）を連れ出し、travel で自分の交易所へ運ぶ
+  settle <交易所> [-m 番号] [confirm]  町以上の町から開拓団を連れ出し、travel で自分の交易所へ運ぶ
   donate [confirm]                     今いる町に寄進する（費用は人口に比例。90日間、成長が早まる）
   order add "<町> sell:品@最低値 keep:品*残す数 buy:品*数@上限値 unload:品 load:品" "<町> ..." [--guards n]
                                        定期便を設定（停泊地を2つ以上）。例:
@@ -686,8 +690,10 @@ function run(world, cmd, pos, opts) {
     case 'status': out.push(statusText(world, opts)); break;
     case 'shifts': {
       const list = G.knownShifts(world);
+      const early = trialRuleText(world, 'earlyFairs');
+      if (early) out.push(early);
       if (G.fairRound(world)) out.push(`🎪${G.fairRound(world).text}`);
-      if (!list.length) { out.push(world.scenario.shifts ? `今、予告された売り場の交代はない（予告は${world.scenario.shifts.travelLead ? `、市が始まる日より、${world.cities[world.scenario.shifts.travelLead].name}からラクダで市まで行く日数＋4日だけ前` : `始まる約${world.scenario.shifts.lead}日前`}に出る）` : 'このシナリオには、予告された売り場の交代はない'); break; }
+      if (!list.length) { out.push(world.scenario.shifts ? `今、予告された売り場の交代はない（予告は${early ? 'ふだんは' : ''}${world.scenario.shifts.travelLead ? `、市が始まる日より、${world.cities[world.scenario.shifts.travelLead].name}からラクダで市まで行く日数＋4日だけ前` : `始まる約${world.scenario.shifts.lead}日前`}に出る）` : 'このシナリオには、予告された売り場の交代はない'); break; }
       for (const x of list) {
         if (G.fairClosed(world, x)) { out.push(`#${x.id}: ${world.cities[x.low].name}(${x.low})で${GOODS[x.good].name}が安い ${G.lowStateText(world, x)} / ${world.cities[x.fair].name}(${x.fair})の隊商市は${G.fairStateText(world, x)}`); continue; }
         out.push(`#${x.id}: ${world.cities[x.low].name}(${x.low})で${GOODS[x.good].name}が安い ${G.lowStateText(world, x)} / ${world.cities[x.fair].name}(${x.fair})に隊商市 ${G.fairStateText(world, x)}（${GOODS[x.good].name}を高く買う。毎日約${world.scenario.shifts.fair.demand}個ずつ売れていき、まとめて売ると値が下がる${x.want ? `。${G.fairWantText(x)}` : ''}）。${G.fairPriceText(world, x)}${G.caravanText(world, x) ? ` ${G.caravanText(world, x)}` : ''}`);
@@ -789,12 +795,14 @@ function run(world, cmd, pos, opts) {
         out.push(`  ${t.id}（${t.name}）: ${t.text}  — ${st}`);
       }
       if (world.rivals.length) out.push('ライバルも技術を狙っている。先に買えば独占でき、ライバルが使うと使用料が入る');
+      const license = trialRuleText(world, 'licenseFee');
+      if (license) out.push(license);
       break;
     }
     case 'tech': {
       const t = G.techList(world).find((x) => x.id === pos[0]);
       if (!t) throw new Error('tech <id> [confirm]（一覧は techs）');
-      if (pos[1] !== 'confirm') { out.push(`${t.name}: ${t.price}銀。${t.text}。確定するには: tech ${t.id} confirm`); break; }
+      if (pos[1] !== 'confirm') { out.push(`${t.name}: ${t.price}銀。${t.text}。${t.owner === 'rival' ? trialRuleText(world, 'licenseFee') : ''}確定するには: tech ${t.id} confirm`); break; }
       out.push(`買った（${after(G.buyTech(world, t.id)).cost}銀）`);
       break;
     }
@@ -819,12 +827,14 @@ function run(world, cmd, pos, opts) {
       const [x, y] = pos[0].split(',').map(Number);
       if (pos[1] !== 'confirm') {
         const why = G.siteCheck(world, x, y);
+        const upkeep = G.postUpkeep(world);
+        const fee = upkeep ? `開拓魂の維持費が毎日${upkeep}銀かかる。` : '';
         if (!why && world.scenario.pioneer) {
           const pv = G.sitePreview(world, x, y);
-          out.push(`${x},${y} に交易所を開く: ${postCostText(world)}。圏に入る集落: ${pv.hamlets.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `。古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}。人口${pv.pop}人から始まる。確定するには: found ${pos[0]} confirm`);
+          out.push(`${x},${y} に交易所を開く: ${postCostText(world)}。圏に入る集落: ${pv.hamlets.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `。古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}。人口${pv.pop}人から始まる。${fee}確定するには: found ${pos[0]} confirm`);
           break;
         }
-        out.push(why ? `✖ ${why}` : `${x},${y} に交易所を開く: ${postCostText(world)}。採れそうな品: ${G.siteGoods(world, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。確定するには: found ${pos[0]} confirm`);
+        out.push(why ? `✖ ${why}` : `${x},${y} に交易所を開く: ${postCostText(world)}。採れそうな品: ${G.siteGoods(world, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。${fee}確定するには: found ${pos[0]} confirm`);
         break;
       }
       const costText = postCostText(world);
@@ -1175,7 +1185,7 @@ function run(world, cmd, pos, opts) {
       for (const b of bs) out.push(`  ${BUILDINGS[b].name}(${b}): ${G.buildCost(world, b)}銀  維持費${BUILDINGS[b].upkeep}/日  1日${BUILDINGS[b].batches}回  ${G.recipeList(world, b).map((r) => G.recipeLine(r)).join(' / ')}${G.neededTech(world, 'buildings', b) ? `  ✖ 要: 技術「${G.neededTech(world, 'buildings', b)}」` : ''}`);
       out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? `小道を街道にする。距離×${BUILDINGS.road.costPerLength}銀` : 'このシナリオではできない'}`);
       out.push(`商館（branch confirm [--at 町]）: ${G.branchesAllowed(world) ? `次は ${G.branchCost(world)}銀（2つ目からは倍々）＋維持費${G.BALANCE.branchUpkeep}/日。「${G.BALANCE.tierNames[G.BALANCE.branchMinTier]}」以上の町に1つずつ。雇える商人 +1、その町の倉庫が使え、相場がいつでも分かる。今あるもの: ${(pl.branches || []).map((id) => world.cities[id].name).join('・') || 'なし'}` : 'このシナリオでは建てられない'}`);
-      if (G.settlersAllowed(world)) out.push(`開拓団（settle <交易所> confirm [-m 番号]）: 「${G.BALANCE.tierNames[G.BALANCE.settlerMinTier]}」以上の町から${G.BALANCE.settlerGroup}人を交易所へ運ぶ。1団目 ${G.BALANCE.settlerCost}銀、交易所ごとに${G.BALANCE.settlerCostStep}ずつ高くなり${G.BALANCE.settlerMax}団まで。受け入れる交易所に、家の空き地と、食べ物3種類が届いて糖度${G.BALANCE.settlerGlucose}以上の食卓が要る${Object.values(world.cities).filter((c) => c.founded).map((c) => `
+      if (G.settlersAllowed(world)) out.push(`開拓団（settle <交易所> confirm [-m 番号]）: 「${G.BALANCE.tierNames[G.BALANCE.settlerMinTier]}」以上の町から${G.settlerGroup(world)}人を交易所へ運ぶ。1団目 ${G.settlerBaseCost(world)}銀、交易所ごとに${G.BALANCE.settlerCostStep}ずつ高くなり${G.BALANCE.settlerMax}団まで。受け入れる交易所に、家の空き地と、食べ物3種類が届いて糖度${G.BALANCE.settlerGlucose}以上の食卓が要る${Object.values(world.cities).filter((c) => c.founded).map((c) => `
   ${c.name}(${c.id}): 住みついた${c.settlerGroups || 0}団${world.player.merchants.filter((m) => m.settlers?.to === c.id).length ? `・運んでいる途中${world.player.merchants.filter((m) => m.settlers?.to === c.id).length}団` : ''} 次 ${G.settlerCost(world, c.id)}銀  ${G.settleCheck(world, c.id) ? `✖ ${G.settleCheck(world, c.id)}` : '○ 今なら住みつける'}`).join('')}`);
       out.push(`護衛: 1人1日${G.BALANCE.guardWage}銀（travel <町> --guards n）`);
       break;
@@ -1260,7 +1270,7 @@ function run(world, cmd, pos, opts) {
       const warn = G.spendWarning(world, cost);
       const ready = G.settleCheck(world, to);
       if (pos[1] !== 'confirm') { out.push(`${warn ? `⚠ ${warn}
-` : ''}${m.name}が${world.cities[m.city].name}から${G.BALANCE.settlerGroup}人の開拓団を連れ出し、${world.cities[to].name}へ運ぶ: ${cost}銀（人は今の町から減る。荷車の${Math.round(G.BALANCE.settlerLoad * 100)}%を使う）。着いた交易所に、家を建てる空き地があり、食卓に食べ物が3種類届いて糖度が${G.BALANCE.settlerGlucose}以上なら住みつく。そろわなければ${G.BALANCE.settlerWait}日待って散る（連れ出してから${G.BALANCE.settlerCarry}日でも散る）。
+` : ''}${m.name}が${world.cities[m.city].name}から${G.settlerGroup(world)}人の開拓団を連れ出し、${world.cities[to].name}へ運ぶ: ${cost}銀（人は今の町から減る。荷車の${Math.round(G.BALANCE.settlerLoad * 100)}%を使う）。着いた交易所に、家を建てる空き地があり、食卓に食べ物が3種類届いて糖度が${G.BALANCE.settlerGlucose}以上なら住みつく。そろわなければ${G.BALANCE.settlerWait}日待って散る（連れ出してから${G.BALANCE.settlerCarry}日でも散る）。
 今の${world.cities[to].name}: ${ready ? `✖ ${ready}` : '○ 住みつける'}
 確定するには: settle ${pos[0]} confirm（そのあと travel ${to}）`); break; }
       out.push(`開拓団を連れ出した（${after(G.sendSettlers(world, m.id, to)).cost}銀）。travel ${to} で連れていく`);
@@ -1318,11 +1328,13 @@ function main(argv) {
   const [cmd = 'help', ...rest] = pos;
   const log = (entry) => { if (opts.save) appendFileSync(`${opts.save}.log.jsonl`, JSON.stringify(entry) + '\n'); };
   try {
-    if (cmd === 'help') return print(rest[0] === 'rules' ? RULES : HELP, opts);
+    if (cmd === 'help') return print(rest[0] === 'rules' ? rulesText(opts.save ? load(opts.save) : null) : HELP, opts);
     if ((cmd === 'heirlooms' || cmd === 'inherit') && !opts.save) return print(`${heirloomRule}\n${heirloomList()}`, opts);
     if (cmd === 'scenarios') return print([...SCENARIO_ORDER.map((id) => `${id}: ${SCENARIOS[id].no}. ${SCENARIOS[id].title}（期限 ${SCENARIOS[id].deadline}日）`), 'free: フリープレイ（--seed ごとに地図が変わる）'].join('\n'), opts);
     if (cmd === 'new') {
-      const sc = opts.scenario || 's1';
+      const sc = opts.scenario || rest[0] || 's1';
+      const trial = (opts.trials || []).join(',');
+      if (opts.trials && trial.split(',').some((id) => !Object.hasOwn(G.BALANCE.trials, id))) throw new Error(`試しの決まりは ${Object.keys(G.BALANCE.trials).join(' / ')} から指定する`);
       let hk = opts.heirloom || (opts.heirlooms || '').split(',').filter(Boolean)[0] || null;
       // 家訓は日本語の名前でもよい
       if (hk && !Object.hasOwn(HEIRLOOMS, hk)) { const found = Object.entries(HEIRLOOMS).find(([, v]) => v.name === hk); if (found) hk = found[0]; }
@@ -1342,7 +1354,7 @@ function main(argv) {
         if (sc !== 'free' && !cleared[sc]) throw new Error('家訓は達成済みのシナリオかフリープレイだけ（--cleared <達成したセーブ>）');
         if (!G.selectableHeirlooms(sc, { cleared, unlocked }).includes(hk)) throw new Error('この家訓はまだ解放されていない（--cleared <解放したシナリオの達成セーブ>）');
       }
-      const world = G.createWorld(sc, { seed: opts.seed || 1, heirloom: hk });
+      const world = G.createWorld(sc, { seed: opts.seed || 1, heirloom: hk, trial });
       const ev = G.drainEvents(world);
       writeFileSync(opts.save, G.serialize(world));
       log({ t: Date.now(), cmd: 'new', args: rest, scenario: sc, seed: opts.seed || 1, heirloom: hk });

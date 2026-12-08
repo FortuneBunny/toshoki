@@ -29,7 +29,7 @@ import { trySettle, trackPosts } from './settlers.js';
 import { PRODUCERS } from '../data/district.js';
 import { BUILDINGS } from '../data/buildings.js';
 import { initPioneer, placeHamletTiles, absorbDaily, assignRivalFamilies } from './pioneer.js';
-import { addMerchantRef } from './posts.js';
+import { addMerchantRef, postUpkeep, postsFounded } from './posts.js';
 import { rivalFound } from './rival.js';
 import { popTrack } from './advice.js';
 
@@ -66,15 +66,17 @@ export function savedAsV3(data) {
   return data.scenarioId === 'free' ? data.freeVersion !== 4 : data.scenVersion !== 5;
 }
 
-export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false } = {}) {
+export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false, trial = '' } = {}) {
   // 家訓は1つだけ（古い呼び出しの heirlooms 配列は先頭だけ使う）
   const key = heirloom || heirlooms[0] || null;
   const chosen = Object.hasOwn(HEIRLOOMS, key) ? HEIRLOOMS[key] : null;
   const sc = resolveScenario(scenarioId, seed, { v3 });
   if (!sc) throw new Error(`不明なシナリオ: ${scenarioId}`);
+  const trials = [...new Set(trial.split(',').filter((id) => Object.hasOwn(B.trials, id)))];
   const world = {
     version: SAVE_VERSION,
     scenarioId,
+    ...(trials.length ? { trials } : {}),
     seed: String(seed),
     rngState: hashSeed(`${scenarioId}:${seed}`),
     day: 0,
@@ -264,6 +266,8 @@ export function dailyCost(world, { guards = false } = {}) {
   // 自分が置いた生産施設の維持費
   for (const c of Object.values(world.cities)) for (const b of c.district?.buildings || []) if (b.placed && PRODUCERS[b.type]) cost += B.producerUpkeep;
   cost += (pl.branches?.length || 0) * B.branchUpkeep;
+  const postFee = postUpkeep(world);
+  if (postFee) cost += postFee * postsFounded(world);
   return cost * (pl.mods?.upkeep ?? 1) + (pl.mods?.dailyFee || 0);
 }
 

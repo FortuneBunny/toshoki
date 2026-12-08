@@ -69,6 +69,7 @@ export function deserialize(json) {
   if (!record(data) || !Number.isInteger(data.version)) throw new Error('セーブデータに版の情報がない');
   if (data.version !== 1 && data.version !== SAVE_VERSION) throw new Error(`セーブデータの版が違う（${data.version}）`);
   const badShape = () => new Error('セーブデータに町や商人などの情報が足りないか、形が違う');
+  if (data.trials !== undefined && (!Array.isArray(data.trials) || !data.trials.every((id) => typeof id === 'string'))) throw badShape();
   if (typeof data.scenarioId !== 'string' || !['string', 'number'].includes(typeof data.seed) || !Number.isFinite(data.day) ||
       !record(data.cities) || !Array.isArray(data.edges) || !record(data.player) || !record(data.stats) ||
       !Number.isFinite(data.player.silver) || !Array.isArray(data.player.merchants) || !Array.isArray(data.player.buildings) ||

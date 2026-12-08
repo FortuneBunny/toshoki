@@ -32,6 +32,8 @@ export function postsFounded(world) {
   return Object.values(world.cities).filter((c) => c.founded).length;
 }
 
+export const postUpkeep = (world) => world.player.heirloom === 'kaitaku' && world.trials?.includes('kaitakuUpkeep') ? B.trials.kaitakuUpkeep : 0;
+
 // その場所に開けるか（開けないなら理由）
 export function siteCheck(world, x, y) {
   const grid = world.grid;

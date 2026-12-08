@@ -80,6 +80,13 @@ export const BALANCE = {
   branchCost: 3000,           // 商館の費用（2つ目からは倍々: 3000, 6000, 12000…）
   branchUpkeep: 5,            // 商館1つの1日の維持費
   branchMinTier: 2,           // 商館を建てられる町の段階（町以上）
+  // 選んだセーブだけで使う試しの値
+  trials: {
+    kaitakuUpkeep: 2,
+    earlyFairs: 8,
+    s8Sinks: { settlerCost: 3000, settlerGroup: 200, carrackFrom: 150 },
+    licenseFee: 1.2,
+  },
   // 開拓団（大きな町から交易所へ人を移す。src/core/settlers.js）
   settlerGroup: 60,           // 1団の人数
   settlerCost: 6000,          // 1団目の費用。交易所ごとに settlerCostStep ずつ高くなる

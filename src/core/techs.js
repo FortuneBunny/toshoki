@@ -2,6 +2,9 @@
 import { TECHS, LICENSE_RATE } from '../data/techs.js';
 import { emit } from './events.js';
 import { GOODS } from '../data/goods.js';
+import { BALANCE as B } from '../data/balance.js';
+
+const playerLicensePrice = (world, cost) => Math.round(cost * (world.trials?.includes('licenseFee') ? B.trials.licenseFee : LICENSE_RATE));
 
 // ---------- 技術で開く品と作り方（版4 H3） ----------
 // シナリオにある技術のうち、kind（goods・recipes・buildings・producers）に name を含むもの
@@ -34,8 +37,9 @@ export function techList(world) {
   return Object.entries(defs).map(([id, d]) => {
     const t = TECHS[id];
     const owner = world.techs?.[id] || null; // 'player' | 'rival' | 'licensed'
-    const price = owner === 'rival' ? Math.round(t.cost * LICENSE_RATE) : t.cost;
-    return { id, ...t, from: d.from || 0, available: world.day >= (d.from || 0), owner, price };
+    const price = owner === 'rival' ? playerLicensePrice(world, t.cost) : t.cost;
+    const from = id === 'carrack' && world.scenarioId === 's8' && world.trials?.includes('s8Sinks') ? B.trials.s8Sinks.carrackFrom : d.from || 0;
+    return { id, ...t, from, available: world.day >= from, owner, price };
   });
 }
 
@@ -103,7 +107,7 @@ export function rivalTechs(world) {
       }
     } else {
       world.techs[t.id] = 'rival';
-      emit(world, { type: 'tech', bad: true, text: `${name}が${t.name}を独占した！使うには使用料（${Math.round(t.cost * LICENSE_RATE)}銀）がかかる` });
+      emit(world, { type: 'tech', bad: true, text: `${name}が${t.name}を独占した！使うには使用料（${playerLicensePrice(world, t.cost)}銀）がかかる` });
     }
     applyTech(world, t.id, 'rival');
   }

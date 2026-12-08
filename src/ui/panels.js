@@ -2,7 +2,7 @@
 import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
-import { RULES } from '../data/help.js';
+import { rulesText, trialRuleText } from '../data/help.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
 import { postUpgradeText } from './postUpgradeText.js';
 
@@ -210,17 +210,17 @@ function cityPanel(app, id) {
       add(acts, h('button', { class: 'btn small', disabled: why || undefined, title: why || '雇える商人が1人増える。この町の倉庫が使え、相場がいつでも分かる',
         onclick: () => app.confirm(`${c.name}に商館を開く（${cost}銀）`, `${G.spendWarning(world, cost) ? `⚠ ${G.spendWarning(world, cost)}。` : ''}雇える商人が${G.merchantCap(world)}人から${G.merchantCap(world) + 1}人に増えます。この町の倉庫が使え、相場がいつでも分かります。維持費 ${G.BALANCE.branchUpkeep}銀/日。次の商館は倍の値段になります。`, () => app.run(() => G.buildBranch(world, id), 'build')) }, `商館 ${cost}銀`));
     }
-    // 開拓団: この町から、自分の交易所へ60人を運ぶ
+    // 開拓団をこの町から自分の交易所へ運ぶ
     if (G.settlersAllowed(world) && !c.founded) {
       for (const post of Object.values(world.cities).filter((x) => x.founded)) {
         const m = here.find((x) => !G.settlerCheck(world, x.id, post.id)) || here[0];
         const why = G.settlerCheck(world, m.id, post.id);
         const cost = G.settlerCost(world, post.id);
         const ready = G.settleCheck(world, post.id);
-        add(acts, h('button', { class: 'btn small', disabled: why || undefined, title: why || `${G.BALANCE.settlerGroup}人を${post.name}へ運ぶ。${ready ? `今のままでは住みつけない: ${ready}` : '今なら住みつける'}`,
+        add(acts, h('button', { class: 'btn small', disabled: why || undefined, title: why || `${G.settlerGroup(world)}人を${post.name}へ運ぶ。${ready ? `今のままでは住みつけない: ${ready}` : '今なら住みつける'}`,
           onclick: () => app.confirm(`開拓団を${post.name}へ（${cost}銀）`, [
             G.spendWarning(world, cost) ? `⚠ ${G.spendWarning(world, cost)}` : null,
-            `${m.name}が${c.name}から${G.BALANCE.settlerGroup}人を連れ出し、${post.name}へ運びます。人はこの町から減り、荷車の${Math.round(G.BALANCE.settlerLoad * 100)}%を使います。`,
+            `${m.name}が${c.name}から${G.settlerGroup(world)}人を連れ出し、${post.name}へ運びます。人はこの町から減り、荷車の${Math.round(G.BALANCE.settlerLoad * 100)}%を使います。`,
             `住みつく条件: 家を建てる空き地・食卓に食べ物3種類（10日ほど続けて）・糖度${G.BALANCE.settlerGlucose}以上。増えた人で食べ物を分けるので、糖度は少し下がります。`,
             `そろわなければ、着いてから${G.BALANCE.settlerWait}日（連れ出してから${G.BALANCE.settlerCarry}日）で散ります。銀は戻りません。`,
             ready ? `今の${post.name}: ✖ ${ready}` : `今の${post.name}: ○ 住みつけます`,
@@ -606,6 +606,7 @@ export function shiftDialog(app, sid) {
   draw();
   const body = h('div', {},
     G.fairClosed(world, x) ? h('p', { class: 'bad' }, `${fair}の隊商市は${G.fairStateText(world, x)}。`) : null,
+    x.id <= 3 && trialRuleText(world, 'earlyFairs') ? h('p', { class: 'dim' }, trialRuleText(world, 'earlyFairs')) : null,
     h('p', {}, `${x.start - world.day > 0 ? `${x.start - world.day}日後` : '今'}（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${low}に${g}が大量に入り、安くしか売れなくなる。始まりと同時に${fair}に隊商市が立ち、${G.fairEnd(x) - 1}日目まで${g}を高く買う（毎日約${sc.fair.demand}個ずつ売れていく。まとめて売ると値が下がる）。${x.want ? `${G.fairWantText(x)}。` : ''}${G.fairPriceText(world, x) ? `${G.fairPriceText(world, x)}。` : ''}${G.caravanText(world, x)}市は安値より早く閉じる。下に、商人ごとに着く日の目安を出す（積み待ちの日数は入らない）。`),
     G.fairRound(world) ? h('p', { class: 'dim', style: { fontSize: '12px' } }, `🎪${G.fairRound(world).text}。`) : null,
     h('p', { class: 'dim', style: { fontSize: '12px' } }, `その期間だけ便の売り先を${fair}に回すと、安値を避けて高く売れる。全部の便を回すと、隊商市でも値が崩れる（売れていく速さに限りがある）。下の日付は、臨時の便に切り替わる期間（着く日が市の期間に入るよう、行く日数だけ前にずらしてある）。期間中に町に着くと切り替わり、${g}を積んでいれば市へ直に向かう（積んでいなければ積む町に戻ってから）。市が閉じる前に着けない町、市が立つより2日以上早く着いてしまう町では切り替わらない。何人を回すか、回さずにそのままにするかを決める。臨時の便は期間が過ぎると、いつもの便に戻る。`),
@@ -660,7 +661,7 @@ export function ledgerDialog(app) {
 }
 
 export function helpDialog(app) {
-  const body = h('div', { style: { whiteSpace: 'pre-wrap', lineHeight: 1.7 } }, RULES,
+  const body = h('div', { style: { whiteSpace: 'pre-wrap', lineHeight: 1.7 } }, rulesText(app.world),
     '\n\n【操作】\n・商人のカードの「交易」で売り買い、「出発」で行き先を地図から選ぶ。\n・交易画面の ‹ › で1個、Shift で10個、Ctrl で100個。« で買えるだけ、» で全部売る。\n・スペースキーで一時停止／再開。1〜3キーで速度。\n・手動の商人が町に着くと自動で一時停止する（設定で変えられる）。');
   modal(app, '遊び方', body);
 }
@@ -789,6 +790,8 @@ export function techDialog(app) {
         can ? h('button', { class: 'btn primary small', onclick: () => { const r = app.run(() => G.buyTech(world, t.id), 'build'); if (r.ok) draw(); } }, t.owner === 'rival' ? '使用料を払う' : '買う') : h('span')));
     }
     if (world.rivals.length) add(body, h('p', { class: 'muted' }, 'ライバルも技術を狙っている。先に買えば独占でき、ライバルが使うと使用料が入る。'));
+    const license = trialRuleText(world, 'licenseFee');
+    if (license) add(body, h('p', { class: 'muted' }, license));
   };
   draw();
   modal(app, '技術', body, (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, '閉じる')]);
