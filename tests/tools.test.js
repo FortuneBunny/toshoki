@@ -47,7 +47,11 @@ function post(port, body, headers = {}) {
       res.on('data', (chunk) => { text += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(text) }));
     });
-    req.on('error', reject);
+    // 大きすぎる本文は、送り終わる前に413で切られる。そのときの EPIPE・ECONNRESET は、返事を少し待ってから失敗にする
+    req.on('error', (e) => {
+      if (e.code === 'EPIPE' || e.code === 'ECONNRESET') setTimeout(() => reject(e), 2000).unref();
+      else reject(e);
+    });
     req.end(body);
   });
 }

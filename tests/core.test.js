@@ -2486,3 +2486,21 @@ test('知らない町への経路は、例外でなく null を返す（道の�
   assert.equal(G.findPath(w, r.id, undefined, 'donkey'), null);
   assert.equal(G.findPath(w, 'nowhere', r.id, 'donkey'), null);
 });
+
+test('家訓つきの記録は、よい結果だけ残す。止めた定期便の護衛代は毎日の出費に出さない', () => {
+  const campaign = { cleared: {} };
+  const w = G.createWorld('s2', { seed: 42 });
+  w.player.heirloom = 'kaitaku';
+  const done = (finished) => { w.finished = finished; G.recordCampaignResult(campaign, w); return campaign.withHeirloom.s2.kaitaku; };
+  assert.equal(done({ win: true, rank: 'S', day: 200 }).rank, 'S');
+  assert.equal(done({ win: false, rank: 'C', day: 400 }).rank, 'S');
+  assert.equal(done({ win: true, rank: 'S', day: 180 }).day, 180);
+  assert.equal(done({ win: true, rank: 'S', day: 190 }).day, 180);
+
+  const v = G.createWorld('s1', { seed: 42 });
+  const m = G.addMerchant(v, { city: Object.keys(v.cities)[0] });
+  m.order = { stops: [], guards: 3, paused: true };
+  const paused = G.dailyCost(v, { guards: true });
+  m.order.paused = false;
+  assert.equal(G.dailyCost(v, { guards: true }) - paused, 3 * G.BALANCE.guardWage);
+});

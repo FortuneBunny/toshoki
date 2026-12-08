@@ -545,7 +545,7 @@ function foundAt(x, y) {
     ];
   } else what = h('p', { class: 'muted' }, `採れそうな品: ${G.siteGoods(W, x, y).map((g) => GOODS[g].name).join('・')}。人口${G.POST_POP}人から始まる。食べ物と甘味を届けると育つ`);
   const upkeep = G.postUpkeep(W);
-  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), upkeep ? h('p', {}, `開拓魂の維持費が毎日${upkeep}銀かかります。`) : null, what),
+  app.confirm(setup ? '最初の交易所を開く' : '交易所を開く', h('div', {}, h('p', {}, `${x},${y} に${setup ? '最初の交易所を開く（無料）' : '新しい町を開く: '}`, setup ? null : h('b', {}, postCostText(W)), setup ? null : `（手持ち ${Math.floor(W.player.silver)}銀）`), upkeep ? h('p', {}, `開拓魂の維持費が毎日${upkeep}銀かかります（市場に格上げすると消えます）。`) : null, what),
   () => {
     const r = app.run(() => G.foundPost(W, x, y), 'build');
     if (r.ok) {

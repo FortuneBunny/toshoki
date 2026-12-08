@@ -260,7 +260,7 @@ export function dailyCost(world, { guards = false } = {}) {
   for (const m of pl.merchants) if (!(m.travel && world.day < (m.travel.gangHeldUntil ?? -Infinity))) cost += B.merchantWage + TRANSPORTS[m.transport].upkeep;
   // 表示用: 工房の維持費（止めていてもかかる。13回目の Sol の指摘）と、移動中の護衛代（定期便は次も同じ人数を雇う）
   if (guards) for (const b of pl.buildings) cost += BUILDINGS[b.type]?.upkeep || 0;
-  if (guards) for (const m of pl.merchants) cost += (m.travel ? m.guards : m.order?.guards || 0) * B.guardWage;
+  if (guards) for (const m of pl.merchants) cost += (m.travel ? m.guards : m.order && !m.order.paused ? m.order.guards || 0 : 0) * B.guardWage;
   // 自分が置いた生産施設の維持費
   for (const c of Object.values(world.cities)) for (const b of c.district?.buildings || []) if (b.placed && PRODUCERS[b.type]) cost += B.producerUpkeep;
   cost += (pl.branches?.length || 0) * B.branchUpkeep;

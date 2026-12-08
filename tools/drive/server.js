@@ -413,7 +413,7 @@ createServer((req, res) => {
     return;
   }
   if (Number(req.headers['content-length']) > maxBody) {
-    res.writeHead(413).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
+    res.writeHead(413, { connection: 'close' }).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
     return;
   }
   let size = 0;
@@ -423,7 +423,7 @@ createServer((req, res) => {
     size += d.length;
     if (size > maxBody) {
       chunks.length = 0;
-      res.writeHead(413).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
+      res.writeHead(413, { connection: 'close' }).end(JSON.stringify({ ok: false, error: '指示が大きすぎる' }));
       return;
     }
     chunks.push(d);

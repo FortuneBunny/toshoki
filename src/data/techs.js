@@ -14,4 +14,4 @@ export const TECHS = {
   spicesugar: { name: '香辛糖の秘伝', cost: 1600, text: '菓子工房で白糖と香辛料から香辛糖を作れる。宮殿と都市が香辛糖を求め始める', unlocks: { recipes: ['香辛糖づくり'], goods: ['spicesugar'] } },
   teaceremony: { name: '茶の湯の作法', cost: 1100, text: '菓子工房で茶と蜂蜜から茶菓子を作れる。茶館と町が茶菓子を求め始める', unlocks: { recipes: ['茶菓子づくり'], goods: ['teacake'] } },
 };
-export const LICENSE_RATE = 0.6; // ライバルが払う使用料は値段の6割
+export const LICENSE_RATE = 0.6; // ライバルが払う使用料は値段の6割（プレイヤーが払うのは BALANCE.trials.licenseFee 倍）

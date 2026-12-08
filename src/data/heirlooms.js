@@ -5,7 +5,7 @@
 //   rushSweetSell ラッシュ中の甘味の売値の倍率 / rushGrowth ラッシュの育ちの上乗せの倍率
 //   extraCrashDays クラッシュに足す日数 / noticeLead 予告を早める日数 / sell ふつうの売値の増減
 export const HEIRLOOMS = {
-  kaitaku: { name: '開拓魂', unlock: 's1', plus: '交易所の開設・格上げ費用 −50%', minus: '自分の交易所以外で売る手数料 ×1.5', mods: { postCost: 0.5, outsideSellSpread: 1.5 } },
+  kaitaku: { name: '開拓魂', unlock: 's1', plus: '交易所の開設・格上げ費用 −50%', minus: '自分の交易所以外で売る手数料 ×1.5、格上げしていない交易所に維持費 毎日2銀', mods: { postCost: 0.5, outsideSellSpread: 1.5 } },
   shokunin: { name: '職人気質', unlock: 's3', plus: '工房が1日に1回多く動く', minus: '加工品以外の工房材料をそのまま売ると −20%', mods: { batchBonus: 1, rawInputSell: 0.8 } },
   amamikyou: { name: '甘味狂', unlock: 's5', plus: 'ラッシュ中の甘味の売値 +25%、育ちの上乗せ ×1.5', minus: 'クラッシュが6日長い', mods: { rushSweetSell: 1.25, rushGrowth: 1.5, extraCrashDays: 6 } },
   hayamimi: { name: '早耳', unlock: 's7', plus: '大祭・隊商市・港の市・売り場の交代の予告が10日早い', minus: 'ふつうの売値 −3%', mods: { noticeLead: 10, sell: -0.03 } },
@@ -52,7 +52,11 @@ export function recordCampaignResult(campaign, world) {
   if (heirloom) {
     campaign.withHeirloom ??= {};
     const byHeirloom = (campaign.withHeirloom[scenarioId] ??= {});
-    byHeirloom[heirloom] = { ...finished };
+    // よい結果だけ残す（勝ちが先、同じランクなら早い方）
+    const old = byHeirloom[heirloom];
+    const order = ['C', 'B', 'A', 'S'];
+    const score = (f) => (f?.win ? 1000 : 0) + order.indexOf(f?.rank) * 10;
+    if (!old || score(finished) > score(old) || (score(finished) === score(old) && finished.win && (finished.day ?? Infinity) < (old.day ?? Infinity))) byHeirloom[heirloom] = { ...finished };
   } else if (finished.win) {
     const ranks = ['C', 'B', 'A', 'S'];
     if (ranks.indexOf(finished.rank) > ranks.indexOf(campaign.cleared[scenarioId])) campaign.cleared[scenarioId] = finished.rank;
