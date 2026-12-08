@@ -92,7 +92,13 @@ function dwellingLine(world, c) {
   if (!(c.dwellWants || []).length) return '住居の求める品: なし（このシナリオで手に入る品の中に、この町の住居が求めるものはない）';
   if (!st.wants.length) return `住居の求める品: まだない（育つと ${all} を求める）`;
   // 1日に使う量と、今の在庫で何日もつか
-  const list = st.wants.map((g) => { const d = G.dailyDemand(c, g, false); const days = d > 0 ? Math.floor((c.stock[g] || 0) / d) : 0; const src = Object.values(world.cities).filter((x) => x.id !== c.id && (x.produces?.[g] || 0) > 0.3).map((x) => x.name); return `${GOODS[g].name}${st.met.includes(g) ? '○' : '×'}（1日約${fmt(d, 1)}個、在庫${days}日分${src.length ? `、産地: ${src.join('・')}` : '、工房で作る品'}）`; }).join(' ');
+  const workshopGoods = new Set(scenarioWorkshops(world).flatMap((b) => G.recipeList(world, b).flatMap((r) => Object.keys(r.out))));
+  const list = st.wants.map((g) => {
+    const d = G.dailyDemand(c, g, false);
+    const days = d > 0 ? Math.floor((c.stock[g] || 0) / d) : 0;
+    const source = G.sourceText(world, g) || (workshopGoods.has(g) ? '工房で作る品' : '産地の情報なし');
+    return `${GOODS[g].name}${st.met.includes(g) ? '○' : '×'}（1日約${fmt(d, 1)}個、在庫${days}日分、${source}）`;
+  }).join(' ');
   const rule = st.wants.length === 1 ? '今求めるのは1つだけ。届かなくても家は建つ' : `今求めるのは${st.wants.length}つ。そのうち${st.wants.length - 1}つ以上そろえば家がどんどん建つ`;
   return `住居の求める品（${rule}。住民が毎日使うので、在庫が切れると×に戻る。届けてから数日かけて○になる）: ${list}  → ${st.ok ? '家は建つ' : '⚠ 家がゆっくりしか建たない（5日に1軒）'}${(c.dwellWants || []).length > st.wants.length ? `（育つと ${all} を求める）` : ''}`;
 }
@@ -260,7 +266,8 @@ function statusText(world, opts = {}) {
   for (const x of G.knownGangs(world)) out.push(`🗡 強盗団の予告#${x.id}: ${G.gangZone(world, x).name} ${G.gangStateText(world, x)}。護衛では防げない`);
   for (const x of G.knownFestivals(world)) {
     const count = G.festivalCountText(world, x.city);
-    out.push(`🎆 大祭の予告#${x.id}: ${world.cities[x.city].name}で大祭 ${G.festivalStateText(world, x)}${count ? `。${count}` : ''}`);
+    const heading = G.festivalActive(world, x) ? `大祭#${x.id}（会期中）` : `大祭の予告#${x.id}`;
+    out.push(`🎆 ${heading}: ${world.cities[x.city].name}で大祭 ${G.festivalStateText(world, x)}${count ? `。${count}` : ''}`);
   }
   for (const x of G.knownBlights(world)) {
     const outlook = G.blightPriceText(world, x);
@@ -336,11 +343,11 @@ function marketText(world, m) {
     if (why) portNotes.push(why);
     rows.push([gname(id), have ? `${have}${m.cost[id] ? `(@${fmt(m.cost[id])})` : ''}` : '', sell ? fmt(sell) : '買取なし', all, buy ? fmt(buy) : '在庫なし', stock, fmt(G.dailyDemand(city, id), 1), fmt(G.goodBase(city, id), 0), trend]);
   }
-  const capacity = G.portMarketCapacityText(world, city, world.scenario.portMarket?.good);
+  const market = G.knownMarkets(world).find((x) => x.city === city.id);
   return [
     `■ ${city.name}の市場（${G.tierName(G.cityTier(city))}、人口 ${Math.floor(city.pop)}、糖度 ${Math.round(city.glucose)}${city.rush ? '、🍬ラッシュ中' : ''}${city.crash ? '、💥クラッシュ中' : ''}）  ${m.name} 積載 ${G.cargoUsed(m)}/${G.cargoCap(m)}  銀 ${Math.floor(world.player.silver)}`,
     ...[outsideFeeText(world, city), firestarterText(world, city)].filter(Boolean),
-    ...(capacity ? [`港の市: ${capacity}`] : []),
+    ...(market ? [`港の市: ${G.marketStateText(world, market)}、${G.marketCapacityText(world, market)}`] : []),
     ...portNotes,
     table(['品物', '積荷(仕入値)', '売値(あなたが売る)', '全部売ると(損益)', '買値(あなたが買う)', '町の在庫', '1日の消費', '基準', '相場の推移'], rows, [2, 3, 4, 5, 6, 7]),
     '※ 売値・買値は1個目の値段。たくさん売るほど売値は下がり、たくさん買うほど買値は上がる。買うときの合計は quote で確認できる。',
@@ -510,7 +517,8 @@ function mapText(world) {
   out.push('道（日数はロバの場合の目安）:');
   for (const e of world.edges) {
     const days = Math.max(1, Math.round(e.len / TRANSPORTS.donkey.speed / (e.kind === 'desert' ? 0.6 : 1)));
-    const ok = G.landPathCut(world, e) ? '運河で途切れている' : TRANSPORTS.donkey.modes.includes(e.kind) ? `約${days}日` : 'ロバは不可';
+    const cut = G.landPathCut(world, e) && !(e.kind === 'road' && G.findPath(world, e.a, e.b, 'cart'));
+    const ok = cut ? '運河で途切れている' : TRANSPORTS.donkey.modes.includes(e.kind) ? `約${days}日` : 'ロバは不可';
     const danger = G.edgeDanger(world, e);
     out.push(`  #${e.id} ${world.cities[e.a].name} ⇔ ${world.cities[e.b].name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}  ${ok}${danger ? `  危険度${danger}` : ''}${e.monsoon ? '  季節風' : ''}`);
   }
@@ -1250,8 +1258,8 @@ function run(world, cmd, pos, opts) {
       if (trial) out.push(trial);
       const bs = scenarioWorkshops(world);
       out.push(`工房（build <種類> confirm [--at 町]）: ${bs.length ? '同じ種類は1つの町に1つまで。倉庫が付く。材料は倉庫から使い、足りなければ市場で自動仕入れ（基準価格の1.5倍まで、手元の銀20は残す）' : 'このシナリオでは建てられない'}`);
-      for (const b of bs) out.push(`  ${BUILDINGS[b].name}(${b}): ${G.buildCost(world, b)}銀  維持費${BUILDINGS[b].upkeep}/日  1日${BUILDINGS[b].batches}回  ${G.recipeList(world, b).map((r) => G.recipeLine(r)).join(' / ')}${G.neededTech(world, 'buildings', b) ? `  ✖ 要: 技術「${G.neededTech(world, 'buildings', b)}」` : ''}`);
-      out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? '小道を街道にする。費用は新しく整備するマスの地形で決まる' : 'このシナリオではできない'}`);
+      for (const b of bs) out.push(`  ${BUILDINGS[b].name}(${b}): ${G.buildCost(world, b)}銀  維持費${BUILDINGS[b].upkeep}/日  1日${BUILDINGS[b].batches + (pl.mods?.batchBonus || 0)}回  ${G.recipeList(world, b).map((r) => G.recipeLine(r)).join(' / ')}${G.neededTech(world, 'buildings', b) ? `  ✖ 要: 技術「${G.neededTech(world, 'buildings', b)}」` : ''}`);
+      out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? `小道を街道にする。費用は距離×${BUILDINGS.road.costPerLength}銀（path <町> <町> road での格上げも同じ）` : 'このシナリオではできない'}`);
       out.push(`商館（branch confirm [--at 町]）: ${G.branchesAllowed(world) ? `次は ${G.branchCost(world)}銀（2つ目からは倍々）＋維持費${G.BALANCE.branchUpkeep}/日。「${G.BALANCE.tierNames[G.BALANCE.branchMinTier]}」以上の町に1つずつ。雇える商人 +1、その町の倉庫が使え、相場がいつでも分かる。今あるもの: ${(pl.branches || []).map((id) => world.cities[id].name).join('・') || 'なし'}` : 'このシナリオでは建てられない'}`);
       if (G.settlersAllowed(world)) out.push(`開拓団（settle <交易所> confirm [-m 番号]）: 「${G.BALANCE.tierNames[G.BALANCE.settlerMinTier]}」以上の町から${G.settlerGroup(world)}人を交易所へ運ぶ。1団目 ${G.settlerBaseCost(world)}銀、交易所ごとに${G.BALANCE.settlerCostStep}ずつ高くなり${G.BALANCE.settlerMax}団まで。受け入れる交易所に、家の空き地と、食べ物3種類が届いて糖度${G.BALANCE.settlerGlucose}以上の食卓が要る${Object.values(world.cities).filter((c) => c.founded).map((c) => `
   ${c.name}(${c.id}): 住みついた${c.settlerGroups || 0}団${world.player.merchants.filter((m) => m.settlers?.to === c.id).length ? `・運んでいる途中${world.player.merchants.filter((m) => m.settlers?.to === c.id).length}団` : ''}  ${G.settlerLimit(world, c.id) || `次 ${G.settlerCost(world, c.id)}銀  ${G.settleCheck(world, c.id) ? `✖ ${G.settleCheck(world, c.id)}` : '○ 今なら住みつける'}`}`).join('')}`);
@@ -1339,14 +1347,19 @@ function run(world, cmd, pos, opts) {
       const ready = G.settleCheck(world, to);
       if (pos[1] !== 'confirm') { out.push(`${warn ? `⚠ ${warn}
 ` : ''}${m.name}が${world.cities[m.city].name}から${G.settlerGroup(world)}人の開拓団を連れ出し、${world.cities[to].name}へ運ぶ: ${cost}銀（人は今の町から減る。荷車の${Math.round(G.BALANCE.settlerLoad * 100)}%を使う）。着いた交易所に、家を建てる空き地があり、食卓に食べ物が3種類届いて糖度が${G.BALANCE.settlerGlucose}以上なら住みつく。そろわなければ${G.BALANCE.settlerWait}日待って散る（連れ出してから${G.BALANCE.settlerCarry}日でも散る）。
-今の${world.cities[to].name}: ${ready ? `✖ ${ready}` : '○ 住みつける'}
+今の${world.cities[to].name}: 今は${G.settlerCount(world, to)}団（移動中も含む、上限${G.BALANCE.settlerMax}団）。${ready ? `✖ ${ready}` : '○ 住みつける'}
 確定するには: settle ${pos[0]} confirm（そのあと travel ${to}）`); break; }
       out.push(`開拓団を連れ出した（${after(G.sendSettlers(world, m.id, to)).cost}銀）。travel ${to} で連れていく`);
       break;
     }
     case 'expand': {
       const at = hereCity(world, opts);
-      if (pos[0] !== 'confirm') { const ca = world.cities[at]; out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${postCostText(world, at)}。${postUpgradeText(world, ca)} 確定するには: expand confirm`) : `${ca.name}の市場の圏を1マス広げる: ${postCostText(world, at)}。確定するには: expand confirm`); break; }
+      if (pos[0] !== 'confirm') {
+        const ca = world.cities[at];
+        const confirm = `確定するには: expand confirm${opts.at ? ` --at ${at}` : ''}`;
+        out.push(ca.founded && ca.grade !== undefined ? (ca.grade >= 2 ? `${ca.name}はもう大市場` : `${ca.name}を「${G.gradeName(ca.grade + 1)}」に格上げする: ${postCostText(world, at)}。${postUpgradeText(world, ca)} ${confirm}`) : `${ca.name}の市場の圏を1マス広げる: ${postCostText(world, at)}。${confirm}`);
+        break;
+      }
       const costText = postCostText(world, at);
       after(G.expandMarket(world, at));
       out.push(`広げた（${costText}）`);

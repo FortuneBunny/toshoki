@@ -192,6 +192,9 @@ export function igniteNeed(city, good, merchant) {
   const amount = Math.max(5, Math.ceil(B.rushIgniteDays * dailyDemand(city, good, false, NOWILD)));
   return merchant?.talent === 'igniter' ? Math.ceil(amount / 2) : amount;
 }
+export function igniteSweetKinds(world, stock, sold) {
+  return world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && (stock[g] || 0) + (sold[g] || 0) >= 1);
+}
 // 「火を入れて売る」とき（trade.js の ignite）: 熟した町に、その日まとめて igniteNeed 個以上売り、甘味が rushIgniteKinds 種類以上あれば火が入る
 // 火入れが成り立つか。成り立たなければ、わけを数で返す（画面だけのテスト7回目の Sol: 「量か種類が足りない」では、どちらか分からなかった）。
 // sold: これから売る甘味 {品: 個数}（取引の画面の見込み）。売ったあとに呼ぶときは空
@@ -208,7 +211,7 @@ export function igniteWhy(world, city, sold = {}, merchant, returned = {}) {
     return `量が足りない（どれか1品を、その日まとめて: ${(tried.length ? tried : sweets).slice(0, 3).map((g) => `${GOODS[g].name} ${q(g)}/${igniteNeed(city, g, merchant)}個`).join('・')}）`;
   }
   const k = B.rushIgniteKinds ?? 2;
-  const kinds = sweets.filter((g) => (city.stock[g] || 0) + (sold[g] || 0) >= 1);
+  const kinds = igniteSweetKinds(world, city.stock, sold);
   if (kinds.length < k) return `町の甘味が${kinds.length}種類（${kinds.map((g) => GOODS[g].name).join('・') || 'なし'}）。${k}種類要る。足りない種類を積んで一緒に売る`;
   return null;
 }
@@ -220,7 +223,7 @@ export function igniteKindsText() {
 
 export function igniteNeedText(world, city, merchant) {
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && cityWants(city, g));
-  return `火入れに要るもの: 甘味のどれか1品をその日まとめて${sweets.length ? `（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}。${igniteKindsText()}`;
+  return `火入れに要るもの: 甘味のどれか1品をその日まとめて${sweets.length ? `（${sweets.map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}。${igniteKindsText()}`;
 }
 
 export function igniteCheck(world, city, good, n, merchant) {
@@ -228,7 +231,7 @@ export function igniteCheck(world, city, good, n, merchant) {
   if (city.igniteBuf?.day !== world.day) city.igniteBuf = { day: world.day, q: {} };
   city.igniteBuf.q[good] = (city.igniteBuf.q[good] || 0) + n;
   if (igniteWhy(world, city, {}, merchant)) return;
-  const kinds = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && (city.stock[g] || 0) >= 1);
+  const kinds = igniteSweetKinds(world, city.stock, {});
   city.ignite = world.day;
   const used = merchant?.talent === 'igniter' ? world.scenario.goods.find((g) => GOODS[g].kind === 'sweet' && city.igniteBuf.q[g] >= igniteNeed(city, g, merchant)) : null;
   const who = used ? `${city.name}で${merchant.name}（火付け役）が${GOODS[used].name}${city.igniteBuf.q[used]}個で火を入れた（ふつうは${igniteNeed(city, used)}個から）。` : `${city.name}に火が入った！`;
@@ -244,9 +247,8 @@ export function rushEta(world, city) {
   return Math.max(1, Math.ceil(Math.log((to - line) / (to - g)) / Math.log(1 - B.glucoseFollow)));
 }
 
-function firestarterNotice(world, city) {
-  const merchant = world.player.merchants.find((m) => m.talent === 'igniter');
-  return merchant ? `。火付け役なら、${igniteNeedText(world, city, merchant)}` : '';
+function firestarterNotice(world) {
+  return world.player.merchants.some((m) => m.talent === 'igniter') ? '。火付け役なら、まとめて売る量は半分（端数は切り上げ）' : '';
 }
 
 function rushCycle(world, city) {
@@ -275,7 +277,7 @@ function rushCycle(world, city) {
   // 熟したら一度だけ知らせる（自分の交易所と目標の町）
   if (B.rushIgnite) {
     const ripe = rushRipe(world, city);
-    if (ripe && !city.ripeNoted && isMine(world, city)) emit(world, { type: 'rushRipe', city: city.id, mine: true, text: `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world, city)}` });
+    if (ripe && !city.ripeNoted && isMine(world, city)) emit(world, { type: 'rushRipe', city: city.id, mine: true, text: `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world)}` });
     city.ripeNoted = ripe;
   }
   const crossed = city.glucose >= rushLineOf(world) && (city.sweetLevel || 0) >= B.rushSweetLine;
@@ -399,7 +401,7 @@ export function growthPlanText(world, city, target) {
   const p = growthPlan(world, city, target);
   if (!p) return '';
   const parts = [];
-  if (p.picks.length) {
+  if (p.picks.length && p.daysAfter < p.daysNow) {
     const what = p.picks.map((a, i) => `${GOODS[a.good].name} 1日約${Math.max(1, Math.round(a.perDay * 10) / 10)}個（${i ? '同じく' : '20日ごとの便なら'}約${Math.ceil(a.perDay * 20)}個）`).join('・');
     const where = p.picks.map((a) => { const t = sourceText(world, a.good, city.id); return t ? `${GOODS[a.good].name}は${t}` : null; }).filter(Boolean).join('。');
     parts.push(`次の一手: ${what}を届け続けると（人口が増えたら量も増やす）、糖度は約${p.glucoseAfter}まで上がり、成長は1日${(p.rateAfter * 100).toFixed(2)}%${Number.isFinite(p.daysAfter) ? `（${target}人まで約${p.daysAfter}日。今のままなら${Number.isFinite(p.daysNow) && p.daysNow < 3000 ? `約${p.daysNow}日` : 'ほとんど育たない'}）` : ''}${where ? `。${where}` : ''}`);

@@ -89,8 +89,12 @@ export function updateFestivals(world) {
     if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${igniteKindsText()}。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
     const city = world.cities[x.city];
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
-    // 大祭の間に届いた最高の糖度と甘味の摂取（逃したわけに、実際の値を出す。34回目の Opus）
-    if (city && world.day >= x.start && world.day < x.end) { x.peakGlu = Math.max(x.peakGlu || 0, city.glucose); x.peakSweet = Math.max(x.peakSweet || 0, city.sweetLevel || 0); }
+    // 町の更新前なので、会期中だった昨日の状態を記録する。
+    if (city && world.day > x.start && world.day <= x.end) {
+      x.peakGlu = Math.max(x.peakGlu || 0, city.glucose);
+      x.peakSweet = Math.max(x.peakSweet || 0, city.sweetLevel || 0);
+      x.wasRipe = x.wasRipe || rushRipe(world, city);
+    }
     if (world.day === x.end && city && (city.festRushCount || 0) === (x.countAtStart ?? 0) && !(city.ignite != null && city.ignite >= x.start)) emit(world, { type: 'grandFestMissed', city: x.city, text: `${c}の大祭で、ラッシュが起きなかった。${missReason(world, city, x)}` });
     const rush = sc.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
     if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}${B.rushIgnite && city ? (rushRipe(world, city) ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ` : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${(world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap}）。食べ物と甘味を届けて熟させよ`) : ''}` });
@@ -119,8 +123,10 @@ function missReason(world, city, x) {
     const peakR = x.peakGlu != null ? `大祭の間の最高は、糖度 ${Math.round(x.peakGlu)}/${ripeLine}・甘味の摂取 ${Math.round((x.peakSweet || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%。` : '';
     const f = city.igniteFail;
     if (f && f.day >= x.start - 1 && f.day < x.end) return `${peakR}${f.day}日目に火入れを試したが、入らなかった: ${f.why}`;
-    if (x.peakGlu != null && x.peakGlu >= ripeLine && (x.peakSweet || 0) >= B.rushRipeSweet) return `${peakR}町は熟していたが、火が入らなかった。熟した日に「火を入れて売る」で甘味をまとめて（町の画面の個数）売り、甘味を${B.rushIgniteKinds ?? 2}種類そろえよ`;
-    return `${peakR}${x.peakGlu != null && x.peakGlu < ripeLine ? '糖度が足りず熟さなかった（食べ物の種類と量）' : '甘味の摂取が足りず熟さなかった'}。大祭の前に熟させ、大祭の間に火を入れよ`;
+    if (x.wasRipe) return `${peakR}町は熟していたが、火が入らなかった。熟した日に「火を入れて売る」で甘味をまとめて（町の画面の個数）売り、甘味を${B.rushIgniteKinds ?? 2}種類そろえよ`;
+    const reason = x.peakGlu != null && x.peakGlu < ripeLine ? '糖度が足りず熟さなかった（食べ物の種類と量）'
+      : (x.peakSweet || 0) < B.rushRipeSweet ? '甘味の摂取が足りず熟さなかった' : '糖度と甘味の摂取が同じ日にそろわず熟さなかった';
+    return `${peakR}${reason}。大祭の前に熟させ、大祭の間に火を入れよ`;
   }
   const peak = x.peakGlu != null ? `大祭の間の最高は、糖度 ${Math.round(x.peakGlu)}/${line}・甘味の摂取 ${Math.round((x.peakSweet || 0) * 100)}%/${Math.round(B.rushSweetLine * 100)}%。` : '';
   return `${peak}${x.peakGlu != null && x.peakGlu < line ? '糖度が足りなかった（食べ物の種類と量）' : '甘味（2種類以上）が足りなかった'}。大祭に合わせて、甘味をまとめて届けよ`;

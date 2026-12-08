@@ -7,7 +7,7 @@ import { emit } from './events.js';
 import { igniteCheck, igniteWhy } from './city.js';
 import { observe } from './knowledge.js';
 import { noteShiftSale, fairRoom } from './shifts.js';
-import { portRoom, notePortSale, portMarketSale, marketPrice, portWants, portWhy } from './markets.js';
+import { portRoom, notePortSale, portMarketQty, marketPrice, portWants, portWhy } from './markets.js';
 
 // lines: [{ good, qty }]  qty > 0 は買い、qty < 0 は売り
 // 甘党は甘味を高く売れる
@@ -39,9 +39,15 @@ function noteBought(world, city, good, q) {
 // （評判で手数料が下がると、甘党・ラッシュの上乗せで、同じ町の売り買いだけで儲かったため。12回目の Sol の指摘）
 export function sellValue(world, m, city, good, n) {
   if (n <= 0) return 0;
-  const atPortMarket = portMarketSale(world, m, city, good);
+  const marketQty = portMarketQty(world, m, city, good, n);
+  const atPortMarket = marketQty === n;
   const quoted = quote(world, city, good, -n, true, atPortMarket);
-  const full = quoted * talentPrice(m, good, false) * marketPrice(world, m, city, good, atPortMarket);
+  // 市の枠から先に売り、倉庫の荷にはふだんの値を使う。
+  const marketExtra = marketQty > 0 && !atPortMarket
+    ? quote(world, city, good, -marketQty, true, true) * marketPrice(world, m, city, good, true) - quote(world, city, good, -marketQty)
+    : 0;
+  const talent = talentPrice(m, good, false);
+  const full = quoted * talent * marketPrice(world, m, city, good, atPortMarket) + marketExtra * talent;
   const k = Math.min(n, recentBought(world, city, good));
   if (k <= 0) return full;
   const s = spreadFor(world, city);

@@ -89,7 +89,7 @@ export function settlerCheck(world, mid, postId) {
   return settlerLimit(world, postId);
 }
 
-function settlerCount(world, postId) {
+export function settlerCount(world, postId) {
   return (world.cities[postId]?.settlerGroups || 0) + pendingTo(world, postId);
 }
 

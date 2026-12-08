@@ -33,6 +33,78 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     return w;
   };
 
+  await t.test('seed 99の開市前は荷がなくても市の日付を出し、売れない理由は通常枠に従う', async (t) => {
+    const w = setup('s6', { seed: 99 });
+    const m = w.player.merchants[0], market = w.markets[0];
+    w.day = market.start - 2;
+    m.city = 'byakudan';
+    m.cargo = {};
+    await put(w);
+    await t.test('荷なしの開催日', async () => assert.match(await cli('market'), new RegExp(`港の市: .*${market.start}〜${market.end - 1}日目`)));
+    m.cargo.spice = 1;
+    await put(w);
+    await t.test('未都市化の理由', async () => assert.rejects(cli('trade', 'sell', 'spice', 'all'), { stdout: /都市に育ててから/ }));
+    w.cities.byakudan.pop = 4000;
+    w.portRoom = 1;
+    await put(w);
+    await t.test('通常枠に空きがあるとき', async () => assert.doesNotMatch(await cli('market'), /^市は/m));
+    w.portRoom = 0;
+    await put(w);
+    assert.match(await cli('market'), new RegExp(`市は${market.start}日目から`));
+  });
+
+  await t.test('seed 99のs8のshop、住居と開拓団の説明は今の状態に合う', async (t) => {
+    const w = setup('s8', { seed: 99 });
+    const c = w.cities.kohaku, m = w.player.merchants[0];
+    c.pop = 8500;
+    m.city = c.id;
+    m.transport = 'cart';
+    w.cities.post1.settlerGroups = 1;
+    w.player.merchants[1].settlers = { n: G.settlerGroup(w), from: c.id, to: 'post1', day: w.day };
+    await put(w);
+    await t.test('小道の格上げ費用', async () => assert.match(await cli('shop'), /小道を街道にする.*距離×6銀/));
+    await cli('tech', 'refinery', 'confirm');
+    await t.test('精製法の回数', async () => assert.match(await cli('shop'), new RegExp(`製糖所.*1日${G.BUILDINGS.mill.batches + 1}回`)));
+    await t.test('蜂蜜の入手先', async () => {
+      const city = await cli('city', c.id);
+      assert.match(city, /蜂蜜[○×]/);
+      assert.doesNotMatch(city, /蜂蜜[○×]（[^）]*工房で作る品/);
+    });
+    await t.test('開拓団の現在数と上限', async () => assert.match(await cli('settle', 'post1', '-m', String(m.id)), /今は2団.*上限3団/));
+  });
+
+  await t.test('seed 99のs8で別の街道を敷き直して荷車が通れると地図の警告が消える', async () => {
+    const w = setup('s8', { seed: 99 });
+    assert.ok(G.buildPath(w, 'kohaku', 'seikai', 'road').ok);
+    assert.ok(G.buildPath(w, 'seikai', 'natsume', 'road').ok);
+    assert.ok(G.buildPath(w, 'seikai', 'kohaku', 'canal').ok);
+    const edge = w.edges.find((e) => e.built && e.kind === 'road' && e.a === 'kohaku' && e.b === 'seikai');
+    const line = (map) => map.split('\n').find((s) => s.trimStart().startsWith(`#${edge.id} `));
+    await put(w);
+    assert.match(line(await cli('map')), /運河で途切れている/);
+    await cli('path', 'seikai', 'natsume', 'road', 'confirm');
+    assert.ok(G.findPath(await load(), 'kohaku', 'seikai', 'cart'));
+    assert.doesNotMatch(line(await cli('map')), /運河で途切れている/);
+  });
+
+  await t.test('seed 99のフリープレイで成長、大祭、格上げを今の状態に合わせて案内する', async (t) => {
+    const w = setup('free', { seed: 99 });
+    const c = w.cities.post1, fest = w.festivals[0];
+    Object.assign(c, { pop: 250, glucose: 220 });
+    const plan = G.growthPlan(w, c, G.goalTargetPop(w, c.id));
+    assert.ok(plan.daysNow < plan.daysAfter);
+    fest.city = c.id;
+    w.day = fest.start - 1;
+    await put(w);
+    const before = await cli('status');
+    await t.test('現状より遅い成長の提案', () => assert.doesNotMatch(before, /次の一手: .*を届け続ける/));
+    assert.match(before, /大祭の予告#1/);
+    w.day = fest.start;
+    await put(w);
+    await t.test('会期中の見出し', async () => assert.match(await cli('status'), /大祭#1（会期中）/));
+    await t.test('格上げの対象の指定', async () => assert.match(await cli('expand', '--at', c.id), /確定するには: expand confirm --at post1/));
+  });
+
   await t.test('s6の市は売買と案内で会期、試しの15袋、船共通の120袋をそろえる', async () => {
     const w = setup('s6');
     const [first, second] = w.markets;
@@ -41,9 +113,9 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     w.day = first.start - 2;
     await put(w);
     const early = await cli('quote', 'sell', 'spice', 'all');
-    assert.match(early, /市は103日目から/);
+    assert.match(early, /都市に育ててから/);
     assert.match(early, /合計 \+0\.0 銀 → 取引後の銀 50000/);
-    await assert.rejects(cli('trade', 'sell', 'spice', 'all'), { stdout: /市は103日目から/ });
+    await assert.rejects(cli('trade', 'sell', 'spice', 'all'), { stdout: /都市に育ててから/ });
     w.day = first.start;
     updateMarkets(w);
     const start = G.drainEvents(w).find((e) => e.type === 'portMarketStart');
@@ -353,22 +425,39 @@ async function start(t, args, ready) {
   });
 }
 
-function post(port, body, headers = {}) {
+function post(port, body, headers = {}, { allowDisconnect = false } = {}) {
   return new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port, method: 'POST', headers }, (res) => {
+      res.on('error', reject);
+      if (allowDisconnect) {
+        resolve({ status: res.statusCode });
+        res.resume();
+        return;
+      }
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { text += chunk; });
       res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(text) }));
     });
-    // 大きすぎる本文は、送り終わる前に413で切られる。そのときの EPIPE・ECONNRESET は、返事を少し待ってから失敗にする
+    // 大きすぎる本文は、送り終わる前に接続を切られることがある。
     req.on('error', (e) => {
-      if (e.code === 'EPIPE' || e.code === 'ECONNRESET') setTimeout(() => reject(e), 2000).unref();
+      if (allowDisconnect && (e.code === 'EPIPE' || e.code === 'ECONNRESET')) resolve({ disconnected: true });
       else reject(e);
     });
     req.end(body);
   });
 }
+
+test('大きすぎる本文の試験では、書き込み中に接続を切られても扱える', async (t) => {
+  const server = createServer((socket) => socket.once('data', () => socket.resetAndDestroy()));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((done) => server.close(done)));
+  const { port } = server.address();
+  const body = Buffer.alloc(5 * 1024 * 1024 + 1, ' ');
+  assert.deepEqual(await post(port, body, { 'transfer-encoding': 'chunked' }, { allowDisconnect: true }), { disconnected: true });
+  await assert.rejects(post(port, '{}'), { code: /^(EPIPE|ECONNRESET)$/ });
+});
 
 test('開発用の静的サーバーは壊れたURLに400を返して、その後も応答する', async (t) => {
   const port = await freePort();
@@ -411,8 +500,11 @@ test('画面操作サーバーはローカルのNodeからの指示だけを受�
   assert.equal((await post(port, list, { host: `example.invalid:${port}` })).status, 403);
   assert.equal((await post(port, list, { origin: 'null', 'content-type': 'text/plain' })).status, 403);
   const large = Buffer.alloc(5 * 1024 * 1024 + 1, ' ');
-  assert.equal((await post(port, large, { 'content-length': large.length })).status, 413);
-  assert.equal((await post(port, large, { 'transfer-encoding': 'chunked' })).status, 413);
+  assert.equal((await post(port, '', { 'content-length': large.length })).status, 413);
+  for (const headers of [{ 'content-length': large.length }, { 'transfer-encoding': 'chunked' }]) {
+    const result = await post(port, large, headers, { allowDisconnect: true });
+    assert.ok(result.status === 413 || result.disconnected);
+  }
   const dir = await post(port, JSON.stringify({ cmd: 'open', dir: '..', shot: false }));
   assert.equal(dir.data.ok, false);
   assert.match(dir.data.error, /フォルダの外/);

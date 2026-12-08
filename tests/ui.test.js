@@ -284,8 +284,8 @@ test('画面で次の知らせまで進めると、長老の援助が来た日�
   assert.match(f.document.body.textContent, /長老から援助が届いた/);
 });
 
-test('s6の早送りは季節風が変わる日に止まる', async (t) => {
-  const f = browser(t, '#play=s6&seed=77&v3');
+test('s6の早送りは季節風が変わる日に止まり、停止理由を出す', async (t) => {
+  const f = browser(t, '#play=s6&seed=99&v3');
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   await import('../src/ui/app.js?monsoon');
@@ -300,6 +300,29 @@ test('s6の早送りは季節風が変わる日に止まる', async (t) => {
   assert.equal(app.world.day, 180);
   assert.equal(app.state.speed, 0);
   assert.match(f.document.body.textContent, /冬の季節風（西へ）に切り替わった/);
+  assert.match(f.document.body.textContent, /180日目で止めた.*季節風の切り替わり/);
+});
+
+test('s6の取引画面は閉市中に通常枠で売れる荷に警告を出さない', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s6', { seed: 99 });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const m = world.player.merchants[0], city = world.cities.byakudan;
+  const pop = city.pop;
+  world.day = world.markets[0].start - 1;
+  world.portRoom = 1;
+  Object.assign(m, { city: city.id, cargo: { spice: 1 } });
+  city.pop = 4000;
+  const app = { world, sfx: { click() {} }, modalClosed() {} };
+  const dialog = openTrade(app, m.id);
+  const modal = () => document.querySelector('.trade-modal');
+  assert.doesNotMatch(modal().textContent, /⚠ 香辛料:/);
+  dialog.close();
+  city.pop = pop;
+  openTrade(app, m.id);
+  assert.match(modal().textContent, /⚠ 香辛料: .*都市に育ててから/);
 });
 
 test('フリープレイの早送りは大祭の町が熟した日に止まる', async (t) => {

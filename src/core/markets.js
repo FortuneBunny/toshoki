@@ -73,10 +73,11 @@ export function portWhy(world, m, city, good) {
   const g = GOODS[good].name;
   const { x, open, eligible, left, room, here, carried } = marketTerms(world, city, good, m);
   if (!x) {
+    if (!open) return `${city.name}は、まだ${g}を買い取らない（都市に育ててから）`;
+    if (room >= 1) return '';
     const next = knownMarkets(world)[0];
     if (next) return `市は${next.start}日目から（${next.end - 1}日目まで）`;
-    if (!open) return `${city.name}は、まだ${g}を買い取らない（都市に育ててから）`;
-    return room < 1 ? `${city.name}のふだんの買い取りの空きがない（1日に約${sc.rate}個戻る）` : '';
+    return `${city.name}のふだんの買い取りの空きがない（1日に約${sc.rate}個戻る）`;
   }
   if (!open) return `${city.name}は、まだ${g}を買い取らない（都市に育ててから。市でも同じ）`;
   if (!eligible && sc.from) {
@@ -206,12 +207,13 @@ function forecastHit(world, x, m) {
   world.stats.forecastHits = (world.stats.forecastHits || 0) + 1;
 }
 
-// 港の市の値で売れるか。
-export function portMarketSale(world, m, city, good) {
-  if (!limited(world, city, good)) return false;
-  const { eligible, limit, carried, left } = marketTerms(world, city, good, m);
-  return eligible && (limit == null || (carried > 0 && left > 0));
+// 港の市の値で売れる量。
+export function portMarketQty(world, m, city, good, n) {
+  if (!limited(world, city, good)) return 0;
+  const { eligible, carried, left } = marketTerms(world, city, good, m);
+  return eligible ? Math.min(n, carried, left) : 0;
 }
+export const portMarketSale = (world, m, city, good) => portMarketQty(world, m, city, good, 1) > 0;
 export const marketPrice = (world, m, city, good, atMarket = portMarketSale(world, m, city, good)) =>
   atMarket ? world.scenario.portMarket.price || 1 : 1;
 
