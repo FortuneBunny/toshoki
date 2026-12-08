@@ -4,7 +4,7 @@ import { TALENTS, TALENT_IDS } from '../data/talents.js';
 // どの関数も { ok: true, ... } か { ok: false, error } を返す。
 import { GOODS } from '../data/goods.js';
 import { cityWants } from './market.js';
-import { TRANSPORTS, ROUTE_KINDS } from '../data/transports.js';
+import { TRANSPORTS, ROUTE_KINDS, transportDef } from '../data/transports.js';
 import { BUILDINGS } from '../data/buildings.js';
 import { BALANCE as B } from '../data/balance.js';
 import { tick, addMerchant, drainEvents } from './world.js';
@@ -12,7 +12,7 @@ import { cityTier } from './city.js';
 import { executeTrade, previewTrade, moveWarehouse, sellValue } from './trade.js';
 import { fairRoom, noteShiftSale } from './shifts.js';
 import { portRoom, notePortSale } from './markets.js';
-import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
+import { departWithExpectation, validateOrder, runOrder, switchAlt, noteFirePassOrder, warnFirePass } from './orders.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { buildingInputs, recipeList } from './production.js';
 import { landPathCut } from './paths.js';
@@ -97,7 +97,7 @@ export function dismissMerchant(world, mid) {
   if (err) return err;
   if (world.player.merchants.length <= 1) return fail('最後の1人には暇を出せない');
   if (m.settlers) return fail(`${m.name}は開拓団を連れている（交易所に住みつかせてから）`);
-  let gain = TRANSPORTS[m.transport].cost * 0.5;
+  let gain = transportDef(world, m.transport).cost * 0.5;
   const city = world.cities[m.city];
   for (const [g, q] of Object.entries(m.cargo)) {
     if (!cityWants(city, g)) continue;
@@ -118,7 +118,7 @@ export function dismissMerchant(world, mid) {
 export function buyTransport(world, mid, type) {
   const [m, err] = idle(world, mid);
   if (err) return err;
-  const t = TRANSPORTS[type];
+  const t = transportDef(world, type);
   if (!t) return fail(`不明な輸送手段: ${type}`);
   if (m.transport === type) return fail('すでに持っている');
   const city = world.cities[m.city];
@@ -128,7 +128,7 @@ export function buyTransport(world, mid, type) {
   if (!canDepart(world, m.city, type)) {
     return fail(`${city.name}からは${t.name}で通れる道がない（${t.modes.map((x) => ROUTE_KINDS[x].name).join('・')}が必要）`);
   }
-  const refund = TRANSPORTS[m.transport].cost * 0.5;
+  const refund = transportDef(world, m.transport).cost * 0.5;
   const price = t.cost - refund;
   if (world.player.silver < price) return fail(`銀が足りない（${Math.ceil(price)}必要）`);
   world.player.silver -= price;
@@ -413,13 +413,14 @@ function prepareStops(world, m, stops) {
   const merged = [];
   for (const s of stops) {
     const prev = merged[merged.length - 1];
-    if (prev && prev.city === s.city) { for (const k of ['sell', 'buy', 'unload', 'load']) prev[k] = [...(prev[k] || []), ...(s[k] || [])]; if (s.waitFor) prev.waitFor = s.waitFor; continue; }
+    if (prev && prev.city === s.city) { for (const k of ['sell', 'buy', 'unload', 'load']) prev[k] = [...(prev[k] || []), ...(s[k] || [])]; if (s.waitFor) prev.waitFor = s.waitFor; if (s.firePass) prev.firePass = true; continue; }
     merged.push({ ...s });
   }
   if (merged.length > 1 && merged[0].city === merged[merged.length - 1].city) {
     const last = merged.pop();
     for (const k of ['sell', 'buy', 'unload', 'load']) merged[0][k] = [...(last[k] || []), ...(merged[0][k] || [])];
     if (last.waitFor) merged[0].waitFor ??= last.waitFor;
+    if (last.firePass) merged[0].firePass = true;
   }
   const problem = validateOrder(world, { stops: merged });
   if (problem) return { error: problem };
@@ -460,7 +461,7 @@ export function setOrderAlt(world, mid, { stops, from, until, shift }) {
   emit(world, { type: 'order', merchant: m.id, text: `${m.name}の臨時の便を予約した（${from}〜${until}日目: ${r.stops.map((s) => world.cities[s.city].name).join('→')}）。期間に入ってから町に着いたとき（または町を出るとき）切り替わり、過ぎたら元の便に戻る${cut.length ? `（重なる予約: ${cut.join('、')}）` : ''}` });
   // 待っている商人も、すぐ新しい予約へ（走っている予約を置き換えると、いつもの便に戻って待ち続けた。25回目の Opus）
   if (!m.travel && !o.paused && switchAlt(world, m) && o.stops[o.next]?.city === m.city) runOrder(world, m);
-  const warning = noteOrderLoad(world, m, r.stops);
+  const warning = [noteOrderLoad(world, m, r.stops), noteFirePassOrder(world, m, r.stops)].filter(Boolean).join('\n');
   return warning ? { ok: true, warning } : { ok: true };
 }
 
@@ -503,12 +504,13 @@ export function setOrder(world, mid, order) {
     order.stops.forEach((s, i) => { const r = findPath(world, here, s.city, m.transport); if (r && r.days < best) { best = r.days; idx = i; } });
   }
   m.order.next = Math.max(0, idx);
-  const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops)].filter(Boolean);
+  const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops), noteFirePassOrder(world, m, order.stops)].filter(Boolean);
   waitRoomNote(world, m);
   const empty = !cargoUsed(m);
   const traveling = !!m.travel;
   if (order.hold) m.order.paused = true;
   else if (!traveling) runOrder(world, m);
+  else warnFirePass(world, m);
   const next = m.order.stops[m.order.next];
   const headingThere = m.travel?.to === next.city || ((traveling || order.hold) && next.city !== here);
   if (empty && !cargoUsed(m) && headingThere && next.sell?.length && !next.buy?.length && !next.load?.length) {
@@ -629,7 +631,7 @@ export function upgradeRoad(world, edgeId) {
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）
 // 銀が底をついたこと（debt）では止めない（status と記録で分かる。止まりすぎて操作が増えるため）
-const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid', 'rushRipe']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
+const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid', 'rushRipe', 'orderFireWarn']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
 export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
   const collected = [];
   for (let i = 0; i < days; i++) {

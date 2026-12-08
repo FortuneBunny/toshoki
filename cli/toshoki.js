@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
-import { rulesText, ruleText } from '../src/data/help.js';
+import { rulesText, ruleText, activeTrialText, TRIAL_HELP } from '../src/data/help.js';
 import { TRIALS } from '../src/data/trials.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { postUpgradeText } from '../src/ui/postUpgradeText.js';
@@ -221,6 +221,7 @@ function statusText(world, opts = {}) {
   const pl = world.player;
   const out = [];
   out.push(`■ ${world.scenario.no}. ${world.scenario.title}   ${G.dateString(world.day)}（${world.day}日目 / 期限 ${world.scenario.deadline}日）`);
+  out.push(...activeTrialText(world));
   if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom)}`);
   out.push(`銀 ${Math.floor(pl.silver)}   資産 ${Math.floor(G.netWorth(world))}（銀＋積荷と倉庫の品はその町で売った値の8割（積荷は移動中なら行き先）＋輸送手段・工房・商館×半額。区画の施設・道・交易所・技術・寄進は入らない）   評判 Lv${pl.repLevel}（${pl.rep}）   連続黒字 ${pl.streak}`);
   if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${180 - (world.day % 180)}日。夏は東へ、冬は西へ追い風）`);
@@ -434,8 +435,8 @@ function cityText(world, id, merchant) {
     return `  #${e.id} → ${world.cities[other].name}(${other})  ${G.ROUTE_KINDS[e.kind].name}${G.landPathCut(world, e) ? '（運河で途切れている）' : ''}  距離${e.len}${danger ? `  危険度${danger}` : ''}${e.monsoon ? '  季節風の影響あり' : ''}`;
   });
   out.push('道:', ...routes);
-  const shops = Object.keys(TRANSPORTS).filter((t) => G.canBuyTransportAt(world, c, t) && TRANSPORTS[t].cost > 0);
-  if (shops.length) out.push(`買える輸送手段: ${shops.map((t) => `${TRANSPORTS[t].name}(${t}) ${TRANSPORTS[t].cost}銀`).join('、')}`);
+  const shops = Object.keys(TRANSPORTS).filter((t) => G.canBuyTransportAt(world, c, t) && G.transportDef(world, t).cost > 0);
+  if (shops.length) out.push(`買える輸送手段: ${shops.map((t) => `${TRANSPORTS[t].name}(${t}) ${G.transportDef(world, t).cost}銀`).join('、')}`);
   const wh = world.player.warehouses[id];
   if (wh) out.push(`自分の倉庫: ${Object.entries(wh.stock).filter(([, q]) => q >= 1).map(([g, q]) => `${GOODS[g].name}${Math.floor(q)}`).join(' ') || '空'}`);
   const bs = world.player.buildings.filter((b) => b.city === id);
@@ -585,7 +586,11 @@ function parseStop(str, world) {
       if (kind === 'sell') { const [good, min] = item.split('@'); stop.sell.push({ good, min: min ? Number(min) : 0, ...(min ? { explicitMin: true } : {}) }); }
       else if (kind === 'buy') { const [gq, max] = item.split('@'); const [good, qty] = gq.split('*'); stop.buy.push({ good, qty: Number(qty || 999), max: max ? Number(max) : Infinity }); }
       else if (kind === 'keep') { const [good, qty] = item.split('*'); stop.sell.filter((x) => x.good === good).forEach((x) => { x.keep = Number(qty || 0); }); stop.keepList = [...(stop.keepList || []), { good, qty: Number(qty || 0) }]; }
-      else if (kind === 'fire') (stop.fireList ||= []).push(item);
+      else if (kind === 'fire') {
+        const good = item.endsWith('@pass') ? item.slice(0, -5) : item;
+        if (good !== item) stop.firePass = true;
+        (stop.fireList ||= []).push(good);
+      }
       else if (kind === 'unload' || kind === 'load') stop[kind].push(item);
       else if (kind === 'wait') { const [good, qty] = item.split('*'); stop.waitFor = { good, qty: Number(qty || 1) }; }
       else throw new Error(`停泊地の書き方が不正: ${p}`);
@@ -612,6 +617,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
     --trial 名前   試しの決まりを入れる（${TRIALS.length ? TRIALS.join(' / ') + '。複数はカンマ区切り' : '今は選べる試しなし'}）
+${Object.entries(TRIAL_HELP).map(([id, line]) => `                   ${id}（${id.slice(0, 2)}） ${line}`).join('\n')}
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -1022,7 +1028,7 @@ function run(world, cmd, pos, opts) {
       out.push(`${m.name}が${world.cities[pos[0]].name}へ出発（約${r.days}日）`);
       if ('nowait' in opts) { out.push('（時間は進めていない。ほかの商人にも指示してから wait で進める）'); break; }
       // 予告でも止める（16日の航海中に港の市の予告を通り過ぎた。31回目の Opus）
-      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail', 'monsoon']) });
+      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail', 'monsoon', 'orderFireWarn']) });
       out.push(...compactEvents(adv.events));
       if (!m.travel && m.city === pos[0]) out.push('', marketText(world, m));
       break;
@@ -1033,7 +1039,7 @@ function run(world, cmd, pos, opts) {
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
       const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe'].includes(e.type))) break; } return { events: evs }; })()
+        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn'].includes(e.type))) break; } return { events: evs }; })()
         : G.advance(world, n);
       out.push(...compactEvents(adv.events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）
@@ -1069,7 +1075,7 @@ function run(world, cmd, pos, opts) {
     }
     case 'dismiss': {
       const m = needIdle(world, opts);
-      if (pos[0] !== 'confirm') { out.push(`${m.name}に暇を出す: ${TRANSPORTS[m.transport].name}を${TRANSPORTS[m.transport].cost * 0.5}銀で下取りし、積荷は${world.cities[m.city].name}で売り払う。給金と維持費がかからなくなる。確定するには: dismiss -m ${m.id} confirm`); break; }
+      if (pos[0] !== 'confirm') { out.push(`${m.name}に暇を出す: ${TRANSPORTS[m.transport].name}を${G.transportDef(world, m.transport).cost * 0.5}銀で下取りし、積荷は${world.cities[m.city].name}で売り払う。給金と維持費がかからなくなる。確定するには: dismiss -m ${m.id} confirm`); break; }
       out.push(`暇を出した（+${after(G.dismissMerchant(world, m.id)).gain}銀）`);
       break;
     }
@@ -1080,7 +1086,7 @@ function run(world, cmd, pos, opts) {
       break;
     }
     case 'transport': {
-      const t = TRANSPORTS[pos[0]];
+      const t = G.transportDef(world, pos[0]);
       if (!t) throw new Error(`種類を指定: ${Object.keys(TRANSPORTS).join(', ')}（費用と買える町は shop）`);
       // 移動中の定期便の商人なら、予約しておいて、買える町に着いたときに買い替える
       const pm = pickMerchant(world, opts);
@@ -1092,7 +1098,7 @@ function run(world, cmd, pos, opts) {
         break;
       }
       const m = needIdle(world, opts);
-      if (pos[1] !== 'confirm') { out.push(`${t.name}: ${t.cost}銀（今の${TRANSPORTS[m.transport].name}を${TRANSPORTS[m.transport].cost * 0.5}銀で下取り）。確定するには: transport ${pos[0]} confirm`); break; }
+      if (pos[1] !== 'confirm') { out.push(`${t.name}: ${t.cost}銀（今の${TRANSPORTS[m.transport].name}を${G.transportDef(world, m.transport).cost * 0.5}銀で下取り）。確定するには: transport ${pos[0]} confirm`); break; }
       out.push(`購入した（差額 ${Math.round(after(G.buyTransport(world, m.id, pos[0])).price)}銀）`);
       break;
     }
@@ -1168,7 +1174,7 @@ function run(world, cmd, pos, opts) {
           if (G.isShip(x.transport)) out.push(`    ${lastOrderLoadText(world, x)}`);
           for (const a of x.order.alts || []) out.push(`    臨時の便#${a.id} ${a.from}〜${a.until}日目${x.order.altOn === a.id ? '（今はこちらを回っている）' : ''}: ${a.stops.map((s) => world.cities[s.city].name).join(' → ')}（消すなら order alt clear ${a.id} -m ${x.id}）`);
           for (const w of G.orderShiftWarnings(world, x)) out.push(`    ${w.covered ? "✔" : "⚠"} ${w.text}`);
-          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city}): ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
+          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
         }
         break;
       }
@@ -1190,6 +1196,9 @@ function run(world, cmd, pos, opts) {
         m.order.stops = stops;
         out.push(`停泊地${i + 1}を書き直した: ${world.cities[m.order.stops[i].city].name}`);
         G.noteOrderLoad(world, m, [next]);
+        if (next.firePass) G.noteFirePassOrder(world, m, stops);
+        else if (next.city === world.scenario.festivals?.city) delete m.order.firePassCargo;
+        G.warnFirePass(world, m);
         break;
       }
       if (pos[0] === 'clear') { after(G.clearOrder(world, m.id)); out.push('定期便を解除した'); break; }
@@ -1240,7 +1249,8 @@ function run(world, cmd, pos, opts) {
       out.push('■ 投資の費用と条件');
       out.push(`商人を雇う（hire confirm [--at 町]）: ${pl.merchants.length >= max ? `上限（${max}人）に達している` : `次は ${G.hireCost(world)} 銀（150×今の人数${pl.mods?.hireCost ? `×${pl.mods.hireCost}（家訓）` : ''}。雇うほど高くなる）。商人が滞在している町か、定期便が回っている町で雇える。今の上限は${max}人${G.branchesAllowed(world) ? '（商館を開くと1人ずつ増える）' : ''}。給金は1人1日${G.BALANCE.merchantWage}銀`}`);
       out.push('輸送手段（transport <種類> confirm。今のものは半額で下取り）:');
-      for (const [k, t] of Object.entries(TRANSPORTS)) {
+      for (const k of Object.keys(TRANSPORTS)) {
+        const t = G.transportDef(world, k);
         const allowed = world.allowedTransports.includes(k);
         const unlock = (sc.unlocks || []).find((u) => u.transports?.includes(k));
         const tech = k === 'carrack' ? G.techList(world).find((x) => x.id === k) : null;

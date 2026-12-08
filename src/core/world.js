@@ -1,10 +1,10 @@
 // ゲーム状態の生成と、1日の進行
 import { GOODS } from '../data/goods.js';
-import { TRANSPORTS } from '../data/transports.js';
+import { transportDef } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
-import { trialIds } from '../data/trials.js';
+import { hasTrial, trialIds } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
 import { SCENARIOS_V3 } from '../data/scenarios-v3.js';
@@ -25,7 +25,7 @@ import { checkGoals } from './scoring.js';
 import { generateDistrict, districtProduction, updateHousing } from './district.js';
 import { buildGrid, GRID_W, GRID_H, gridKey } from './grid.js';
 import { rivalTechs } from './techs.js';
-import { runOrder } from './orders.js';
+import { runOrder, warnFirePass } from './orders.js';
 import { trySettle, trackPosts } from './settlers.js';
 import { PRODUCERS } from '../data/district.js';
 import { BUILDINGS } from '../data/buildings.js';
@@ -264,7 +264,7 @@ export function dailyCost(world, { guards = false } = {}) {
   const pl = world.player;
   let cost = 0;
   // 強盗団に足止めされている商人は、給金も乗り物の維持費もかからない（32回目の相談。足止めは時間だけを失う）
-  for (const m of pl.merchants) if (!(m.travel && world.day < (m.travel.gangHeldUntil ?? -Infinity))) cost += B.merchantWage + TRANSPORTS[m.transport].upkeep;
+  for (const m of pl.merchants) if (!(m.travel && world.day < (m.travel.gangHeldUntil ?? -Infinity))) cost += B.merchantWage + transportDef(world, m.transport).upkeep;
   // 表示用: 工房の維持費（止めていてもかかる。13回目の Sol の指摘）と、移動中の護衛代（定期便は次も同じ人数を雇う）
   if (guards) for (const b of pl.buildings) cost += BUILDINGS[b.type]?.upkeep || 0;
   if (guards) for (const m of pl.merchants) cost += (m.travel ? m.guards : m.order && !m.order.paused ? m.order.guards || 0 : 0) * B.guardWage;
@@ -327,6 +327,7 @@ export function tick(world) {
   for (const m of world.player.merchants) stepTravel(world, m);
   // 定期便で荷を待っている商人は、毎日もう一度積む・買うを試す
   for (const m of world.player.merchants) if (!m.travel && m.order?.holding && !m.order.paused) runOrder(world, m);
+  if (hasTrial(world, 's5FirePass')) for (const m of world.player.merchants) warnFirePass(world, m);
   for (const m of world.player.merchants) if (m.settlers) trySettle(world, m);
   for (const id of world.passing) observe(world, id);
   updateRivals(world);

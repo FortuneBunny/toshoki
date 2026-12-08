@@ -1,4 +1,4 @@
-import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf } from './city.js';
+import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf, crashDays, igniteWhy } from './city.js';
 import { canBuyTransportAt, buyTransport } from './actions.js';
 // 到着時の処理と定期便（自動化）
 // order = { stops: [{ city, sell: [{ good, min }], buy: [{ good, qty, max }], unload: [good], load: [good] }], next: 0, paused: false }
@@ -8,13 +8,14 @@ import { emit } from './events.js';
 import { observe } from './knowledge.js';
 import { executeTrade, moveWarehouse, sellValue, talentPrice } from './trade.js';
 import { quote, cityWants } from './market.js';
-import { cargoUsed, cargoCap, startTravel, findPath, edgeDays, foodNeeded } from './caravan.js';
+import { cargoUsed, cargoCap, startTravel, findPath, edgeDays, foodNeeded, tripDays, remainingTravelDays } from './caravan.js';
 import { gangCrossings, safeDepartDay } from './gangs.js';
 import { PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
 import { portRoom, portWants } from './markets.js';
-import { festivalOn, knownFestivals } from './festivals.js';
+import { festivalOn, festivalOnDay, knownFestivals } from './festivals.js';
+import { hasTrial } from '../data/trials.js';
 
 export function arriveAt(world, m) {
   observe(world, m.city);
@@ -64,33 +65,115 @@ export function arriveAt(world, m) {
   emit(world, { type: 'arrive', merchant: m.id, city: m.city, text: `${m.name}が${world.cities[m.city].name}に到着した` });
 }
 
+export const firePassCity = (world, city) => hasTrial(world, 's5FirePass') && city === world.scenario.festivals?.city;
+
+function firePassFestival(world, city, day, window = B.rushDays + crashDays(world)) {
+  if (!firePassCity(world, city) || day >= 365 || festivalOnDay(world, city, day)) return;
+  return knownFestivals(world).find((x) => x.city === city && x.start > day && x.start - day <= window);
+}
+
+function ripeThrough(world, city, days) {
+  const target = city.glucoseTarget ?? city.glucose;
+  const glucose = target + (city.glucose - target) * Math.pow(1 - B.glucoseFollow, days);
+  return glucose >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep;
+}
+
+function cycleDays(world, m, stops, start, nextVisit = false) {
+  let days = 0;
+  for (let i = 0; i < stops.length; i++) {
+    const from = stops[(start + i) % stops.length].city;
+    const to = stops[(start + i + 1) % stops.length].city;
+    const route = findPath(world, from, to, m.transport);
+    if (!route) return Infinity;
+    days += tripDays(route, m);
+    if (nextVisit && to === stops[start].city) break;
+  }
+  return days;
+}
+
+export function noteFirePassOrder(world, m, stops) {
+  const start = stops.findIndex((s) => s.firePass && firePassCity(world, s.city));
+  if (start < 0) return;
+  const days = cycleDays(world, m, stops, start);
+  const length = world.scenario.festivals.days;
+  if (!Number.isFinite(days) || days <= length) return;
+  const text = `この便が祭都へ戻るまで約${days}日。大祭の会期（${length}日）より長いので、会期中に戻れないことがある。`;
+  emit(world, { type: 'orderStartNote', merchant: m.id, text });
+  return text;
+}
+
+export function warnFirePass(world, m) {
+  const o = m.order;
+  const t = m.travel;
+  if (!t || !o || o.paused || t.firePassWarned || !firePassCity(world, t.to)) return;
+  if (o.pauseWithCargo && (o.pauseNext === true || o.pauseNext === t.to)) return;
+  const stop = o.stops[o.next];
+  if (stop?.city !== t.to || stop.firePass) return;
+  const city = world.cities[t.to];
+  const day = world.day + remainingTravelDays(m);
+  const fest = firePassFestival(world, city.id, day, B.rushDays + B.crashDays);
+  if (!fest || !rushRipe(world, city)) return;
+  const days = fest.start - day;
+  if (days <= B.fireWaitDays && ripeThrough(world, city, fest.start - world.day)) return;
+  const goods = fireGoods(stop, city).filter((g) => m.cargo[g] >= 1);
+  const charge = Object.fromEntries(goods.map((g) => [g, Math.floor(m.cargo[g])]));
+  for (const g of fireCompanions(world, m, city, city.stock, charge)) charge[g] = 1;
+  if (!goods.length || igniteWhy(world, city, charge, m)) return;
+  t.firePassWarned = true;
+  const cli = o.altOn ? 'order alt で臨時の便を組み直し' : `order edit ${o.next + 1} で祭都の停泊地を書き直し`;
+  const tab = o.altOn ? 'の「臨時の便」' : '';
+  emit(world, { type: 'orderFireWarn', merchant: m.id, city: city.id, big: true, text: `${m.name}の便は${day}日目に会期の外で火が入る見込み。大祭は${fest.start}日目から。画面では「定期便」${tab}で祭都の「大祭前は見送る」を選ぶ。CLIでは ${cli}、fire:品 を fire:品@pass に変える（-m ${m.id}）。` });
+}
+
+const fireGoods = (stop, city) => [...new Set((stop.sell || [])
+  .filter((s) => s.fire && GOODS[s.good].kind === 'sweet' && cityWants(city, s.good)).map((s) => s.good))];
+
+function fireCompanions(world, m, city, stock, charge) {
+  const kinds = igniteSweetKinds(world, stock, charge);
+  const missing = Math.max(0, (B.rushIgniteKinds ?? 2) - kinds.length);
+  return world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && m.cargo[g] >= 1 && !kinds.includes(g) && cityWants(city, g)).slice(0, missing);
+}
+
+function noteFireShortage(world, m, city, goods, charge) {
+  const already = city.igniteBuf?.day === world.day ? city.igniteBuf.q : {};
+  const quantities = goods.map((g) => ({ g, lack: igniteNeed(city, g, m) - (charge[g] || 0) - (already[g] || 0) }))
+    .filter(({ lack }) => lack > 0)
+    .map(({ g, lack }) => `${GOODS[g].name}あと${lack}個`);
+  const kinds = igniteSweetKinds(world, city.stock, charge);
+  const missing = (B.rushIgniteKinds ?? 2) - kinds.length;
+  const choices = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && !kinds.includes(g) && cityWants(city, g));
+  const needs = [
+    quantities.length === goods.length && `火入れ用に${quantities.join('か')}`,
+    missing > 0 && `甘味の種類をそろえるため${choices.map((g) => GOODS[g].name).join('・')}から${missing}種類を各1個`,
+  ].filter(Boolean);
+  if (needs.length) emit(world, { type: 'orderFireShortage', merchant: m.id, city: city.id, text: `${m.name}の便は${city.name}の大祭で甘味が足りない。${needs.join('、')}補う。` });
+}
+
 // 定期便の火入れ（35回目の相談: 熟した日と便の着く日が噛み合わず、流すだけの便では火が入らなかった）
 // 返り値: keep = 売らずに残す数（火入れの分）、wait = 熟すのを待つか
 function fireAtStop(world, m, city, stop) {
   const out = { keep: {}, wait: false };
   if (!B.rushIgnite) return out;
-  const goods = [...new Set((stop.sell || []).filter((s) => s.fire && GOODS[s.good].kind === 'sweet' && (m.cargo[s.good] || 0) >= 1 && cityWants(city, s.good)).map((s) => s.good))];
-  if (!goods.length) return out;
+  const planned = fireGoods(stop, city);
+  const goods = planned.filter((g) => m.cargo[g] >= 1);
   for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
-  if (city.rush > 0 || city.crash > 0 || city.ignite != null) return out;
+  const pass = stop.firePass && firePassFestival(world, city.id, world.day);
+  const during = planned.length && firePassCity(world, city.id) && festivalOn(world, city.id);
+  if (!goods.length && !(pass || during)) return out;
+  const ready = city.ignite == null && !(city.rush > 0 || city.crash > 0);
+  if (!pass && !ready) return out;
   const charge = Object.fromEntries(goods.map((g) => [g, Math.floor(m.cargo[g])]));
-  const companions = (stock) => {
-    const kinds = igniteSweetKinds(world, stock, charge);
-    const missing = Math.max(0, (B.rushIgniteKinds ?? 2) - kinds.length);
-    return world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && m.cargo[g] >= 1 && !kinds.includes(g) && cityWants(city, g)).slice(0, missing);
-  };
+  const companions = (stock) => fireCompanions(world, m, city, stock, charge);
   // 待つ間に町の在庫が切れてもよいよう、足りない種類を1個ずつ残す。
   const keepCompanions = () => { for (const g of companions({})) out.keep[g] = 1; };
   const goal = world.scenario.goals?.find((g) => g.type === 'rushes' && g.city === city.id && g.during === 'festival');
-  const ripe = rushRipe(world, city);
-  if (ripe && goal && !(goal.anyAfter && world.day >= goal.anyAfter) && !festivalOn(world, city.id)) {
+  const ripe = ready && rushRipe(world, city);
+  if (goods.length && ripe && goal && !(goal.anyAfter && world.day >= goal.anyAfter) && !festivalOn(world, city.id)) {
     const next = knownFestivals(world).find((x) => x.city === city.id && x.start > world.day);
     const days = next ? next.start - world.day : Infinity;
     if (days <= B.fireWaitDays) {
       // 今の食卓が続くとき、開幕まで熟したままか。
-      const target = city.glucoseTarget ?? city.glucose;
-      const glucose = target + (city.glucose - target) * Math.pow(1 - B.glucoseFollow, days);
-      if (glucose >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep) {
+      if (ripeThrough(world, city, days)) {
         // 待つ間に火入れに要る数が増えることがある。
         for (const g of goods) out.keep[g] = m.cargo[g];
         keepCompanions();
@@ -99,6 +182,18 @@ function fireAtStop(world, m, city, stop) {
       }
     }
   }
+  if (pass) {
+    for (const g of planned) out.keep[g] = igniteNeed(city, g, m);
+    keepCompanions();
+    out.pass = pass;
+    return out;
+  }
+  if (during && (ripe || !m.order.holding)) {
+    const sold = { ...charge };
+    for (const g of companions(city.stock)) sold[g] = 1;
+    noteFireShortage(world, m, city, planned, sold);
+  }
+  if (!goods.length) return out;
   const names = goods.map((g) => GOODS[g].name).join('・');
   if (ripe) {
     const lines = [...goods.map((g) => ({ good: g, qty: -charge[g] })), ...companions(city.stock).map((g) => ({ good: g, qty: -1 }))];
@@ -124,9 +219,11 @@ export function runOrder(world, m, { depart = true } = {}) {
   const stop = o.stops[o.next];
   const city = world.cities[m.city];
   const notes = [];
+  if (o.firePassCargo && (world.day >= 365 || world.day >= o.firePassCargo.end)) delete o.firePassCargo;
   if (stop && stop.city === m.city) {
     for (const good of stop.unload || []) {
-      if (m.cargo[good]) moveWarehouse(world, m, good, -m.cargo[good]);
+      const qty = (m.cargo[good] || 0) - (o.firePassCargo?.keep[good] || 0);
+      if (qty > 0) moveWarehouse(world, m, good, -qty);
     }
     for (const item of stop.load || []) {
       // load:品*上限 で、積む数に上限をつけられる（仕入れの分の荷台を空けておく）
@@ -143,11 +240,23 @@ export function runOrder(world, m, { depart = true } = {}) {
     const early = knownShifts(world).find((x) => x.fair === city.id && world.day < x.start && x.start - world.day <= 12 && (stop.sell || []).some((v) => v.good === x.good && (m.cargo[x.good] || 0) >= 1));
     const waitFair = early && !(stop.sell || []).some((s) => (m.cargo[s.good] || 0) > (s.keep || 0) && openFair(s.good));
     const fire = waitFair ? { keep: {} } : fireAtStop(world, m, city, stop);
+    if (fire.pass) {
+      o.firePassCargo = { end: fire.pass.end, keep: fire.keep };
+      if (o.firePassNoted !== fire.pass.start) {
+        o.firePassNoted = fire.pass.start;
+        const days = cycleDays(world, m, o.stops, o.next, true);
+        const next = Number.isFinite(days) ? `次の寄港は${world.day + days}日目ごろ` : '次の寄港日は見込めない';
+        emit(world, { type: 'orderFirePass', merchant: m.id, city: city.id, text: `${m.name}の便は大祭（${fire.pass.start}日目から）まで火入れを見送る。${next}` });
+      }
+    } else if (stop.firePass && firePassCity(world, city.id) && !fire.waitFestival) {
+      delete o.firePassCargo;
+    }
+    const fireKeep = (g) => Math.max(fire.keep[g] || 0, o.firePassCargo?.keep[g] || 0);
     // どの停泊地でも扱わない積荷は、火入れの分と砂漠の食料を残して売る。
     const handled = new Set(o.stops.flatMap((st) => [...(st.sell || []).map((x) => x.good), ...(st.unload || []), ...(st.buy || []).map((x) => x.good), ...(st.load || []).map((x) => String(x).split('*')[0])]));
     for (const good of Object.keys(m.cargo)) {
       if (handled.has(good) || PROVISIONS.includes(good) || !portWants(world, city, good)) continue;
-      const qty = m.cargo[good] - (fire.keep[good] || 0);
+      const qty = m.cargo[good] - fireKeep(good);
       if (qty <= 0) continue;
       executeTrade(world, m, [{ good, qty: -qty }], { auto: true });
       notes.push(`便で扱わない${GOODS[good].name}を売り払った`);
@@ -159,7 +268,7 @@ export function runOrder(world, m, { depart = true } = {}) {
     }
     // 売り: 最低価格を下回るなら売らずに持ち越す（赤字売りを防ぐ）
     for (const s of stop.sell || []) {
-      const have = (m.cargo[s.good] || 0) - (s.keep || 0) - (fire.keep[s.good] || 0);
+      const have = (m.cargo[s.good] || 0) - (s.keep || 0) - fireKeep(s.good);
       if (have <= 0 || !portWants(world, city, s.good)) continue;
       // 隊商市への臨時の便を予約していて、まだ切り替わっていないなら、その品は市のために残す
       // （予約してから切り替わるまでの間に、いつもの売り場で売り切って、空荷で市に着いた。32回目の Sol）
@@ -228,7 +337,7 @@ export function runOrder(world, m, { depart = true } = {}) {
     // 待つ指定（wait:品*数）: 積荷がその数になるまで、この町で待つ（最大30日。毎日、積む・買うをやり直す）
     // ただし、この町の工房が銀不足で止まっているなら待たない（待つ便と止まった工房で、売り上げも銀も戻らず全部止まった。21回目の Opus）
     const starved = world.player.buildings.some((b) => b.city === m.city && b.active && b.silverStall);
-    if (stop.waitFor && (m.cargo[stop.waitFor.good] || 0) < stop.waitFor.qty && !starved) {
+    if (!fire.pass && stop.waitFor && (m.cargo[stop.waitFor.good] || 0) < stop.waitFor.qty && !starved) {
       o.holdSince = o.holdSince ?? world.day;
       if (world.day - o.holdSince < 30) { o.holding = true; return; }
       notes.push(`${GOODS[stop.waitFor.good].name}が${stop.waitFor.qty}個そろわないまま30日たったので出発`);
@@ -284,6 +393,7 @@ export function runOrder(world, m, { depart = true } = {}) {
   const res = departWithExpectation(world, m, target);
   if (res.ok) {
     o.lastLoad = { day: world.day, from, to: target, qty: Object.values(m.cargo).reduce((sum, n) => sum + n, 0), used: cargoUsed(m), cap: cargoCap(m) };
+    warnFirePass(world, m);
   } else {
     o.paused = true;
     emit(world, { type: 'orderStuck', merchant: m.id, bad: true, text: `${m.name}の定期便が止まった: ${res.error}` });
@@ -380,6 +490,9 @@ export function validateOrder(world, order) {
   for (const s of order.stops) {
     if (!world.cities[s.city]) return `不明な町: ${s.city}`;
     for (const x of [...(s.sell || []), ...(s.buy || [])]) if (!GOODS[x.good]) return `不明な品物: ${x.good}`;
+    if (s.firePass && (!firePassCity(world, s.city) || !(s.sell || []).some((x) => x.fire && GOODS[x.good].kind === 'sweet'))) {
+      return '「大祭前は見送る」は、試しの決まり s5FirePass を入れた祭都の甘味の火入れで使える';
+    }
     for (const good of s.unload || []) if (!Object.hasOwn(GOODS, good)) return `不明な品物: ${good}`;
     for (const item of s.load || []) {
       const [good, cap, extra] = String(item).split('*');

@@ -1,3 +1,3 @@
-export const TRIALS = [];
+export const TRIALS = ['s6FirstCap', 's5FirePass', 's8SugarArt2', 's8CarrackCost'];
 export const trialIds = (trial) => [...new Set(trial.split(',').filter((id) => TRIALS.includes(id)))];
-export const hasTrial = (world, id) => world?.trials?.includes(id) ?? false;
+export const hasTrial = (world, id) => world?.scenarioId === id.slice(0, 2) && (world.trials?.includes(id) ?? false);

@@ -232,6 +232,36 @@ test('最初の港の市の予告後、白檀港が都市になると枠が上�
   assert.equal(G.drainEvents(w).filter((e) => e.market).length, 0);
 });
 
+test('s6FirstCapは予告と売りで枠を共有し、第1市の途中で都市になっても売った数を引く', () => {
+  let w = startScenario('s6', { trial: 's6FirstCap' });
+  const x = w.markets[0], c = w.cities.byakudan;
+  w.day = x.announce;
+  updateMarkets(w);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'portMarket').card.what, /上限15袋・残り15袋/);
+  w.day = x.start;
+  updateMarkets(w);
+  const dock = (m) => Object.assign(m, { city: c.id, transport: 'dhow', lastFrom: 'koshou', arriveDay: w.day, cargo: { spice: 90 } });
+  const m = dock(w.player.merchants[0]);
+  const other = dock(G.addMerchant(w, { city: c.id, transport: 'dhow' }));
+  const lines = [{ good: 'spice', qty: -90 }];
+  assert.equal(G.trade(w, m.id, lines).rows[0].qty, -15);
+  assert.equal(G.portRoom(w, other, c, 'spice'), 0);
+  c.pop = 2999;
+  c.glucose = 250;
+  for (const g of w.scenario.goods) c.stock[g] = 500;
+  updateCity(w, c);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'tierUp').market, /上限60袋・残り45袋/);
+  assert.match(G.goalsStatus(w).find((g) => /香辛料を/.test(g.text)).text, /上限60袋・残り45袋/);
+  assert.match(G.portQuoteLines(w, other, c, 'spice', 90)[0], /上限60袋・残り45袋/);
+  w = G.deserialize(G.serialize(w));
+  assert.deepEqual(w.trials, ['s6FirstCap']);
+  assert.equal(G.trade(w, other.id, lines).rows[0].qty, -45);
+  assert.equal(G.portRoom(w, w.player.merchants[0], w.cities.byakudan, 'spice'), 0);
+  assert.match(G.marketCapacityText(w, w.markets[1]), /上限120袋・残り120袋/);
+  w.day = x.end;
+  assert.equal(G.portRoom(w, w.player.merchants[0], w.cities.byakudan, 'spice'), 15);
+});
+
 test('s8Portは造船術の後に町以上の港で大型帆船を買え、砂糖細工の相場だけが上がる', () => {
   const w = startScenario('s8');
   const c = w.cities.seikai;
@@ -253,6 +283,54 @@ test('s8Portは造船術の後に町以上の港で大型帆船を買え、砂�
   const plain = { ...c, goodBases: undefined };
   assert.ok(Math.abs(G.quote(w, c, 'sugarart', -2) / G.quote(w, plain, 'sugarart', -2) - 162 / 130) < 1e-10);
   assert.equal(G.goodBase(startScenario('s7').cities.post1, 'sugarart'), 130);
+});
+
+test('s8SugarArt2は白糖2個で表示と生産がそろい、基準価格は162銀', () => {
+  for (const trial of ['', 's8SugarArt2']) {
+    const w = startScenario('s8', { trial });
+    const c = w.cities.post1;
+    c.pop = 4000;
+    w.player.silver = 10000;
+    assert.ok(G.expandMarket(w, c.id).ok);
+    assert.ok(G.buyTech(w, 'sugarcraft').ok);
+    assert.ok(G.build(w, c.id, 'confectionery').ok);
+    const b = w.player.buildings[0];
+    b.autoBuy = false;
+    b.recipe = '砂糖細工';
+    const wh = w.player.warehouses[c.id];
+    Object.assign(wh.stock, { whitesugar: 2, honey: 1 });
+    const recipe = G.howToMake(w, 'sugarart')[0].recipe;
+    assert.equal(recipe.in.whitesugar, trial ? 2 : 3);
+    updateProduction(w);
+    assert.equal(wh.stock.sugarart || 0, trial ? 1 : 0);
+    assert.equal(wh.stock.whitesugar, trial ? 0 : 2);
+    assert.equal(wh.stock.honey, trial ? 0 : 1);
+    assert.equal(G.goodBase(c, 'sugarart'), 162);
+  }
+});
+
+test('s8CarrackCostは造船術、購入、毎日の維持費、半額の資産と下取りに効く', () => {
+  const trial = 's8CarrackCost';
+  for (const on of [false, true]) {
+    const w = startScenario('s8', { trial: on ? trial : '' });
+    const m = w.player.merchants[0];
+    const c = w.cities.seikai;
+    Object.assign(m, { city: c.id, transport: 'dhow' });
+    c.pop = 4000;
+    w.day = 150;
+    w.player.silver = 10000;
+    assert.ok(G.buyTech(w, 'carrack').ok);
+    assert.equal(w.player.silver, on ? 9000 : 8000);
+    const price = on ? 1800 : 2600, upkeep = on ? 5 : 7;
+    const before = G.dailyCost(w);
+    assert.equal(G.buyTransport(w, m.id, 'carrack').price, price - 450);
+    assert.equal(G.dailyCost(w) - before, upkeep - 3);
+    const loaded = G.deserialize(G.serialize(w));
+    assert.equal(G.netWorthParts(loaded).transports, price / 2);
+    assert.equal(G.buyTransport(loaded, m.id, 'dhow').price, 900 - price / 2);
+  }
+  const other = startScenario('s6', { trial: 's8SugarArt2,s8CarrackCost' });
+  assert.equal(G.transportDef(other, 'carrack').cost, 2600);
 });
 
 test('早耳は対象の売りだけ12%上がり、フリープレイでは予告の日に大祭の町が決まる', () => {
@@ -2788,6 +2866,109 @@ function festivalFireOrder(w) {
   const sell = ['honey', 'rawsugar'].map((good) => ({ good, fire: true }));
   return { c, m, need, stops: [{ city: c.id, sell }, { city: 'post1' }] };
 }
+
+test('s5の固定火入れ便は試しが切なら改修前のseed 99と一致し、入れても未選択の便は同じ結果', () => {
+  for (const trial of ['', 's5FirePass']) {
+    const w = startScenario('s5', { seed: 99, trial });
+    w.day = w.festivals[4].start - 8;
+    const { m, stops } = festivalFireOrder(w);
+    assert.ok(G.setOrder(w, m.id, { stops }).ok);
+    G.advance(w, 24, silent);
+    delete w.trials;
+    w.log = w.log.filter((e) => !['orderFireWarn', 'orderFireShortage'].includes(e.type));
+    const state = JSON.stringify(w, (_key, value) => Number.isFinite(value) ? Number(value.toFixed(6)) : value);
+    assert.equal(createHash('sha256').update(state).digest('hex'), '7c82cef553bc1ce723c69108087971b73cb7e40fe8f3379734d8651fa9545887');
+  }
+});
+
+test('s5FirePassは2種類を残して周回し、同じ祭りでは見送りを1回知らせる', () => {
+  const w = startScenario('s5', { seed: 99, trial: 's5FirePass' });
+  const fest = w.festivals[4];
+  w.day = fest.start - 20;
+  const { c, m, need, stops } = festivalFireOrder(w);
+  stops[0].firePass = true;
+  stops[0].sell = [{ good: 'honey', fire: true }];
+  stops[1].sell = [{ good: 'honey' }, { good: 'rawsugar' }];
+  m.cargo.rawsugar = 3;
+  assert.ok(G.setOrder(w, m.id, { stops }).ok);
+  assert.equal(m.travel.to, 'post1');
+  assert.ok(c.ignite == null);
+  assert.deepEqual(m.cargo, { honey: need, rawsugar: 3 });
+  assert.match(G.drainEvents(w).find((e) => e.type === 'orderFirePass').text, new RegExp(`大祭（${fest.start}日目から）まで火入れを見送る。次の寄港は\\d+日目ごろ`));
+  const loaded = G.deserialize(G.serialize(w));
+  assert.equal(loaded.player.merchants[0].order.stops[0].firePass, true);
+  Object.assign(m, { city: 'post1', travel: null });
+  G.runOrder(w, m);
+  assert.equal(m.cargo.honey, need);
+  assert.equal(m.cargo.rawsugar, 1);
+  Object.assign(m, { city: c.id, travel: null });
+  G.runOrder(w, m);
+  assert.ok(m.travel);
+  assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFirePass'));
+});
+
+test('s5FirePassは開幕直前に熟し続けるときだけ待ち、最終日の火入れも数える', () => {
+  for (const cool of [false, true]) {
+    const w = startScenario('s5', { seed: 99, trial: 's5FirePass' });
+    const fest = w.festivals[4];
+    w.day = fest.start - 3;
+    const { c, m, stops } = festivalFireOrder(w);
+    stops[0].firePass = true;
+    c.glucose = cool ? 120 : 200;
+    c.glucoseTarget = cool ? 0 : 200;
+    assert.ok(G.setOrder(w, m.id, { stops }).ok);
+    assert.equal(!!m.order.holding, !cool);
+    if (cool) {
+      assert.equal(m.travel.to, 'post1');
+      assert.ok(c.ignite == null);
+    } else {
+      w.day = fest.end - 1;
+      G.runOrder(w, m);
+      assert.equal(c.ignite, w.day);
+      G.advance(w, 1, silent);
+      assert.equal(c.festRushCount, 1);
+    }
+  }
+});
+
+test('s5FirePassは反動の延長、予告前、365日の境目と手の火入れを守る', () => {
+  for (const [day, start, announce, extra, pass, manual] of [
+    [364, 385, 355, 0, false], [364, 385, 355, 2, true], [365, 385, 355, 2, false],
+    [364, 380, 365, 0, false], [361, 380, 350, 0, true], [364, 380, 350, 0, false, true],
+  ]) {
+    const w = startScenario('s5', { seed: 99, trial: 's5FirePass' });
+    w.festivals = [{ id: 1, city: 'saito', announce, start, end: start + 10 }];
+    w.day = day;
+    w.player.mods.extraCrashDays = extra;
+    const { c, m, stops } = festivalFireOrder(w);
+    stops[0].firePass = true;
+    if (manual) assert.ok(G.trade(w, m.id, [{ good: 'honey', qty: -m.cargo.honey }, { good: 'rawsugar', qty: -1 }], { ignite: true }).ok);
+    else assert.ok(G.setOrder(w, m.id, { stops }).ok);
+    assert.equal(c.ignite == null, pass, `${day}・${start}・${announce}・${extra}`);
+  }
+});
+
+test('s5FirePassは既存便へ到着前に知らせ、会期中の補給品と数も知らせる', () => {
+  const w = startScenario('s5', { seed: 99, trial: 's5FirePass' });
+  const fest = w.festivals[4];
+  w.day = fest.start - 20;
+  const { c, m, need, stops } = festivalFireOrder(w);
+  m.city = 'post1';
+  assert.ok(G.setOrder(w, m.id, { stops }).ok);
+  const arrival = G.drainEvents(w).find((e) => e.type === 'orderFireWarn');
+  assert.match(arrival.text, new RegExp(`日目に会期の外で火が入る見込み。大祭は${fest.start}日目から`));
+  assert.match(arrival.text, /大祭前は見送る.*fire:品@pass/);
+  G.warnFirePass(w, m);
+  assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFireWarn'));
+  w.day = fest.start;
+  Object.assign(m, { city: c.id, travel: null, cargo: { honey: need - 2 } });
+  for (const g of w.scenario.goods.filter((g) => G.GOODS[g].kind === 'sweet')) c.stock[g] = 0;
+  stops[0].firePass = true;
+  stops[0].sell = [{ good: 'honey', fire: true }];
+  assert.ok(G.setOrder(w, m.id, { stops }).ok);
+  const shortage = G.drainEvents(w).find((e) => e.type === 'orderFireShortage');
+  assert.match(shortage.text, /蜂蜜あと2個.*粗糖.*各1個/);
+});
 
 test('s5の定期便は大祭を待つ間に白糖を1個残し、粗糖と一緒に売って火を入れる', () => {
   const w = startScenario('s5', { seed: 99 });

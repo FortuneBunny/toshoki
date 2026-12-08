@@ -11,6 +11,7 @@ import { BALANCE as B } from '../data/balance.js';
 import { findPath, tripDays, seasonOf, SEASON_NAMES } from './caravan.js';
 import { cityWants } from './market.js';
 import { dailyDemand, growthPlan } from './city.js';
+import { hasTrial } from '../data/trials.js';
 
 // シナリオの定義: portMarket: { city, good, first, gap（なければ1回だけ）, lead, days, rate: 空きの戻り（個/日）, max: 空きの上限, price: 市の値の倍率,
 //   cap: 2回目からの市で、全船を合わせて買う上限。
@@ -120,7 +121,8 @@ function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) 
   const normal = baseWants(city, good);
   const trial = !normal && x?.id === 1 && !!sc.trial;
   const open = normal || trial;
-  const limit = trial ? sc.trial : x?.id > 1 ? sc.cap ?? null : null;
+  const limit = trial ? sc.trial : x?.id > 1 ? sc.cap ?? null
+    : x?.id === 1 && hasTrial(world, 's6FirstCap') && normal ? 60 : null;
   const left = Math.max(0, (limit ?? Infinity) - Math.floor(x?.sold || 0));
   const eligible = !!(m && x && open && (!sc.from ||
     (m.lastFrom === sc.from && m.city === city.id && m.arriveDay >= x.start && m.arriveDay < x.end)));
@@ -173,7 +175,7 @@ export function firstMarketUpgradeText(world, city, oldPop) {
   const x = world.markets?.[0];
   if (!sc?.trial || sc.city !== city.id || !x || world.day < x.announce || world.day >= x.end) return '';
   if (baseWants({ ...city, pop: oldPop }, sc.good) || !baseWants(city, sc.good)) return '';
-  return `最初の港の市（${x.start}〜${x.end - 1}日目）は「試しの市・${sc.trial}袋」から「上限なし」に変わった。`;
+  return `最初の港の市（${x.start}〜${x.end - 1}日目）は「試しの市・${sc.trial}袋」から「${marketCapacityText(world, x)}」に変わった。`;
 }
 
 // 今この商人が、この港でその品を売れる数

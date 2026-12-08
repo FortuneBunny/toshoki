@@ -2,6 +2,17 @@
 import { BALANCE as B } from './balance.js';
 import { PORT_MARKET_S6 } from './scenarios.js';
 import { HAYAMIMI_EVENT_BONUS } from './heirlooms.js';
+import { hasTrial } from './trials.js';
+
+export const TRIAL_HELP = {
+  s6FirstCap: '白檀港の第1市は全船で町15袋、都市60袋まで。途中で都市になっても売った分は引く。',
+  s5FirePass: '祭都の定期便で「大祭前は見送る」を選べる。364日目までは、予告済みの大祭まで残り1〜20日（反動を延ばす家訓ならその分も加える）の会期外で火入れを見送る。開幕まで4日以内で熟し続ける見込みなら待ち、それ以外は火入れの分を残して周回する。CLIでは火入れの品を fire:品@pass と書く。',
+  s8SugarArt2: '砂糖細工1個を白糖2個と蜂蜜1個で作る。基準価格は162銀。',
+  s8CarrackCost: '大型帆船の造船術は1,000銀、船は1,800銀、維持費は毎日5銀。',
+};
+
+export const activeTrialText = (world) =>
+  Object.entries(TRIAL_HELP).filter(([id]) => hasTrial(world, id)).map(([id, line]) => `【試しの決まり】${id}　${line}`);
 
 export function ruleText(world, id) {
   switch (id) {
@@ -30,7 +41,8 @@ export function rulesText(world) {
   const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
   const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  return `${rules}\n${lines.map((line) => `・${line}`).join('\n')}`;
+  const text = hasTrial(world, 's6FirstCap') ? rules.replace('都市なら上限なし', '都市なら全船で60袋まで') : rules;
+  return [text, ...lines.map((line) => `・${line}`), ...activeTrialText(world)].join('\n');
 }
 
 const baseRules = (group, cost) => `【ルールの説明】

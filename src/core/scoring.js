@@ -1,7 +1,7 @@
 // 目標の判定、資産の計算、ランク
 import { GOODS } from '../data/goods.js';
 import { BUILDINGS } from '../data/buildings.js';
-import { TRANSPORTS } from '../data/transports.js';
+import { transportDef } from '../data/transports.js';
 import { cityTier, tierName } from './city.js';
 import { cityWants, goodBase, quote } from './market.js';
 import { emit } from './events.js';
@@ -26,7 +26,7 @@ export function netWorthParts(world) {
   };
   for (const m of pl.merchants) {
     parts.cargo += goodsValue(world.cities[m.travel?.to || m.city], m.cargo);
-    parts.transports += TRANSPORTS[m.transport].cost * 0.5;
+    parts.transports += transportDef(world, m.transport).cost * 0.5;
   }
   for (const [cid, wh] of Object.entries(pl.warehouses)) parts.warehouses += goodsValue(world.cities[cid], wh.stock);
   for (const b of pl.buildings) parts.workshops += BUILDINGS[b.type].cost * 0.5;

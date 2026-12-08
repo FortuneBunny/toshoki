@@ -6,6 +6,13 @@ import { cityTier } from './city.js';
 import { emit } from './events.js';
 import { recipeUsable, neededTech } from './techs.js';
 import { BALANCE as B } from '../data/balance.js';
+import { hasTrial } from '../data/trials.js';
+
+function recipesFor(world, type) {
+  const recipes = BUILDINGS[type].recipes || [];
+  if (!hasTrial(world, 's8SugarArt2')) return recipes;
+  return recipes.map((r) => r.out.sugarart ? { ...r, in: { ...r.in, whitesugar: 2 } } : r);
+}
 
 // world があれば、そのシナリオで使える作り方の材料だけ
 export function buildingInputs(type, world = null, building = null) {
@@ -17,7 +24,7 @@ export function buildingInputs(type, world = null, building = null) {
 
 // そのシナリオで使える作り方（材料も産物もシナリオにあるもの）。技術が要るものは、要る技術の名前を lock に入れる
 export function recipeList(world, type) {
-  return (BUILDINGS[type].recipes || [])
+  return recipesFor(world, type)
     .filter((r) => [...Object.keys(r.in), ...Object.keys(r.out)].every((g) => world.scenario.goods.includes(g)))
     .map((r) => ({ ...r, lock: neededTech(world, 'recipes', r.name) }));
 }
@@ -36,7 +43,7 @@ export function howToMake(world, good) {
 export const recipeLine = (r) => `${Object.entries(r.in).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}→${Object.entries(r.out).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}${r.lock ? `（要: ${r.lock}）` : ''}`;
 
 function usableRecipes(world, b) {
-  return BUILDINGS[b.type].recipes.filter((r) => (r.minTier ?? 0) <= cityTier(world.cities[b.city]) &&
+  return recipesFor(world, b.type).filter((r) => (r.minTier ?? 0) <= cityTier(world.cities[b.city]) &&
     (!b.recipe || b.recipe === r.name) && recipeUsable(world, r.name) &&
     [...Object.keys(r.in), ...Object.keys(r.out)].every((g) => world.scenario.goods.includes(g)));
 }

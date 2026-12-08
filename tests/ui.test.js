@@ -63,7 +63,7 @@ function browser(t, hash = '') {
   document.createElementNS = (_, tag) => new Element(tag);
   document.createTextNode = (text) => new Element('#text', text);
   document.querySelector = (selector) => document.body.querySelector(selector);
-  const ids = Object.fromEntries(['app', 'toasts'].map((id) => [id, new Element('div')]));
+  const ids = Object.fromEntries(['app', 'toasts', 'fx-layer'].map((id) => [id, new Element('div')]));
   document.body.append(...Object.values(ids));
   document.getElementById = (id) => ids[id];
   const storage = new Map();
@@ -525,6 +525,102 @@ test('画面とセーブで120袋を既定にし、古い #trial を使っても
   app.save();
   const save = localStorage.getItem('toshoki.save.v1');
   assert.deepEqual(G.deserialize(save).trials, app.world.trials);
+});
+
+test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', async (t) => {
+  const { document } = browser(t, '#trial=s6FirstCap&seed=77');
+  await import('../src/ui/app.js?first-cap');
+  const app = window.__toshoki;
+  app.startScenario('s6');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const first = w.markets[0], m = w.player.merchants[0];
+  w.day = first.start;
+  first.sold = 15;
+  w.cities.byakudan.pop = 4000;
+  Object.assign(m, { city: 'byakudan', lastFrom: 'koshou', arriveDay: w.day, transport: 'dhow', cargo: { spice: 90 } });
+  app.render();
+  assert.match(document.querySelector('.goalhint').textContent, /上限60袋・残り45袋/);
+  document.body.find((e) => e.tag === 'button' && e.textContent === '交易').click();
+  const dialog = () => document.querySelector('.trade-modal');
+  assert.match(dialog().textContent, /上限60袋・残り45袋/);
+  dialog().find((e) => e.tag === 'button' && e.attrs.title === '全部売る').click();
+  dialog().find((e) => e.tag === 'button' && e.textContent === '取引を確定').click();
+  assert.equal(first.sold, 60);
+  assert.equal(m.cargo.spice, 45);
+});
+
+test('#trial=s5FirePassで定期便を見送りに切り替え、セーブして元に戻せる', async (t) => {
+  const { document } = browser(t, '#trial=s5FirePass&seed=99');
+  await import('../src/ui/app.js?fire-pass');
+  const app = window.__toshoki;
+  app.startScenario('s5');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const m = w.player.merchants[0];
+  assert.ok(G.setOrder(w, m.id, { hold: true, stops: [
+    { city: 'saito', sell: [{ good: 'honey', min: 0, fire: true }] }, { city: 'ine' },
+  ] }).ok);
+  app.render();
+  const button = (label) => document.body.find((e) => e.tag === 'button' && e.textContent === label);
+  const check = (checked) => {
+    const input = document.querySelector('.modal').find((e) => e.tag === 'label' && e.textContent === '大祭前は見送る').firstChild;
+    input.checked = checked;
+    input.dispatchEvent(new Event('change'));
+  };
+  button('定期便').click();
+  check(true);
+  button('定期便を開始').click();
+  assert.equal(G.deserialize(localStorage.getItem('toshoki.save.v1')).player.merchants[0].order.stops[0].firePass, true);
+  escape(document);
+  button('定期便').click();
+  check(false);
+  button('定期便を開始').click();
+  assert.equal(m.order.stops[0].firePass, undefined);
+});
+
+test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造船術と大型帆船を買える', async (t) => {
+  const { document } = browser(t, '#trial=s8SugarArt2,s8CarrackCost&seed=77');
+  await import('../src/ui/app.js?trade-and-craft');
+  const app = window.__toshoki;
+  app.startScenario('s8');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  assert.deepEqual(w.trials, ['s8SugarArt2', 's8CarrackCost']);
+  w.day = 150;
+  w.player.silver = 20000;
+  const m = w.player.merchants[0], post = w.cities.post1;
+  post.pop = 4000;
+  assert.ok(G.expandMarket(w, post.id).ok);
+  app.state.selCity = post.id;
+  app.render();
+  const modal = () => document.querySelector('.modal');
+  const button = (label, root = document.body) => root.find((e) => e.tag === 'button' && e.textContent === label);
+  const tech = (name) => modal().find((e) => e.classes.has('tech-row') && e.textContent.includes(name));
+  button('技術').click();
+  assert.match(tech('砂糖細工の技法').textContent, /白糖2\+蜂蜜1→砂糖細工1/);
+  assert.match(tech('大型帆船の造船術').textContent, /1000銀/);
+  button('買う', tech('大型帆船の造船術')).click();
+  button('買う', tech('砂糖細工の技法')).click();
+  button('閉じる', modal()).click();
+  document.body.find((e) => e.tag === 'button' && /^菓子工房 \d+銀/.test(e.textContent)).click();
+  assert.match(modal().textContent, /白糖2\+蜂蜜1→砂糖細工1/);
+  button('決定', modal()).click();
+  assert.equal(w.player.buildings[0].type, 'confectionery');
+  const port = w.cities.seikai;
+  port.pop = 4000;
+  Object.assign(m, { city: port.id, transport: 'dhow' });
+  app.render();
+  button('乗り物を替える').click();
+  assert.match(modal().textContent, /大型帆船.*維持費5\/日/);
+  button('1350銀', modal()).click();
+  assert.equal(m.transport, 'carrack');
 });
 
 test('開拓魂の開設と格上げに元の費用と開拓魂の維持費を出す', async (t) => {

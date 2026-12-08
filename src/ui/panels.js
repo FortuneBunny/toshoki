@@ -2,7 +2,7 @@
 import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
-import { rulesText, ruleText } from '../data/help.js';
+import { rulesText, ruleText, activeTrialText } from '../data/help.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
 import { postUpgradeText } from './postUpgradeText.js';
 
@@ -305,7 +305,7 @@ function overview(app) {
   const box = h('div', {});
   const sc = world.scenario;
   add(box, h('div', { class: 'panel-title' }, `${sc.no}. ${sc.title}`));
-  add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, sc.intro));
+  add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, sc.intro), ...activeTrialText(world).map((line) => h('div', { class: 'dim' }, line)));
   add(box, h('div', { class: 'faint', style: { fontSize: '11px', marginTop: '4px' } }, `ランク: S=${Math.floor(sc.deadline * (sc.rankS ?? 0.55))}日以内 / A=${Math.floor(sc.deadline * 0.75)}日以内 / B=期限内`));
   const active = world.contracts.filter((c) => !c.done && !c.failed);
   if (active.length) add(box, h('div', { class: 'section' }, '大口注文'), active.map((c) => contractEl(world, c)));
@@ -524,6 +524,9 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       add(box, h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), h('select', { onchange: (e) => { st.city = e.target.value; if (!world.player.warehouses[st.city]) { st.unload = []; st.load = []; } draw(); } }, cityOpts(st.city)),
         h('span', { style: { flex: 1 } }), stops.length > 2 ? h('button', { class: 'btn tiny danger', onclick: () => { stops.splice(i, 1); draw(); } }, '削除') : null));
       (st.sell ||= []).forEach((x, j) => add(box, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
+      if (G.firePassCity(world, st.city) && st.sell.some((x) => x.fire && GOODS[x.good]?.kind === 'sweet')) {
+        add(box, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => { if (e.target.checked) st.firePass = true; else delete st.firePass; } }), '大祭前は見送る'));
+      } else if (st.firePass) delete st.firePass;
       (st.buy ||= []).forEach((x, j) => add(box, h('div', { class: 'row' }, '買う', h('select', { onchange: (e) => { x.good = e.target.value; x.max = maxFor(st.city, x.good, x.qty, sellerOf(x.good, i)); draw(); } }, goodOpts(x.good)), h('input', { type: 'number', value: x.qty, onchange: (e) => { x.qty = Number(e.target.value); } }), '個まで、上限', h('input', { type: 'number', step: '0.1', value: x.max === Infinity ? '' : x.max, onchange: (e) => { x.max = e.target.value === '' ? Infinity : Number(e.target.value); } }), '銀', h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.buy.splice(j, 1); draw(); } }, '✕'))));
       // 目標の町（育てる・熟させる町）で食べ物を買う行は赤で知らせる（画面だけのテスト8回目の Opus: 自分で組んだ便が祭都から麦を持ち出していて、55日気づかなかった）
       const takeFood = (st.buy || []).filter((x) => GOODS[x.good]?.kind === 'food' && (world.scenario.goals || []).some((g) => g.city === st.city));
@@ -638,7 +641,7 @@ export function ledgerDialog(app) {
   // （売ったときの利益の知らせだけでは、給金を引いた本当の儲けが分からなかった。画面だけのテスト（Sol）の指摘）
   const orderRows = world.player.merchants.filter((m) => m.order).map((m) => {
     const days = Math.max(0, world.day - (m.order.since ?? world.day));
-    const perDay = G.BALANCE.merchantWage + G.TRANSPORTS[m.transport].upkeep + (m.order.guards || 0) * G.BALANCE.guardWage;
+    const perDay = G.BALANCE.merchantWage + G.transportDef(world, m.transport).upkeep + (m.order.guards || 0) * G.BALANCE.guardWage;
     const net = (m.order.profit || 0) - perDay * days;
     return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
   });
