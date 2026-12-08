@@ -262,11 +262,11 @@ function cityPanel(app, id) {
   add(box, h('div', { class: 'section' }, '道'));
   for (const e of world.edges.filter((x) => x.a === id || x.b === id)) {
     const other = world.cities[e.a === id ? e.b : e.a];
-    const road = (world.scenario.buildings || []).includes('road') && e.kind === 'trail' && !G.pathCheck(world, 'road', e.a, e.b) && G.planPath(world, e.a, e.b, 'road', { trail: e });
+    const road = e.kind === 'trail' && G.planRoadUpgrade(world, e.id);
     const danger = G.edgeDanger(world, e);
     add(box, h('div', { class: 'dim', style: { fontSize: '12px', display: 'flex', gap: '6px', alignItems: 'center' } },
       `→ ${other.name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${danger ? `  ⚔危険度${danger}` : ''}${e.monsoon ? '  季節風' : ''}`,
-      road ? h('button', { class: 'btn tiny', onclick: () => app.confirm(`街道に整備（${road.cost}銀）`, '小道を街道にすると荷車が通れる。', () => app.run(() => G.upgradeRoad(world, e.id), 'road')) }, '整備') : null));
+      road?.ok ? h('button', { class: 'btn tiny', onclick: () => app.confirm(`街道に整備（${road.cost}銀）`, '小道を街道にすると荷車が通れる。', () => app.run(() => G.upgradeRoad(world, e.id), 'road')) }, '整備') : null));
   }
   return box;
 }
@@ -490,6 +490,13 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
   const goodOpts = (sel) => goods.map((g) => h('option', { value: g, selected: g === sel || undefined }, GOODS[g].name));
   // ✕で行を消すと下の行が上に詰まる。続けて押して別の行を消さないように、少しの間は効かなくする（画面だけのテスト7回目の Opus）
   let lastDel = 0;
+  const showWarning = (warning) => {
+    if (!warning) return;
+    app.state.modals++;
+    modal(app, `${m.name}の定期便`, h('div', {}, warning.split('\n').map((text) => h('p', { class: 'amber' }, text))), (dismiss) => [
+      h('button', { class: 'btn primary', onclick: dismiss }, '閉じる'),
+    ]);
+  };
   const draw = () => {
     clear(body);
     stops = tab === 'alt' ? altStops : baseStops;
@@ -505,7 +512,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       // 予告に合わせる: 隊商市に着く日が期間に入るよう、行く日数だけ前へずらす
       if (shifts.length) add(body, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '予告に合わせる:'), shifts.map((x) => h('button', { class: 'btn tiny', onclick: () => { fit(x); draw(); } }, `${world.cities[x.low].name}が安い→${world.cities[x.fair].name}の隊商市（${x.start}〜${win0(x)}日目に売れる）`))));
       add(body, h('div', { class: 'row', style: { margin: '6px 0' } },
-        h('button', { class: 'btn primary small', onclick: () => { const r = G.setOrderAlt(world, mid, { stops: altStops, from: altFrom, until: altUntil }); if (!r.ok) return app.error(r.error); app.toast(`臨時の便を予約した（${altFrom}〜${altUntil}日目）`); flushOut(); } }, '臨時の便を予約する'),
+        h('button', { class: 'btn primary small', onclick: () => { const r = G.setOrderAlt(world, mid, { stops: altStops, from: altFrom, until: altUntil }); if (!r.ok) return app.error(r.error); app.toast(`臨時の便を予約した（${altFrom}〜${altUntil}日目）`); flushOut(); showWarning(r.warning); } }, '臨時の便を予約する'),
         null));
     }
     if (tab === 'base') add(body, guardRow(), gangRow());
@@ -567,12 +574,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       if (!r.ok) return app.error(r.error);
       close();
       app.afterOrder(mid);
-      if (r.warning) {
-        app.state.modals++;
-        modal(app, `${m.name}の定期便`, h('p', { class: 'amber' }, r.warning), (dismiss) => [
-          h('button', { class: 'btn primary', onclick: dismiss }, '閉じる'),
-        ]);
-      }
+      showWarning(r.warning);
     } }, tab === 'alt' ? 'いつもの便を開始' : '定期便を開始'),
   ], { wide: true });
   function flushOut() { md.close(); app.render(); }

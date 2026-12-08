@@ -22,7 +22,7 @@ import { checkGoals } from './scoring.js';
 import { gainRep as gainRepFromAction } from './trade.js';
 import { postGrade, gradeName, postUpkeep } from './posts.js';
 import { absorbAround } from './pioneer.js';
-import { buildPath } from './paths.js';
+import { gridKey, P } from './grid.js';
 import { buildingUsable, producerUsable, neededTech } from './techs.js';
 
 const fail = (error) => ({ ok: false, error });
@@ -455,7 +455,8 @@ export function setOrderAlt(world, mid, { stops, from, until, shift }) {
   emit(world, { type: 'order', merchant: m.id, text: `${m.name}の臨時の便を予約した（${from}〜${until}日目: ${r.stops.map((s) => world.cities[s.city].name).join('→')}）。期間に入ってから町に着いたとき（または町を出るとき）切り替わり、過ぎたら元の便に戻る${cut.length ? `（重なる予約: ${cut.join('、')}）` : ''}` });
   // 待っている商人も、すぐ新しい予約へ（走っている予約を置き換えると、いつもの便に戻って待ち続けた。25回目の Opus）
   if (!m.travel && !o.paused && switchAlt(world, m) && o.stops[o.next]?.city === m.city) runOrder(world, m);
-  return { ok: true };
+  const warning = noteOrderLoad(world, m, r.stops);
+  return warning ? { ok: true, warning } : { ok: true };
 }
 
 // 予約を消す（id を省くと全部）
@@ -493,6 +494,7 @@ export function setOrder(world, mid, order) {
     order.stops.forEach((s, i) => { const r = findPath(world, here, s.city, m.transport); if (r && r.days < best) { best = r.days; idx = i; } });
   }
   m.order.next = Math.max(0, idx);
+  const loadWarning = noteOrderLoad(world, m, order.stops);
   waitRoomNote(world, m);
   const empty = !cargoUsed(m);
   const traveling = !!m.travel;
@@ -503,9 +505,25 @@ export function setOrder(world, mid, order) {
   if (empty && !cargoUsed(m) && headingThere && next.sell?.length && !next.buy?.length && !next.load?.length) {
     const warning = `積荷が空のまま${world.cities[next.city].name}へ向かう便です。先に仕入れる所から始めると早く荷を届けられます。`;
     emit(world, { type: 'orderStartNote', merchant: m.id, city: next.city, text: warning });
-    return { ok: true, warning };
+    return { ok: true, warning: [loadWarning, warning].filter(Boolean).join('\n') };
   }
-  return { ok: true };
+  return loadWarning ? { ok: true, warning: loadWarning } : { ok: true };
+}
+
+// 上限なしの積み込みに気づけるように、確定したときだけ知らせる。
+export function noteOrderLoad(world, m, stops) {
+  const warnings = [];
+  for (const st of stops) {
+    if (!st.waitFor) continue;
+    const waiting = st.waitFor.good;
+    const goods = [...new Set((st.load || []).map(String).filter((g) => g !== waiting && !g.includes('*')))];
+    if (!goods.length) continue;
+    warnings.push(`${world.cities[st.city].name}で${goods.map((g) => GOODS[g].name).join('・')}を上限なしで積むと、待っている${GOODS[waiting].name}が積めなくなることがある。積む数に上限を付けると確実`);
+  }
+  if (!warnings.length) return;
+  const text = warnings.join('。');
+  emit(world, { type: 'orderStartNote', merchant: m.id, text });
+  return text;
 }
 
 // 待つ品の前に、ほかの品で荷台が埋まると、待つ数に永遠に届かない（26回目の Opus: 糖蜜で埋まり、白糖20個を待ち続けた）
@@ -514,8 +532,8 @@ function waitRoomNote(world, m) {
     const w = st.waitFor;
     if (!w) continue;
     const others = (st.load || []).map((x) => String(x).split('*')).filter(([g]) => g !== w.good);
-    if (!others.length) continue;
-    const used = others.reduce((a, [g, cap]) => a + (cap ? Number(cap) * GOODS[g].weight : Infinity), 0);
+    if (!others.length || others.some(([, cap]) => cap === undefined)) continue;
+    const used = others.reduce((a, [g, cap]) => a + Number(cap) * GOODS[g].weight, 0);
     if (w.qty * GOODS[w.good].weight + used <= cargoCap(m)) continue;
     emit(world, { type: 'orderNote', merchant: m.id, city: st.city, bad: true, text: `${m.name}: ${world.cities[st.city]?.name || st.city}で${GOODS[w.good].name}を${w.qty}個まで待つが、${others.map(([g, cap]) => `${GOODS[g].name}${cap ? `${cap}個` : '（上限なし）'}`).join('・')}も積むので、荷台が先に埋まると待つ数に届かない。ほかの品に「*個数」の上限をつけるか、待つ数を減らす` });
   }
@@ -562,12 +580,34 @@ export function clearOrder(world, mid) {
   return { ok: true };
 }
 
-export function upgradeRoad(world, edgeId) {
-  const e = world.edges.find((x) => x.id === Number(edgeId));
-  if (!e) return fail('その道はない');
+export function planRoadUpgrade(world, edgeId) {
+  const edge = world.edges.find((x) => x.id === Number(edgeId));
+  if (!edge) return fail('その道はない');
   if (!(world.scenario.buildings || []).includes('road')) return fail('このシナリオでは道を整備できない');
-  if (e.kind !== 'trail') return fail('整備できるのは小道だけ');
-  return buildPath(world, e.a, e.b, 'road', { trail: e });
+  if (edge.kind !== 'trail') return fail('整備できるのは小道だけ');
+  const tiles = world.grid.edgeTiles[edge.id];
+  if (!tiles?.length) return fail('その道の道筋がない');
+  const cost = Math.round(edge.len * BUILDINGS.road.costPerLength);
+  const newTiles = tiles.filter(([x, y]) => world.grid.path[gridKey(x, y)] < P.ROAD).length;
+  return { ok: true, edge, tiles, cost, newTiles };
+}
+
+export function upgradeRoad(world, edgeId) {
+  const plan = planRoadUpgrade(world, edgeId);
+  if (!plan.ok) return plan;
+  const { edge, tiles, cost } = plan;
+  if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
+  world.player.silver -= cost;
+  edge.kind = 'road';
+  for (const [x, y] of tiles) {
+    const k = gridKey(x, y);
+    if (world.grid.path[k] >= P.ROAD) continue;
+    world.grid.path[k] = P.ROAD;
+    world.gridMods.push({ x, y, path: P.ROAD });
+  }
+  world.grid.version++;
+  emit(world, { type: 'road', big: true, text: `${world.cities[edge.a].name}〜${world.cities[edge.b].name}の小道を街道に整備した！荷車が通れる` });
+  return { ok: true, cost, tiles: plan.newTiles };
 }
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）

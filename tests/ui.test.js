@@ -127,6 +127,41 @@ test('空荷で売り先へ向かう便の知らせを定期便の窓で読め�
   assert.equal(app.state.modals, 0);
 });
 
+test('定期便の窓でいつもの便と臨時の便の積み待ちを設定時に一度知らせる', (t) => {
+  const { document } = browser(t);
+  const world = G.createWorld('s3', { seed: 42 });
+  G.chooseFamily(world, G.familyList(world)[0].id);
+  const site = G.foundSites(world, 1)[0];
+  assert.ok(G.foundPost(world, site.x, site.y).ok);
+  const m = world.player.merchants[0];
+  const stops = [
+    { city: 'post1', load: ['whitesugar', 'molasses'], waitFor: { good: 'whitesugar', qty: 14 } },
+    { city: 'suitou' },
+  ];
+  assert.ok(G.setOrder(world, m.id, { stops, hold: true }).ok);
+  const app = {
+    world, state: { modals: 1 },
+    afterOrder() {},
+    modalClosed() { this.state.modals--; },
+    toast() {},
+    render() {},
+  };
+  const notice = /糖蜜を上限なしで積むと、待っている白糖が積めなくなることがある/g;
+  orderDialog(app, m.id);
+  document.body.find((e) => e.tag === 'button' && e.textContent === '定期便を開始').click();
+  assert.equal(document.body.textContent.match(notice)?.length, 1);
+  escape(document);
+
+  app.state.modals++;
+  orderDialog(app, m.id, { alt: true });
+  document.body.find((e) => e.tag === 'button' && e.textContent === '臨時の便を予約する').click();
+  assert.equal(m.order.alts.length, 1);
+  assert.equal(document.body.textContent.match(notice)?.length, 1);
+  escape(document);
+  assert.equal(document.body.textContent.match(notice), null);
+  assert.equal(app.state.modals, 0);
+});
+
 test('設定を切り替えても設定の窓が時間を止める', (t) => {
   const { document } = browser(t);
   const app = { settings: { sound: true, music: true }, state: { modals: 1 },

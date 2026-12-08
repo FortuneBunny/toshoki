@@ -30,7 +30,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     return w;
   };
 
-  await t.test('s3の未達成目標、工房のレシピ、荷台を埋める設定の拒否', async () => {
+  await t.test('s3の未達成目標、工房のレシピ、荷台が埋まる設定の注意', async () => {
     const w = setup('s3');
     w.stats.soldValue = { whitesugar: 8981 };
     w.player.warehouses.post1 ||= { stock: {} };
@@ -46,10 +46,17 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
       ['edit', '1', 'post1 load:molasses wait:whitesugar*14'],
       ['alt', 'post1 load:molasses wait:whitesugar*14', 'suitou sell:whitesugar', '--from', '1', '--until', '10'],
     ]) {
-      await assert.rejects(cli('order', ...args), { stdout: /待つ数に届かない/ });
-      assert.deepEqual((await load()).player.merchants[0].order, w.player.merchants[0].order);
+      const result = await cli('order', ...args);
+      assert.equal(result.match(/糖蜜を上限なしで積むと、待っている白糖が積めなくなることがある/g)?.length, 1);
+      const order = (await load()).player.merchants[0].order;
+      const stops = args[0] === 'alt' ? order.alts.at(-1).stops : order.stops;
+      assert.deepEqual(stops[0].load, ['molasses']);
+      assert.deepEqual(stops[0].waitFor, { good: 'whitesugar', qty: 14 });
     }
-    assert.match(await cli('order', 'add', 'post1 load:molasses*1,whitesugar wait:whitesugar*14', 'suitou sell:whitesugar'), /定期便:/);
+    const capped = await cli('order', 'add', 'post1 load:molasses*1,whitesugar wait:whitesugar*14', 'suitou sell:whitesugar');
+    assert.match(capped, /定期便:/);
+    assert.doesNotMatch(capped, /糖蜜を上限なしで積むと/);
+    assert.doesNotMatch(await cli('order', 'list'), /糖蜜を上限なしで積むと/);
   });
 
   await t.test('開拓魂の見込みと格上げの結果に維持費が消えると出る', async () => {
@@ -120,13 +127,22 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.match(shop, /住みついた2団・運んでいる途中1団.*3団まで/);
     assert.doesNotMatch(shop, /次 12000銀/);
     assert.doesNotMatch(await cli('status'), /開拓団（12000銀、200人.*を送れる/);
-    const cost = (await cli('path', e.a, e.b, 'road')).match(/新しく\d+マス、(\d+)銀/)[1];
-    assert.equal(cost, '400');
+    const tiles = w.grid.edgeTiles[e.id];
+    const cost = (await cli('path', e.a, e.b, 'road')).match(/格上げ\d+マス、(\d+)銀/)[1];
+    assert.equal(cost, '360');
+    assert.match(await cli('path', e.b, e.a, 'road', 'confirm'), /整備した（\d+マス、360銀）/);
+    const viaPath = await load();
+    assert.equal(viaPath.player.silver, w.player.silver - Number(cost));
+    assert.deepEqual(viaPath.grid.edgeTiles[e.id], tiles);
+    await put(w);
     assert.match(await cli('road', String(e.id)), new RegExp(`整備: ${cost}銀`));
     assert.match(await cli('road', String(e.id), 'confirm'), new RegExp(`整備した（${cost}銀）`));
     const upgraded = await load();
     assert.equal(upgraded.player.silver, w.player.silver - Number(cost));
     assert.equal(upgraded.edges.find((edge) => edge.id === 10).kind, 'road');
+    assert.deepEqual(upgraded.grid.edgeTiles[e.id], tiles);
+    const raised = new Set(tiles.map(([x, y]) => G.gridKey(x, y)));
+    assert.ok([...w.grid.path].every((v, i) => upgraded.grid.path[i] === (raised.has(i) ? G.P.ROAD : v)));
     assert.equal(G.pathsBuilt(upgraded), G.pathsBuilt(w));
     assert.doesNotMatch(await cli('travel', post.id, '--nowait', '--force', '-m', '1'), /空荷で出発/);
   });
@@ -435,6 +451,7 @@ test('CLIの order add は空荷で売り先へ向かう便を一度知らせる
   assert.equal(out.match(/積荷が空のまま/g)?.length, 1);
   assert.equal(G.deserialize(await readFile(target, 'utf8')).player.merchants[0].travel?.to, 'toumitsu');
   assert.doesNotMatch(await cli('order'), /積荷が空のまま/);
+
 });
 
 test('CLIは明示した最低売値を使い、商人を指定した wait も長老の援助で止まる', async (t) => {

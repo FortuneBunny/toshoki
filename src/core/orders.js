@@ -351,8 +351,6 @@ export function validateOrder(world, order) {
     if (s.waitFor) {
       if (!Object.hasOwn(GOODS, s.waitFor.good)) return `不明な品物: ${s.waitFor.good}`;
       if (!(s.waitFor.qty > 0)) return '待つ数は1以上';
-      const fillsCargo = (s.load || []).find((item) => !String(item).includes('*') && item !== s.waitFor.good);
-      if (fillsCargo) return `${world.cities[s.city].name}で${GOODS[fillsCargo].name}を上限なしで積むと、${GOODS[s.waitFor.good].name}が待つ数に届かない。積む品に「*個数」の上限をつける`;
       s.waitFor.qty = Math.ceil(s.waitFor.qty);
     }
   }

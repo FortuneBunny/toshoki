@@ -1716,7 +1716,7 @@ test('s7: ライバルの隊商も市の総量を取り合う。残りの分し�
   assert.equal(m.cargo.whitesugar, 13);
 });
 
-test('待つ品と別の品を上限なしで積む便は確定せず、臨時の便の下書きは市の品だけを上限なしで積む', () => {
+test('待つ品と別の品を上限なしで積む便は設定時に一度知らせ、臨時の便の下書きは市の品だけを上限なしで積む', () => {
   const w = G.createWorld('s3', { seed: 11 });
   const s = G.foundSites(w, 1)[0];
   G.foundPost(w, s.x, s.y);
@@ -1724,11 +1724,25 @@ test('待つ品と別の品を上限なしで積む便は確定せず、臨時�
   const home = { city: p, buy: [], sell: [], load: ['whitesugar*14', 'molasses'], waitFor: { good: 'whitesugar', qty: 14 } };
   const away = { city: 'suitou', buy: [], sell: [{ good: 'whitesugar', min: 35 }], load: [] };
   G.drainEvents(w);
-  assert.match(G.setOrder(w, 1, { stops: [home, away] }).error, /待つ数に届かない/);
+  const notice = /糖蜜を上限なしで積むと、待っている白糖が積めなくなることがある/;
   const m = w.player.merchants[0];
-  assert.ok(!m.order && !m.travel);
-  assert.deepEqual(G.drainEvents(w), []);
-  assert.ok(G.setOrder(w, 1, { stops: [{ ...home, load: ['whitesugar*14', 'molasses*2'] }, away], hold: true }).ok);
+  const result = G.setOrder(w, 1, { stops: [home, away], hold: true });
+  assert.ok(result.ok);
+  assert.match(result.warning, notice);
+  assert.deepEqual(m.order.stops[0].load, home.load);
+  assert.equal(G.drainEvents(w).filter((e) => e.type === 'orderStartNote' && notice.test(e.text)).length, 1);
+  assert.equal(G.drainEvents(w).length, 0);
+  const bad = { ...home, waitFor: { good: 'unknown', qty: 14 } };
+  assert.match(G.setOrder(w, 1, { stops: [bad, away] }).error, /不明な品物/);
+  const capped = G.setOrder(w, 1, { stops: [{ ...home, load: ['whitesugar*14', 'molasses*2'] }, away], hold: true });
+  assert.ok(capped.ok);
+  assert.equal(capped.warning, undefined);
+  G.drainEvents(w);
+  const alt = G.setOrderAlt(w, 1, { stops: [home, away], from: 5, until: 20 });
+  assert.ok(alt.ok);
+  assert.match(alt.warning, notice);
+  assert.deepEqual(m.order.alts[0].stops[0].waitFor, home.waitFor);
+  assert.equal(G.drainEvents(w).filter((e) => e.type === 'orderStartNote' && notice.test(e.text)).length, 1);
   const draft = G.altDraftFor(w, m, w.shifts[0]);
   assert.deepEqual(draft[0].load, ['whitesugar']);
 });

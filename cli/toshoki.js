@@ -777,17 +777,18 @@ function run(world, cmd, pos, opts) {
     case 'path': {
       const [a, b, kind] = [cityArg(world, pos[0]), cityArg(world, pos[1]), pos[2]];
       if (!world.cities[a] || !world.cities[b] || !G.PATH_KINDS[kind]) throw new Error('path <町> <町> trail|road|canal [confirm]');
-      const why = G.pathCheck(world, kind, a, b);
+      const trail = kind === 'road' && G.roadUpgradeBetween(world, a, b);
+      const why = trail ? null : G.pathCheck(world, kind, a, b);
       if (why) throw new Error(why);
-      const plan = G.planPath(world, a, b, kind);
+      const plan = trail ? after(G.planRoadUpgrade(world, trail.id)) : G.planPath(world, a, b, kind);
       if (!plan) throw new Error('その2つの町は結べない（山や海を越えられない）');
       if (pos[3] !== 'confirm') {
-        out.push(`${world.cities[a].name}〜${world.cities[b].name}に${G.PATH_KINDS[kind].name}: 新しく${plan.newTiles}マス、${plan.cost}銀（${G.PATH_KINDS[kind].note}）。敷いた道 ${G.pathsBuilt(world)}/${G.pathsAllowed(world)}本。確定するには: path ${pos[0]} ${pos[1]} ${kind} confirm`);
+        out.push(`${world.cities[a].name}〜${world.cities[b].name}に${G.PATH_KINDS[kind].name}: ${trail ? '格上げ' : '新しく'}${plan.newTiles}マス、${plan.cost}銀（${G.PATH_KINDS[kind].note}）。敷いた道 ${G.pathsBuilt(world)}/${G.pathsAllowed(world)}本。確定するには: path ${pos[0]} ${pos[1]} ${kind} confirm`);
         for (const t of world.allowedTransports) { const r = G.findPath(world, a, b, t); out.push(`  敷く前の${TRANSPORTS[t].name}: ${r ? `約${r.days}日` : '行けない'}${!r && (kind === 'road' || t !== 'cart') && (t !== 'cart' || kind === 'road') && !TRANSPORTS[t].modes.includes('sea') ? '（敷けば通れる）' : ''}`); }
         break;
       }
-      const r = after(G.buildPath(world, a, b, kind));
-      out.push(`敷いた（${r.tiles}マス、${r.cost}銀）`);
+      const r = after(trail ? G.upgradeRoad(world, trail.id) : G.buildPath(world, a, b, kind));
+      out.push(`${trail ? '整備した' : '敷いた'}（${r.tiles}マス、${r.cost}銀）`);
       for (const t of world.allowedTransports) { const rr = G.findPath(world, a, b, t); if (rr) out.push(`  ${TRANSPORTS[t].name}: 約${rr.days}日`); }
       break;
     }
@@ -1098,10 +1099,7 @@ function run(world, cmd, pos, opts) {
       const e = world.edges.find((x) => x.id === Number(pos[0]));
       if (!e) throw new Error('道の番号を指定（map で一覧）');
       if (pos[1] !== 'confirm') {
-        const why = !(world.scenario.buildings || []).includes('road') ? 'このシナリオでは道を整備できない' : e.kind !== 'trail' ? '整備できるのは小道だけ' : G.pathCheck(world, 'road', e.a, e.b);
-        if (why) throw new Error(why);
-        const plan = G.planPath(world, e.a, e.b, 'road', { trail: e });
-        if (!plan) throw new Error('その2つの町は結べない（山や海を越えられない）');
+        const plan = after(G.planRoadUpgrade(world, e.id));
         out.push(`道 #${e.id} の整備: ${plan.cost}銀。確定するには: road ${e.id} confirm`);
         break;
       }
@@ -1138,6 +1136,7 @@ function run(world, cmd, pos, opts) {
         if (problem) throw new Error(problem);
         m.order.stops = stops;
         out.push(`停泊地${i + 1}を書き直した: ${world.cities[m.order.stops[i].city].name}`);
+        G.noteOrderLoad(world, m, [next]);
         break;
       }
       if (pos[0] === 'clear') { after(G.clearOrder(world, m.id)); out.push('定期便を解除した'); break; }

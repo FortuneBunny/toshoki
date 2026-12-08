@@ -19,7 +19,8 @@ function builtLandPath(world, from, to, kind) {
     ((e.a === from && (!to || e.b === to)) || (e.b === from && (!to || e.a === to))));
 }
 
-function trailBetween(world, from, to) {
+// 町を指定した街道コマンドでは、すでにある小道の格上げを優先する。
+export function roadUpgradeBetween(world, from, to) {
   return builtLandPath(world, from, to, 'trail') || world.edges.find((e) => e.kind === 'trail' &&
     ((e.a === from && e.b === to) || (e.b === from && e.a === to)));
 }
@@ -31,7 +32,7 @@ export function pathCheck(world, kind, from, to) {
   if (kind === 'road' && !world.allowedTransports.includes('cart')) return 'このシナリオでは街道を敷けない（荷車がない。小道で足りる）';
   if (kind !== 'canal' && from && to && builtLandPath(world, from, to, 'road')) return 'すでに街道がある';
   const allowed = pathsAllowed(world);
-  if (allowed && kind === 'road' && trailBetween(world, from, to)) return null;
+  if (allowed && kind === 'road' && from && builtLandPath(world, from, to, 'trail')) return null;
   if (pathsBuilt(world) >= allowed) return allowed ? `このシナリオで敷ける道は${allowed}本まで` : 'このシナリオでは道を敷けない';
   return null;
 }
@@ -40,7 +41,7 @@ export function pathsBuilt(world) {
 }
 
 // 道の見積もり。通れなければ null
-export function planPath(world, from, to, kind, { trail = kind === 'road' ? trailBetween(world, from, to) : null } = {}) {
+export function planPath(world, from, to, kind) {
   const grid = world.grid;
   const k = PATH_KINDS[kind];
   if (!k || !grid.cityTiles[from] || !grid.cityTiles[to] || from === to) return null;
@@ -60,6 +61,7 @@ export function planPath(world, from, to, kind, { trail = kind === 'road' ? trai
     if (!Number.isFinite(base)) return Infinity;
     return grid.path[i] >= k.level ? 0.6 : base;
   };
+  const trail = kind === 'road' ? builtLandPath(world, from, to, 'trail') : null;
   let tiles = trail && grid.edgeTiles[trail.id];
   if (!tiles?.length || tiles.some(([x, y]) => !Number.isFinite(cost(gridKey(x, y))))) {
     tiles = astar(grid.cityTiles[from], grid.cityTiles[to], cost, { minCost: 0.2 });
@@ -105,11 +107,12 @@ export function buildPort(world, cityId) {
   return { ok: true, cost };
 }
 
-export function buildPath(world, from, to, kind, { trail = kind === 'road' ? trailBetween(world, from, to) : null } = {}) {
+export function buildPath(world, from, to, kind) {
   const fail = (error) => ({ ok: false, error });
   const why = pathCheck(world, kind, from, to);
   if (why) return fail(why);
-  const plan = planPath(world, from, to, kind, { trail });
+  const trail = kind === 'road' ? builtLandPath(world, from, to, 'trail') : null;
+  const plan = planPath(world, from, to, kind);
   if (!plan) return fail('その2つの町は結べない（山や海を越えられない）');
   if (!plan.newTiles && !trail) return fail('すでにその格以上の道でつながっている（ほかの町を通る道でも。route で日数を確かめられる）');
   if (world.player.silver < plan.cost) return fail(`銀が足りない（${plan.cost}必要）`);

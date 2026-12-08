@@ -495,21 +495,27 @@ app.startPath = (from, kind) => {
   fx.toast(`${G.PATH_KINDS[kind].name}でつなぐ相手の町を地図で選ぶ（Esc でやめる）`, { icon: 'ui/workshop' });
   app.render();
 };
+function mapPathPlan(world, from, to, kind) {
+  const trail = kind === 'road' && G.roadUpgradeBetween(world, from, to);
+  return trail ? G.planRoadUpgrade(world, trail.id) : G.planPath(world, from, to, kind);
+}
+
 function finishPath(to) {
   const { from, kind } = app.state.roadPick;
   app.state.roadPick = null;
   app.state.hoverRoute = null;
   if (to === from) return app.render();
-  const plan = G.planPath(app.world, from, to, kind);
+  const plan = mapPathPlan(app.world, from, to, kind);
+  if (plan?.error) return app.error(plan.error);
   if (!plan) return app.error('その2つの町は結べない（山や海を越えられない）');
-  if (!plan.newTiles) return app.error('もうその道でつながっている');
+  if (!plan.newTiles && !plan.edge) return app.error('もうその道でつながっている');
   const W = app.world;
   const before = W.allowedTransports.map((t) => [t, G.findPath(W, from, to, t)?.days]);
-  app.confirm(`${G.PATH_KINDS[kind].name}を敷く`, h('div', {},
-    h('p', {}, `${W.cities[from].name}〜${W.cities[to].name}: 新しく${plan.newTiles}マス、`, h('b', {}, `${plan.cost}銀`), `（手持ち ${Math.floor(W.player.silver)}銀）`),
+  app.confirm(`${G.PATH_KINDS[kind].name}${plan.edge ? 'に整備' : 'を敷く'}`, h('div', {},
+    h('p', {}, `${W.cities[from].name}〜${W.cities[to].name}: ${plan.edge ? '格上げ' : '新しく'}${plan.newTiles}マス、`, h('b', {}, `${plan.cost}銀`), `（手持ち ${Math.floor(W.player.silver)}銀）`),
     h('p', { class: 'muted' }, `${G.PATH_KINDS[kind].note}。敷いた道 ${G.pathsBuilt(W)}/${G.pathsAllowed(W)}本`),
     h('p', { class: 'muted' }, `今の日数: ${before.map(([t, d]) => `${G.TRANSPORTS[t].name} ${d ? `約${d}日` : '行けない'}`).join('・')}`)),
-  () => app.run(() => G.buildPath(W, from, to, kind), 'road'));
+  () => app.run(() => plan.edge ? G.upgradeRoad(W, plan.edge.id) : G.buildPath(W, from, to, kind), 'road'));
 }
 // 交易所を開く: 候補地が光り、どこかのマスを選ぶ
 app.startFound = () => {
@@ -851,8 +857,8 @@ document.addEventListener('keydown', (e) => {
 function hoverRouteTo(id) {
   const st = app.state;
   if (st.roadPick && app.world) {
-    const plan = id && id !== st.roadPick.from ? G.planPath(app.world, st.roadPick.from, id, st.roadPick.kind) : null;
-    st.hoverRoute = plan ? { tiles: plan.tiles } : null;
+    const plan = id && id !== st.roadPick.from ? mapPathPlan(app.world, st.roadPick.from, id, st.roadPick.kind) : null;
+    st.hoverRoute = plan?.tiles ? { tiles: plan.tiles } : null;
     app.map.update(app.world, st);
     return;
   }
