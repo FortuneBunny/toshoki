@@ -224,7 +224,7 @@ function statusText(world, opts = {}) {
   out.push(...activeTrialText(world));
   if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom)}`);
   out.push(`銀 ${Math.floor(pl.silver)}   資産 ${Math.floor(G.netWorth(world))}（銀＋積荷と倉庫の品はその町で売った値の8割（積荷は移動中なら行き先）＋輸送手段・工房・商館×半額。区画の施設・道・交易所・技術・寄進は入らない）   評判 Lv${pl.repLevel}（${pl.rep}）   連続黒字 ${pl.streak}`);
-  if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${180 - (world.day % 180)}日。夏は東へ、冬は西へ追い風）`);
+  if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${G.nextSeasonDay(world) - world.day}日。夏は東へ、冬は西へ追い風）`);
   const sc = world.scenario;
   out.push(`ランクの基準: S=${Math.floor(sc.deadline * (sc.rankS ?? 0.55))}日以内 / A=${Math.floor(sc.deadline * 0.75)}日以内 / B=期限内`);
   out.push(`このシナリオ: 輸送手段 ${world.allowedTransports.map((t) => TRANSPORTS[t].name).join('・')} / 商人は最大${G.merchantCap(world)}人${G.branchesAllowed(world) ? '（商館で1人ずつ増やせる）' : ''} / 工房 ${scenarioWorkshops(world).map((b) => BUILDINGS[b].name).join('・') || 'なし'}${(sc.buildings || []).includes('road') ? ' / 道の整備あり' : ''}（費用は shop）`);
@@ -617,7 +617,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
     --trial 名前   試しの決まりを入れる（${TRIALS.length ? TRIALS.join(' / ') + '。複数はカンマ区切り' : '今は選べる試しなし'}）
-${Object.entries(TRIAL_HELP).map(([id, line]) => `                   ${id}（${id.slice(0, 2)}） ${line}`).join('\n')}
+${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -648,6 +648,7 @@ ${Object.entries(TRIAL_HELP).map(([id, line]) => `                   ${id}（${i
   ships                                船ごとの今の積荷と直近の定期便の積載
   hire [番号] [confirm] [--at 町]      商人を雇う（confirm なしなら費用と候補3人の才能を表示。定期便が回っている町でも雇える）
   transport <種類> [confirm]           輸送手段を買い替える（camel, cart, dhow, carrack）。定期便で移動中なら予約になり、買える町に着いたら買い替える
+                                       s8 の造船術は1,500銀、大型帆船は2,200銀（維持費は1日6銀）。
   guards <人数> [-m 番号]              その商人が手動で出発するとき、いつも雇う護衛の人数
   dismiss [-m 番号] [confirm]          商人に暇を出す（輸送手段を半額で下取り、積荷は売る。銀が尽きたときの立て直しに）
   build <種類> [confirm]               今いる町に工房を建てる（mill, confectionery, winery, malthouse）
@@ -684,7 +685,8 @@ ${Object.entries(TRIAL_HELP).map(([id, line]) => `                   ${id}（${i
                                          unload:品        積んでいる分を全部、自分の倉庫へ下ろす（工房の材料）
                                          load:品[*数]     倉庫にある分を、積めるだけ（数を書けばその数まで）積む（工房の製品）
                                          wait:品*数       その品がその数だけ積めるまで、この町で待つ（最大30日。空荷の往復を防ぐ）
-                                         fire:品          （火入れがあるとき）熟した町ではその品をまとめて売って火を入れる。熟していなければ火入れの分を残して売る。大祭のラッシュが目標の町では、熟したら目標に数える会期まで待つ
+                                         fire:品          （火入れがあるとき）熟した町ではその品をまとめて売って火を入れる。熟していなければ火入れの分を残して売る。祭都では、開幕4日以内で熟し続ける見込みなら会期まで待つ
+                                         fire:品@pass     s5 の祭都で「大祭前は見送る」。開幕1〜10日前は見送り、会期中は熟した祭都への寄港で火を入れる
                                        処理の順番は 下ろす → 積む → 売る → 買う
   order list                           定期便ごとの損益
   order edit <停泊地の番号> "<町 ...>"  停泊地を1つだけ書き直す（番号は、その商人の定期便の停泊地の順。-m で商人を選ぶ）

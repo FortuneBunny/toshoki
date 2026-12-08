@@ -4,7 +4,7 @@ import { transportDef } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
-import { hasTrial, trialIds } from '../data/trials.js';
+import { trialIds } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
 import { SCENARIOS_V3 } from '../data/scenarios-v3.js';
@@ -13,7 +13,7 @@ import { updateCity, dailyDemand, cityTier } from './city.js';
 import { targetStock, midPrice } from './market.js';
 import { applyModifiers, updateEvents, emit } from './events.js';
 import { observe, observePresent } from './knowledge.js';
-import { stepTravel, seasonOf, SEASON_NAMES } from './caravan.js';
+import { stepTravel, seasonOf, winterStart, SEASON_NAMES } from './caravan.js';
 import { updateProduction } from './production.js';
 import { updateRivals, rivalWorkshops } from './rival.js';
 import { planShifts } from './shifts.js';
@@ -59,10 +59,9 @@ function hopTable(cities, edges) {
 
 // シナリオの定義を引く。フリープレイはシードから生成する
 // v3: 版3までの定義（フリープレイは町のある地図、s2〜s8 は最初から町がある形）。古いセーブと、町のある形を確かめるテスト用
-export function resolveScenario(id, seed, { v3 = false, trials = [] } = {}) {
+export function resolveScenario(id, seed, { v3 = false } = {}) {
   const sc = id === 'free' ? (v3 ? generateFreeplayV3(seed) : generateFreeplay(seed)) : (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
-  if (id === 's8') return { ...sc, goodBases: { sugarart: trials?.includes('s8SugarArt2') ? 190 : 162 }, carrackMinTier: 2 };
-  if (id === 's6' && trials?.includes('s6FirstCap')) return { ...sc, intro: sc.intro.replace('都市なら上限なし', '都市なら全船で60袋まで') };
+  if (id === 's8') return { ...sc, goodBases: { sugarart: 190 }, carrackMinTier: 2 };
   if (id === 'free') return { ...sc, festivals: FREE_FESTIVALS };
   return sc;
 }
@@ -76,7 +75,7 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
   const key = heirloom || heirlooms[0] || null;
   const chosen = Object.hasOwn(HEIRLOOMS, key) ? HEIRLOOMS[key] : null;
   const trials = trialIds(trial);
-  const sc = resolveScenario(scenarioId, seed, { v3, trials });
+  const sc = resolveScenario(scenarioId, seed, { v3 });
   if (!sc) throw new Error(`不明なシナリオ: ${scenarioId}`);
   const world = {
     version: SAVE_VERSION,
@@ -310,7 +309,7 @@ export function tick(world) {
   // 町のないシナリオで、まだ最初の交易所を置いていない間は、時間が進まない
   if (world.setup) return;
   world.day += 1;
-  if (world.scenarioId === 's6' && world.day % 180 === 0 && world.edges.some((e) => e.monsoon)) {
+  if (world.scenarioId === 's6' && (world.day % 360 === 0 || world.day % 360 === winterStart(world)) && world.edges.some((e) => e.monsoon)) {
     emit(world, { type: 'monsoon', big: true, text: `${SEASON_NAMES[seasonOf(world)]}に切り替わった` });
   }
   applyModifiers(world);
@@ -328,7 +327,7 @@ export function tick(world) {
   for (const m of world.player.merchants) stepTravel(world, m);
   // 定期便で荷を待っている商人は、毎日もう一度積む・買うを試す
   for (const m of world.player.merchants) if (!m.travel && m.order?.holding && !m.order.paused) runOrder(world, m);
-  if (hasTrial(world, 's5FirePass')) for (const m of world.player.merchants) warnFirePass(world, m);
+  if (world.scenarioId === 's5') for (const m of world.player.merchants) warnFirePass(world, m);
   for (const m of world.player.merchants) if (m.settlers) trySettle(world, m);
   for (const id of world.passing) observe(world, id);
   updateRivals(world);

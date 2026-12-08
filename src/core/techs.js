@@ -3,7 +3,6 @@ import { TECHS, LICENSE_RATE } from '../data/techs.js';
 import { emit } from './events.js';
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
-import { hasTrial } from '../data/trials.js';
 
 const playerLicensePrice = (cost) => Math.round(cost * B.trials.licenseFee);
 
@@ -38,7 +37,7 @@ export function techList(world) {
   return Object.entries(defs).map(([id, d]) => {
     const t = TECHS[id];
     const owner = world.techs?.[id] || null; // 'player' | 'rival' | 'licensed'
-    const cost = id === 'carrack' && hasTrial(world, 's8CarrackCost') ? 1000 : t.cost;
+    const cost = id === 'carrack' && world.scenarioId === 's8' ? 1500 : t.cost;
     const price = owner === 'rival' ? playerLicensePrice(cost) : cost;
     const from = id === 'carrack' && world.scenarioId === 's8' ? B.trials.s8Sinks.carrackFrom : d.from || 0;
     const text = id === 'carrack' && world.scenario.carrackMinTier ? '大型帆船（積載220）が「町」以上の港で買える' : t.text;

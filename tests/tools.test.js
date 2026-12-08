@@ -15,13 +15,13 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-test('CLIで試しを入れ、祭都の停泊地の fire:品@pass を設定と編集で切り替える', async (t) => {
+test('CLIで祭都の停泊地の fire:品@pass を設定と編集で切り替える', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const save = join(dir, 'run.json');
   const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', save])).stdout;
   const load = () => readFile(save, 'utf8').then(G.deserialize);
-  assert.match(await cli('new', 's5', '--seed', '99', '--trial', 's5FirePass'), /【試しの決まり】s5FirePass/);
+  await cli('new', 's5', '--seed', '99');
   const w = await load();
   G.chooseFamily(w, G.familyList(w)[0].id);
   const site = G.foundSites(w, 1)[0];
@@ -34,9 +34,10 @@ test('CLIで試しを入れ、祭都の停泊地の fire:品@pass を設定と�
   await cli('order', 'edit', '1', 'saito fire:honey', '-m', '1');
   assert.doesNotMatch(await cli('order', 'list'), /大祭前は見送る/);
   assert.match(await cli('order', 'edit', '1', 'saito fire:蜂蜜@pass', '-m', '1'), /大祭の会期（10日）より\d+日長い/);
-  assert.match(await cli('new', 's8', '--trial', 's8SugarArt2,s8CarrackCost'), /s8SugarArt2[\s\S]*s8CarrackCost/);
-  assert.deepEqual((await load()).trials, ['s8SugarArt2', 's8CarrackCost']);
-  assert.match(await cli('help', 'rules'), /毎日5銀/);
+  await cli('new', 's8');
+  assert.equal((await load()).trials, undefined);
+  assert.match(await cli('help', 'rules'), /造船術（1,500銀）.*大型帆船（2,200銀、維持費は毎日6銀）/);
+  assert.match(await cli('help'), /造船術は1,500銀、大型帆船は2,200銀（維持費は1日6銀）/);
 });
 
 test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を確かめる', async (t) => {
@@ -269,7 +270,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.match(await cli('ships'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('order', 'list'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('transport', 'carrack', ...mid), /直近の便.*荷90個・積載90\/90/);
-    assert.match(await cli('transport', 'carrack', ...mid), /積載実績（直近1便、出発時）.*積載90\/90[\s\S]*維持費の差 \+4銀\/日・購入直後の資産1300銀減/);
+    assert.match(await cli('transport', 'carrack', ...mid), /積載実績（直近1便、出発時）.*積載90\/90[\s\S]*維持費の差 \+3銀\/日・購入直後の資産1100銀減/);
     const enRoute = await load();
     for (const hold of [true, false]) {
       await put(enRoute);
@@ -285,7 +286,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
   });
 
   await t.test('s8のCLIは菓子工房の不足・買える町・差益を出し、waitは隊商市の開閉を越える', async () => {
-    const w = setup('s8', { seed: 107, trial: 's8SugarArt2' });
+    const w = setup('s8', { seed: 107 });
     const x = w.shifts[0];
     w.day = x.start - 1;
     const c = w.cities.post1;
@@ -604,8 +605,10 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), /家訓: 早耳.*売値 \+12%/);
   assert.match(await cli('help', 'rules'), /初回は90〜120日目/);
   assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
-  await assert.rejects(cli('new', 's6', '--trial', 's6MarketCap'), { stdout: /試しの決まりは s6FirstCap/ });
-  assert.match(await cli('help'), /--trial 名前.*s6FirstCap.*s5FirePass.*s8SugarArt2.*s8CarrackCost/);
+  await assert.rejects(cli('new', 's6', '--trial', 's6MarketCap'), { stdout: /試しの決まりは s6Winter173/ });
+  assert.match(await cli('help'), /--trial 名前.*s6Winter173/);
+  assert.match(await cli('new', 's6', '--trial', 's6Winter173'), /【試しの決まり】s6Winter173/);
+  assert.deepEqual(G.deserialize(await readFile(target, 'utf8')).trials, ['s6Winter173']);
   await cli('new', 's6');
   assert.match(await cli('help', 'rules'), /1回の市につき120袋/);
   const s6 = G.deserialize(await readFile(target, 'utf8'));

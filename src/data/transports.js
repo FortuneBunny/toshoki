@@ -2,7 +2,6 @@
 // cap: 積載量  speed: 1日に進む距離  modes: 通れる道の種類  cost: 購入費  upkeep: 1日の維持費
 // buyAt: 購入できる町の条件（tier = 町の段階の下限、tags = 町の特徴）
 
-import { hasTrial } from './trials.js';
 
 export const TRANSPORTS = {
   donkey:  { name: 'ロバ',     cap: 20,  speed: 10, modes: ['trail', 'road', 'desert'], cost: 0,    upkeep: 0, buyAt: { tier: 0 } },
@@ -12,9 +11,9 @@ export const TRANSPORTS = {
   carrack: { name: '大型帆船', cap: 220, speed: 18, modes: ['sea'],                     cost: 2600, upkeep: 7, buyAt: { tags: ['port'], tier: 3 } },
 };
 
-const cheaperCarrack = { ...TRANSPORTS.carrack, cost: 1800, upkeep: 5 };
+const cheaperCarrack = { ...TRANSPORTS.carrack, cost: 2200, upkeep: 6 };
 export const transportDef = (world, type) =>
-  type === 'carrack' && hasTrial(world, 's8CarrackCost') ? cheaperCarrack : TRANSPORTS[type];
+  type === 'carrack' && world?.scenarioId === 's8' ? cheaperCarrack : TRANSPORTS[type];
 
 // 道の種類
 export const ROUTE_KINDS = {

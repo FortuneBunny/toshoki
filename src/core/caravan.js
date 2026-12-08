@@ -1,6 +1,7 @@
 // 商人の移動（G0: マス目の上の経路探索）
 // 経路は A* でマス単位に求め、1マスずつ進む。1マスにかかる日数は「地形 × 道 × 輸送手段」で決まる。
 import { GOODS, PROVISIONS } from '../data/goods.js';
+import { hasTrial } from '../data/trials.js';
 import { TRANSPORTS, DESERT_SLOW } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { chance, randInt, inStream } from './rng.js';
@@ -9,9 +10,14 @@ import { arriveAt } from './orders.js';
 import { gangCheck } from './gangs.js';
 import { GRID_W, GRID_H, TILE_LEN, T, P, astar, gridKey } from './grid.js';
 
+export const winterStart = (world) => hasTrial(world, 's6Winter173') ? 173 : 180;
+
 export function seasonOf(world) {
-  const d = world.day % 360;
-  return d < 180 ? 0 : 1;
+  return world.day % 360 < winterStart(world) ? 0 : 1;
+}
+
+export function nextSeasonDay(world) {
+  return world.day - world.day % 360 + (seasonOf(world) === 0 ? winterStart(world) : 360);
 }
 export const SEASON_NAMES = ['夏の季節風（東へ）', '冬の季節風（西へ）'];
 

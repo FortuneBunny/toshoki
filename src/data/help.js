@@ -2,22 +2,19 @@
 import { BALANCE as B } from './balance.js';
 import { PORT_MARKET_S6 } from './scenarios.js';
 import { HAYAMIMI_EVENT_BONUS } from './heirlooms.js';
-import { hasTrial } from './trials.js';
+import { hasTrial, TRIALS } from './trials.js';
 
 export const TRIAL_HELP = {
-  s6FirstCap: '白檀港の第1市は全船で町15袋、都市60袋まで。途中で都市になっても売った分は引く。',
-  s5FirePass: '祭都の定期便で「大祭前は見送る」を選べる。364日目までは、予告済みの大祭まで残り1〜10日の会期外で火入れを見送る。開幕まで4日以内で熟し続ける見込みなら待ち、それ以外は火入れの分を残して周回する。会期中に熟した祭都に寄り、火入れの分と甘味2種類がそろえば火を入れる。CLIでは火入れの品を fire:品@pass と書く。',
-  s8SugarArt2: '砂糖細工1個を白糖2個と蜂蜜1個で作る。基準価格は190銀。',
-  s8CarrackCost: '大型帆船の造船術は1,000銀、船は1,800銀、維持費は毎日5銀。',
+  s6Winter173: 's6 では毎年173日目から西向きの冬風に変わる。夏風に戻るのは360日目。',
 };
 
 export const activeTrialText = (world) =>
-  Object.entries(TRIAL_HELP).filter(([id]) => hasTrial(world, id)).map(([id, line]) => `【試しの決まり】${id}　${line}`);
+  TRIALS.filter((id) => TRIAL_HELP[id] && hasTrial(world, id)).map((id) => `【試しの決まり】${id}　${TRIAL_HELP[id]}`);
 
 export function ruleText(world, id) {
   switch (id) {
     case 'kaitakuUpkeep': return `開拓魂なら、最初の無料の交易所と開設費を払った1つ目は維持費なし。そのあとは、格上げしていない交易所1つにつき毎日${B.trials.kaitakuUpkeep}銀。`;
-    case 's8Port': return world?.scenarioId === 's8' ? `造船術を買うと「町」以上の港で大型帆船を買える。砂糖細工の基準価格は${world.scenario.goodBases.sugarart}銀。` : '';
+    case 's8Port': return world?.scenarioId === 's8' ? `造船術（1,500銀）を買うと「町」以上の港で大型帆船（2,200銀、維持費は毎日6銀）を買える。砂糖細工は白糖2個と蜂蜜1個で1個作る。基準価格は${world.scenario.goodBases.sugarart}銀。` : '';
     case 'freeFestivals': {
       if (world?.scenarioId !== 'free') return '';
       const f = world.scenario.festivals;
@@ -41,8 +38,7 @@ export function rulesText(world) {
   const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
   const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  const text = hasTrial(world, 's6FirstCap') ? rules.replace('都市なら上限なし', '都市なら全船で60袋まで') : rules;
-  return [text, ...lines.map((line) => `・${line}`), ...activeTrialText(world)].join('\n');
+  return [rules, ...lines.map((line) => `・${line}`), ...activeTrialText(world)].join('\n');
 }
 
 const baseRules = (group, cost) => `【ルールの説明】
@@ -56,9 +52,9 @@ const baseRules = (group, cost) => `【ルールの説明】
   - 甘味（サトウキビ、蜂蜜、糖蜜、粗糖、白糖、水飴、菓子、砂糖細工、果実酒）は糖度を大きく押し上げる。町が持ちたい量より多く届けると、安くなった甘味をドカ食いする。
   - 糖度が130以上（s5 は120以上）で甘味をよく食べている町は「🔥熟す」。熟した町で、取引の画面の「🔥火を入れて売る」（CLI: trade ... --fire）で甘味をまとめて売ると（1品を2日分以上、町に甘味が2種類）、翌日「シュガーラッシュ」: 8日間、甘味が飛ぶように売れる。ふつうに売っても起きないので、始まる日は自分で選べる。いったん熟したら、糖度が20下がるまで熟したまま。定期便の売る品に「🔥火入れ」を付けると、熟した日に自動で火を入れる。
   - ラッシュの8日は町の育ちが大きく上乗せされる。その後は「シュガークラッシュ」（12日）: 甘味が売れにくく、町の成長が止まる。ゆっくり育つ町では得、もう速く育っている町では損になりやすい。
-  - 大祭（s5）: 祭都の大祭が約30日前に予告され、10日間開かれる。目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える。大祭の直前に火を入れると、反動のクラッシュ（12日）で大祭を逃すので、祭都を熟させておいて、大祭に入ってから火を入れる（最終日に入れた火も数える。始まるのが大祭の翌日でもよい）。
+  - 大祭（s5）: 祭都の大祭が約30日前に予告され、10日間開かれる。目標のラッシュは、大祭の期間に火を入れたもの（始まったもの）だけを数える。大祭の直前に火を入れると、反動のクラッシュ（12日）で大祭を逃すので、祭都を熟させておいて、大祭に入ってから火を入れる（最終日に入れた火も数える。始まるのが大祭の翌日でもよい）。祭都の定期便で「大祭前は見送る」を選べる。364日目までは、予告済みの大祭まで残り1〜10日の会期外で火入れを見送る。開幕まで4日以内で熟し続ける見込みなら待ち、それ以外は火入れの分を残して周回する。会期中に熟した祭都に寄り、火入れの分と甘味2種類がそろえば火を入れる。CLIでは火入れの品を fire:品@pass と書く。
   - 絹と白糖の隊商市（s8）: 琥珀京に絹か白糖が大量に入って約130日安くなり、同時に北の山並みの向こう（北端の村か北東端の村）に隊商市が28日間立つ。市は総量（40か80個）まで高く買い、サルマン商会は噂を聞いて、市のちょうど真ん中（開いてから14日目）に着くように玻璃の都で仕入れて運ぶ（玻璃の都に白糖がないと来ない）。予告に、ライバルが買い付ける日と着く日が出る。予告は玻璃の都からラクダで市まで行く日数＋4日前に出る。
-  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、約1.3倍で売れる。最初は白檀港が町なら試しの市で船を合わせて${PORT_MARKET_S6.trial}袋まで、都市なら上限なし。2回目からは船を合わせて1回の市につき${PORT_MARKET_S6.cap}袋まで。市の前に着いた船、ほかの港から来た船、白檀港の倉庫から積んだ分にはふだんの枠がある。
+  - 港の市（s6）: ふだんの白檀港は香辛料を買い取りの空きの分だけ買う（1日に約0.5袋戻る、上限15袋）。市が約30日前に予告され、6日間開かれる。その間に胡椒港から直に着いた船の香辛料は、約1.3倍で売れる。最初は白檀港が町なら試しの市で船を合わせて${PORT_MARKET_S6.trial}袋まで、都市なら${PORT_MARKET_S6.firstCityCap}袋まで。途中で都市になっても売った分は引く。2回目からは船を合わせて1回の市につき${PORT_MARKET_S6.cap}袋まで。市の前に着いた船、ほかの港から来た船、白檀港の倉庫から積んだ分にはふだんの枠がある。
 ・町は人口に応じて 集落→村→町→都市→大都市 と育ち、育つと新しい品の需要が生まれる。
 ・どのシナリオも、自分の交易所はゼロから始まる。s1 とフリープレイには市場のある町がなく、s2〜s8 には「古い町」（一族のものではない、最初からある町）がある。一族を選ぶと館の立つ地域が決まり、館の近くの集落のそばに最初の交易所を無料で置く。置くと商人が館から出てくる（それまで時間は進まない）。
   - 集落（家が数軒と畑）は、交易所の圏に入ると、その人と畑が交易所のものになる。集落のままでは育たない。

@@ -6,11 +6,10 @@ import { cityTier, sourceText } from './city.js';
 import { emit } from './events.js';
 import { recipeUsable, neededTech } from './techs.js';
 import { BALANCE as B } from '../data/balance.js';
-import { hasTrial } from '../data/trials.js';
 
 function recipesFor(world, type) {
   const recipes = BUILDINGS[type].recipes || [];
-  if (!hasTrial(world, 's8SugarArt2')) return recipes;
+  if (world?.scenarioId !== 's8') return recipes;
   return recipes.map((r) => r.out.sugarart ? { ...r, in: { ...r.in, whitesugar: 2 } } : r);
 }
 

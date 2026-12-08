@@ -167,7 +167,7 @@ test('定期便の倉庫では荷を直接選び、扱わない荷の損益を�
 
 test('s8の368日目の隊商市は見出し・本文・実際の開催地が同じで、枠を超える売りは持ち越しを出す', (t) => {
   const { document } = browser(t);
-  const world = G.createWorld('s8', { seed: 107, trial: 's8SugarArt2,s8CarrackCost' });
+  const world = G.createWorld('s8', { seed: 107 });
   G.chooseFamily(world, G.familyList(world)[0].id);
   const site = G.foundSites(world, 1)[0];
   assert.ok(G.foundPost(world, site.x, site.y).ok);
@@ -447,7 +447,7 @@ test('停止中に確定した出発は日を進めず、早送りは手動の�
 });
 
 test('s6の187日の買えない市は早送りの結果に残り、211日の大口注文の期限切れで止まる', async (t) => {
-  const f = browser(t, '#play=s6&seed=109&trial=s6FirstCap');
+  const f = browser(t, '#play=s6&seed=109');
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   await import('../src/ui/app.js?market-expiry');
@@ -473,7 +473,7 @@ test('s6の187日の買えない市は早送りの結果に残り、211日の大
 });
 
 test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車・便の変更で寄港見込みを知らせる', async (t) => {
-  const f = browser(t, '#play=s5&seed=103&trial=s5FirePass');
+  const f = browser(t, '#play=s5&seed=103');
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   await import('../src/ui/app.js?festival-outlook');
@@ -816,8 +816,8 @@ test('画面とセーブで120袋を既定にし、古い #trial を使っても
   assert.deepEqual(G.deserialize(save).trials, app.world.trials);
 });
 
-test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', async (t) => {
-  const { document } = browser(t, '#trial=s6FirstCap&seed=77');
+test('第1市で目標と取引の残り45袋を見て売れる', async (t) => {
+  const { document } = browser(t, '#seed=77');
   await import('../src/ui/app.js?first-cap');
   const app = window.__toshoki;
   app.startScenario('s6');
@@ -828,7 +828,7 @@ test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', asyn
   const first = w.markets[0], m = w.player.merchants[0];
   app.render();
   assert.doesNotMatch(document.body.textContent, /都市なら上限なし/);
-  assert.match(document.body.textContent, /都市なら全船で60袋まで/);
+  assert.match(document.body.textContent, /都市なら60袋まで/);
   w.day = first.start - 16;
   Object.assign(m, { city: 'koshou', transport: 'dhow', cargo: { spice: 48 } });
   app.openDepart(m.id, 'byakudan');
@@ -856,8 +856,8 @@ test('#trial=s6FirstCapで目標と取引の残り45袋を見て売れる', asyn
   assert.equal(m.cargo.spice, 45);
 });
 
-test('#trial=s5FirePassで定期便を見送りに切り替え、セーブして元に戻せる', async (t) => {
-  const { document } = browser(t, '#trial=s5FirePass&seed=99');
+test('祭都の定期便を見送りに切り替え、セーブして元に戻せる', async (t) => {
+  const { document } = browser(t, '#seed=99');
   await import('../src/ui/app.js?fire-pass');
   const app = window.__toshoki;
   app.startScenario('s5');
@@ -888,8 +888,8 @@ test('#trial=s5FirePassで定期便を見送りに切り替え、セーブして
   assert.equal(m.order.stops[0].firePass, undefined);
 });
 
-test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造船術と大型帆船を買える', async (t) => {
-  const { document } = browser(t, '#trial=s8SugarArt2,s8CarrackCost&seed=77');
+test('s8で砂糖細工の配合を見て菓子工房を建て、安い造船術と大型帆船を買える', async (t) => {
+  const { document } = browser(t, '#seed=77');
   await import('../src/ui/app.js?trade-and-craft');
   const app = window.__toshoki;
   app.startScenario('s8');
@@ -897,7 +897,7 @@ test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造�
   G.chooseFamily(w, G.familyList(w)[0].id);
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
-  assert.deepEqual(w.trials, ['s8SugarArt2', 's8CarrackCost']);
+  assert.equal(w.trials, undefined);
   w.day = 150;
   w.player.silver = 20000;
   const m = w.player.merchants[0], post = w.cities.post1;
@@ -910,7 +910,7 @@ test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造�
   const tech = (name) => modal().find((e) => e.classes.has('tech-row') && e.textContent.includes(name));
   button('技術').click();
   assert.match(tech('砂糖細工の技法').textContent, /白糖2\+蜂蜜1→砂糖細工1/);
-  assert.match(tech('大型帆船の造船術').textContent, /1000銀/);
+  assert.match(tech('大型帆船の造船術').textContent, /1500銀/);
   button('買う', tech('大型帆船の造船術')).click();
   button('買う', tech('砂糖細工の技法')).click();
   button('閉じる', modal()).click();
@@ -926,10 +926,10 @@ test('#trialで砂糖細工の配合を見て菓子工房を建て、安い造�
   m.order = { paused: true, stops: [], lastLoad: { day: 149, from: port.id, to: port.id, used: 40, cap: 90 } };
   app.render();
   button('乗り物を替える').click();
-  assert.match(modal().textContent, /大型帆船.*維持費5\/日/);
+  assert.match(modal().textContent, /大型帆船.*維持費6\/日/);
   assert.match(modal().textContent, /149日目.*積載40\/90/);
-  assert.match(modal().textContent, /維持費の差 \+2銀\/日.*資産900銀減/);
-  button('1350銀', modal()).click();
+  assert.match(modal().textContent, /維持費の差 \+3銀\/日.*資産1,100銀減/);
+  button('1750銀', modal()).click();
   assert.equal(m.transport, 'carrack');
 });
 

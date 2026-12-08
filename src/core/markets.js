@@ -8,10 +8,9 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { findPath, tripDays, seasonOf, SEASON_NAMES } from './caravan.js';
+import { findPath, tripDays, seasonOf, winterStart, nextSeasonDay, SEASON_NAMES } from './caravan.js';
 import { cityWants } from './market.js';
-import { dailyDemand, growthPlan } from './city.js';
-import { hasTrial } from '../data/trials.js';
+import { cityTier, dailyDemand, growthPlan } from './city.js';
 
 // シナリオの定義: portMarket: { city, good, first, gap（なければ1回だけ）, lead, days, rate: 空きの戻り（個/日）, max: 空きの上限, price: 市の値の倍率,
 //   cap: 2回目からの市で、全船を合わせて買う上限。
@@ -123,9 +122,9 @@ const activeMarket = (world, city, good) =>
 function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) {
   const sc = world.scenario.portMarket;
   const normal = baseWants(city, good);
-  const trial = !normal && x?.id === 1 && !!sc.trial;
+  const firstCityLimit = x?.id === 1 ? sc.firstCityCap ?? null : null;
+  const trial = x?.id === 1 && !!sc.trial && (firstCityLimit == null ? !normal : cityTier(city) < 3);
   const open = normal || trial;
-  const firstCityLimit = x?.id === 1 && hasTrial(world, 's6FirstCap') ? 60 : null;
   const limit = trial ? sc.trial : x?.id > 1 ? sc.cap ?? null : normal ? firstCityLimit : null;
   const left = Math.max(0, (limit ?? Infinity) - Math.floor(x?.sold || 0));
   const eligible = !!(m && x && open && (!sc.from ||
@@ -134,7 +133,7 @@ function marketTerms(world, city, good, m, x = activeMarket(world, city, good)) 
   const carried = Math.max(0, (m?.cargo[good] || 0) - here);
   const normalRoom = normal ? portRoomLeft(world) : 0;
   const marketOnly = eligible && (trial || (limit != null && carried > 0));
-  const room = marketOnly ? Math.min(left, carried)
+  const room = marketOnly ? Math.min(left, carried) + (firstCityLimit ? Math.min(normalRoom, here) : 0)
     : normalRoom + (eligible ? carried : 0);
   return { x, open, trial, limit, left, eligible, here, carried, room, normal, normalRoom, marketOnly, firstCityLimit };
 }
@@ -160,13 +159,13 @@ export function portMarketCapacityText(world, city, good) {
 export function portQuoteLines(world, m, city, good, qty) {
   if (!limited(world, city, good)) return [];
   const sc = world.scenario.portMarket;
-  const { x, eligible, carried, here, normal, normalRoom, marketOnly } = marketTerms(world, city, good, m);
+  const { x, eligible, carried, here, normal, normalRoom, marketOnly, firstCityLimit } = marketTerms(world, city, good, m);
   const inMarket = eligible && (marketOnly || carried > 0);
   const current = inMarket
-    ? `市の枠 ${marketCapacityText(world, x)}${!marketOnly && here > 0 ? `・倉庫から積んだ分はふつうの枠${normalRoom}袋` : ''}`
+    ? `市の枠 ${marketCapacityText(world, x)}${(!marketOnly || firstCityLimit) && here > 0 && normal ? `・倉庫から積んだ分はふつうの枠${normalRoom}袋` : ''}`
     : `ふつうの枠 ${normalRoom}袋`;
   const lines = [`今の売りに使う枠　${current}`];
-  if (marketOnly) lines.push(`この船がふつうの枠で売れるのは、市が閉じる${x.end}日目から${normal ? '' : '（港が都市になっていれば）'}`);
+  if (marketOnly) lines.push(`${firstCityLimit && here > 0 && normal ? '港の外から運んだ分を' : 'この船が'}ふつうの枠で売れるのは、市が閉じる${x.end}日目から${normal ? '' : '（港が都市になっていれば）'}`);
   const target = Math.min(sc.max, qty);
   if (normal && target > 0 && (target > normalRoom || marketOnly)) {
     const days = Math.max(0, Math.ceil((target - (world.portRoom ?? sc.max)) / sc.rate));
@@ -182,7 +181,9 @@ export function firstMarketUpgradeText(world, city, oldPop) {
   const sc = world.scenario.portMarket;
   const x = world.markets?.[0];
   if (!sc?.trial || sc.city !== city.id || !x || world.day < x.announce || world.day >= x.end) return '';
-  if (baseWants({ ...city, pop: oldPop }, sc.good) || !baseWants(city, sc.good)) return '';
+  const before = marketTerms(world, { ...city, pop: oldPop }, sc.good, null, x);
+  const after = marketTerms(world, city, sc.good, null, x);
+  if (!before.trial || after.trial || !after.open) return '';
   return `最初の港の市（${x.start}〜${x.end - 1}日目）は「試しの市・${sc.trial}袋」から「${marketCapacityText(world, x)}」に変わった。`;
 }
 
@@ -257,12 +258,12 @@ function sailText(world) {
   const sc = world.scenario.portMarket;
   if (!sc.from) return '';
   const d0 = world.day;
-  const days = [0, 1].map((k) => {
-    const day = Math.floor(d0 / 360) * 360 + k * 180 + 1;
+  const days = [0, winterStart(world)].map((start) => {
+    const day = Math.floor(d0 / 360) * 360 + start + 1;
     return sailArrival(world, sc, dhow, day) - day;
   });
   if (days.some((v) => !Number.isFinite(v))) return '';
-  const next = (Math.floor(d0 / 180) + 1) * 180;
+  const next = nextSeasonDay(world);
   const nm = (id) => world.cities[id]?.name || id;
   return `ダウ船で${nm(sc.from)}から${nm(sc.city)}まで、出航日の風で${SEASON_NAMES[0]}なら約${days[0]}日、${SEASON_NAMES[1]}なら約${days[1]}日（今は${SEASON_NAMES[seasonOf(world)].replace(/（.*/, '')}、${next}日目から${SEASON_NAMES[1 - seasonOf(world)].replace(/（.*/, '')}）。【船乗り】は早く着く`;
 }
@@ -349,7 +350,7 @@ function sailNote(world, x, sc) {
   x.sailNoted = true;
   const sailorAt = sailArrival(world, sc, { ...dhow, talent: 'sailor' });
   const left = x.end - 1 - at;
-  const nextWind = world.day + 180 - world.day % 180;
+  const nextWind = nextSeasonDay(world);
   const window = x.end - 1 >= nextWind ? `。${nextWind}日目に風向きが変わるので、出航日が変わるときは日数を確かめよう`
     : left > 0 ? `。あと${left}日のうちに出せば間に合う` : '';
   const nm = (id) => world.cities[id]?.name || id;

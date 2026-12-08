@@ -15,7 +15,6 @@ import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
 import { portRoom, portWants } from './markets.js';
 import { festivalOn, festivalOnDay, knownFestivals } from './festivals.js';
-import { hasTrial } from '../data/trials.js';
 
 export function orderUnhandledGoods(m, stops) {
   const handled = new Set(stops.flatMap((st) => [...(st.sell || []).map((x) => x.good), ...(st.unload || []), ...(st.buy || []).map((x) => x.good), ...(st.load || []).map((x) => String(x).split('*')[0])]));
@@ -70,7 +69,7 @@ export function arriveAt(world, m) {
   emit(world, { type: 'arrive', merchant: m.id, city: m.city, text: `${m.name}が${world.cities[m.city].name}に到着した` });
 }
 
-export const firePassCity = (world, city) => hasTrial(world, 's5FirePass') && city === world.scenario.festivals?.city;
+export const firePassCity = (world, city) => world.scenarioId === 's5' && city === world.scenario.festivals?.city;
 
 const FIRE_PASS_DAYS = 10;
 function firePassFestival(world, city, day, window = FIRE_PASS_DAYS) {
@@ -565,7 +564,7 @@ export function validateOrder(world, order) {
     if (!world.cities[s.city]) return `不明な町: ${s.city}`;
     for (const x of [...(s.sell || []), ...(s.buy || [])]) if (!GOODS[x.good]) return `不明な品物: ${x.good}`;
     if (s.firePass && (!firePassCity(world, s.city) || !(s.sell || []).some((x) => x.fire && GOODS[x.good].kind === 'sweet'))) {
-      return '「大祭前は見送る」は、試しの決まり s5FirePass を入れた祭都の甘味の火入れで使える';
+      return '「大祭前は見送る」は、s5 の祭都の甘味の火入れで使える';
     }
     for (const good of s.unload || []) if (!Object.hasOwn(GOODS, good)) return `不明な品物: ${good}`;
     for (const item of s.load || []) {
