@@ -32,7 +32,7 @@ export function edgeDanger(world, edge) {
 
 export const guardBonus = (merchant) => merchant.talent === 'strong' ? 2 : 0;
 
-const isShip = (id) => TRANSPORTS[id].modes.includes('sea');
+export const isShip = (id) => TRANSPORTS[id].modes.includes('sea');
 const sailingSpeed = (m) => m.talent === 'sailor' && isShip(m.transport) ? 1.15 : 1;
 const sailingDays = (total, m) => Math.ceil((total - 1e-9) / sailingSpeed(m));
 

@@ -209,14 +209,18 @@ export function igniteWhy(world, city, sold = {}, merchant, returned = {}) {
   }
   const k = B.rushIgniteKinds ?? 2;
   const kinds = sweets.filter((g) => (city.stock[g] || 0) + (sold[g] || 0) >= 1);
-  if (kinds.length < k) return `町の甘味が${kinds.length}種類（${kinds.map((g) => GOODS[g].name).join('・') || 'なし'}）。${k}種類要る。ほかの甘味も一緒に売る`;
+  if (kinds.length < k) return `町の甘味が${kinds.length}種類（${kinds.map((g) => GOODS[g].name).join('・') || 'なし'}）。${k}種類要る。足りない種類を積んで一緒に売る`;
   return null;
 }
 
 // 火入れに要るもの（熟した知らせ・町の画面・定期便の🔥火入れに出す。画面だけのテスト8回目の Opus: 「甘味が2種類要る」を、火入れに失敗して初めて知った）
+export function igniteKindsText() {
+  return `売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類必要。町にない種類は、火を入れる商人が積んで一緒に売る`;
+}
+
 export function igniteNeedText(world, city, merchant) {
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && cityWants(city, g));
-  return `火入れに要るもの: 甘味のどれか1品をその日まとめて${sweets.length ? `（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}、売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類`;
+  return `火入れに要るもの: 甘味のどれか1品をその日まとめて${sweets.length ? `（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}。${igniteKindsText()}`;
 }
 
 export function igniteCheck(world, city, good, n, merchant) {

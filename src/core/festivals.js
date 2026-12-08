@@ -7,7 +7,7 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { crashDays, rushRipe } from './city.js';
+import { crashDays, rushRipe, igniteKindsText } from './city.js';
 import { dietLine } from './advice.js';
 
 // シナリオの定義: festivals: { city, first: [最初の開始日の幅], gap: [休みの幅], lead: 予告の日数, days: 続く日数 }
@@ -86,7 +86,7 @@ export function updateFestivals(world) {
     if (!x.city) continue;
     const c = nm(world, x.city);
     const count = sc.city === 'topPost' ? '' : `${countText(world, x.city)}。`;
-    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
+    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${c}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && world.cities[x.city] ? `。${igniteKindsText()}。${festGluForecast(world, world.cities[x.city], x)}` : ''}` });
     const city = world.cities[x.city];
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
     // 大祭の間に届いた最高の糖度と甘味の摂取（逃したわけに、実際の値を出す。34回目の Opus）
@@ -98,13 +98,13 @@ export function updateFestivals(world) {
   }
 }
 
-// 今の届け方が続いたら、大祭の初日の糖度は（画面だけのテスト7回目の Opus: 予告の時点で、届けている量が足りるかが分からなかった）
+// 今日の食卓が続くと仮定した目安。
 export function festGluForecast(world, city, x) {
   const t = Math.max(0, x.start - world.day);
   const to = city.glucoseTarget ?? city.glucose;
   const g = to + (city.glucose - to) * Math.pow(1 - B.glucoseFollow, t);
   const ripe = (world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap;
-  return `今の届け方なら、大祭の初日の糖度は約${Math.round(g)}（${g >= ripe ? `熟す目安${ripe}に届く` : `熟す目安${ripe}に約${ripe - Math.round(g)}届かない。食べ物の種類と量を増やす。食卓 ${dietLine(world, city)}`}）`;
+  return `大祭の初日の糖度の目安は約${Math.round(g)}（今日と同じ食卓が続く場合。${g >= ripe ? `熟す目安${ripe}に届く` : `熟す目安${ripe}に約${ripe - Math.round(g)}届かない。食べ物の種類と量を増やす。食卓 ${dietLine(world, city)}`}）。入荷や品切れで変わる。`;
 }
 
 // 大祭を逃したわけ（事後の1行）

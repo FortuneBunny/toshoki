@@ -1,13 +1,13 @@
 // 売買の確定。交易画面、CLI、定期便はすべてここを通る。
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
-import { quote, cityWants, midPrice, spreadFor, sellBonus } from './market.js';
+import { quote, midPrice, spreadFor, sellBonus } from './market.js';
 import { cargoUsed, cargoCap } from './caravan.js';
 import { emit } from './events.js';
 import { igniteCheck, igniteWhy } from './city.js';
 import { observe } from './knowledge.js';
 import { noteShiftSale, fairRoom } from './shifts.js';
-import { portRoom, notePortSale, portMarketSale, marketPrice } from './markets.js';
+import { portRoom, notePortSale, portMarketSale, marketPrice, portWants, portWhy } from './markets.js';
 
 // lines: [{ good, qty }]  qty > 0 は買い、qty < 0 は売り
 // 甘党は甘味を高く売れる
@@ -72,10 +72,14 @@ export function previewTrade(world, m, lines) {
     } else {
       const have = m.cargo[good] || 0;
       if (-qty > have) errors.push(`${g.name}は${have}個しか積んでいない`);
-      if (!cityWants(city, good)) errors.push(`${city.name}では${g.name}を買い取ってもらえない`);
+      const wants = portWants(world, city, good);
+      if (!wants) {
+        const why = portWhy(world, m, city, good);
+        errors.push(`${city.name}では${g.name}を買い取ってもらえない${why ? `。${why}` : ''}`);
+      }
       // 隊商市の総量・港の買い取りの空きで、売れる数が減る（頼んだ数と見積もりがそのまま出ていた。31回目の Opus）
       const want = Math.min(-qty, have);
-      const n = Math.min(want, fairRoom(world, city, good), portRoom(world, m, city, good));
+      const n = wants ? Math.min(want, fairRoom(world, city, good), portRoom(world, m, city, good)) : 0;
       const gain = sellValue(world, m, city, good, n);
       silverDelta += gain;
       cargoDelta -= n * g.weight;

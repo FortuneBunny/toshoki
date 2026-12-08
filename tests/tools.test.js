@@ -5,6 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as G from '../src/core/index.js';
+import { updateMarkets } from '../src/core/markets.js';
+import { updateFestivals } from '../src/core/festivals.js';
+import { updateProduction } from '../src/core/production.js';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
@@ -29,6 +32,137 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     w.player.silver = 50000;
     return w;
   };
+
+  await t.test('s6の市は売買と案内で会期、試しの15袋、船共通の120袋をそろえる', async () => {
+    const w = setup('s6', { trial: 's6MarketCap' });
+    const [first, second] = w.markets;
+    const m = w.player.merchants[0];
+    Object.assign(m, { city: 'byakudan', transport: 'dhow', lastFrom: 'koshou', arriveDay: first.start - 2, cargo: { spice: 30 } });
+    w.day = first.start - 2;
+    await put(w);
+    const early = await cli('quote', 'sell', 'spice', 'all');
+    assert.match(early, /市は103日目から/);
+    assert.match(early, /合計 \+0\.0 銀 → 取引後の銀 50000/);
+    await assert.rejects(cli('trade', 'sell', 'spice', 'all'), { stdout: /市は103日目から/ });
+    w.day = first.start;
+    updateMarkets(w);
+    const start = G.drainEvents(w).find((e) => e.type === 'portMarketStart');
+    assert.match(start?.text, /上限15袋・残り15袋/);
+    await put(w);
+    assert.match(await cli('trade', 'sell', 'spice', 'all'), /101日目、市の前に着いた/);
+    m.arriveDay = w.day;
+    await put(w);
+    assert.match(await cli('market'), /上限15袋・残り15袋/);
+    assert.match(await cli('prices'), /上限15袋・残り15袋/);
+    assert.match(await cli('quote', 'sell', 'spice', 'all'), /売 香辛料\(spice\) ×15 /);
+    assert.match(await cli('status'), /香辛料を .*上限15袋・残り15袋/);
+    assert.match(await cli('trade', 'sell', 'spice', 'all'), /売 香辛料\(spice\) ×15 /);
+    assert.match(await cli('quote', 'sell', 'spice', 'all'), /上限15袋・残り0袋/);
+    w.day = first.end;
+    updateMarkets(w);
+    await put(w);
+    assert.match(await cli('quote', 'sell', 'spice', 'all'), /合計 \+0\.0 銀.*\n✖ .*買い取ってもらえない/);
+    w.cities.byakudan.pop = 4000;
+    second.sold = 110;
+    w.day = m.arriveDay = second.start;
+    updateMarkets(w);
+    assert.match(G.drainEvents(w).find((e) => e.type === 'portMarketStart')?.text, /上限120袋・残り10袋/);
+    await put(w);
+    assert.match(await cli('quote', 'sell', 'spice', 'all'), /売 香辛料\(spice\) ×10 /);
+    assert.match(await cli('status'), /香辛料を .*上限120袋・残り10袋/);
+  });
+
+  await t.test('s5の予告と町ですぐ火入れの品が分かり、町の甘味も条件に使える', async () => {
+    const w = setup('s5');
+    const m = w.player.merchants[0], c = w.cities.saito, f = w.festivals[0];
+    w.day = f.announce;
+    updateFestivals(w);
+    const note = G.drainEvents(w).find((e) => e.type === 'grandFest')?.text;
+    assert.match(note, /町にない種類は、火を入れる商人が積んで一緒に売る/);
+    assert.match(note, /糖度の目安.*入荷や品切れで変わる/);
+    m.city = c.id;
+    G.observe(w, c.id);
+    await put(w);
+    assert.match(await cli('city', c.id), /火入れに要るもの.*町にない種類は、火を入れる商人が積んで一緒に売る/);
+    Object.assign(c, { glucose: 200, sweetHist: [1] });
+    for (const g of w.scenario.goods.filter((id) => G.GOODS[id].kind === 'sweet')) c.stock[g] = 0;
+    m.cargo = { honey: G.igniteNeed(c, 'honey', m) };
+    await put(w);
+    assert.match(await cli('quote', 'sell', 'honey', 'all', '--fire', '-m', String(m.id)), /町の甘味が1種類/);
+    c.stock.rawsugar = 1;
+    await put(w);
+    assert.match(await cli('quote', 'sell', 'honey', 'all', '--fire', '-m', String(m.id)), /この売りで火が入る/);
+  });
+
+  await t.test('フリープレイのwaitと製糖所は現在の町と倉庫を見て知らせる', async () => {
+    const w = setup('free');
+    const c = w.cities.post1, m = w.player.merchants[0], f = w.festivals[0];
+    f.city = c.id;
+    w.day = f.start + 1;
+    Object.assign(c, { glucose: 200, sweetHist: [1], ripeNoted: false });
+    for (const flags of [[], ['-m', String(m.id)]]) {
+      await put(w);
+      assert.match(await cli('wait', '5', ...flags), new RegExp(`が熟した[\\s\\S]*（${f.start + 2}日目`));
+      assert.equal((await load()).day, f.start + 2);
+    }
+    const b = { id: 1, type: 'mill', city: c.id, active: true, autoBuy: false };
+    w.player.buildings.push(b);
+    const wh = w.player.warehouses[c.id] = { stock: { rawsugar: 25, cane: 3 }, basis: {} };
+    updateProduction(w);
+    await put(w);
+    assert.match(await cli('status'), /サトウキビが1回分に足りない/);
+    assert.doesNotMatch(await cli('status'), /眠っている材料: 粗糖/);
+    m.cargo = { cane: 13 };
+    await put(w);
+    await cli('unload', 'cane', 'all', '-m', String(m.id));
+    const now = await cli('workshops');
+    assert.match(now, /今の材料と銀で1回分を加工できる/);
+    assert.match(now, new RegExp(`${w.day}日目の加工停止理由.*サトウキビ`));
+    assert.doesNotMatch(await cli('status'), /製糖所は今の材料と銀では稼働できない/);
+    await cli('wait', '1');
+    const made = await load();
+    assert.equal(made.player.buildings[0].lastMade, 3);
+    assert.equal(made.player.warehouses[c.id].stock.rawsugar, 31);
+  });
+
+  await t.test('s8の地図と敷き直し、船の積載、組み直しと荷を積んだままの停止', async () => {
+    const w = G.createWorld('s8', { seed: 77 });
+    G.chooseFamily(w, 'budou');
+    w.player.silver = 50000;
+    assert.ok(G.foundPost(w, 44, 18).ok);
+    assert.ok(G.buildPath(w, 'post1', 'kohaku', 'road').ok);
+    assert.ok(G.buildPath(w, 'seikai', 'kohaku', 'canal').ok);
+    const id = w.edges.find((e) => e.built && e.kind === 'road').id;
+    const m = w.player.merchants[0];
+    const mid = ['-m', String(m.id)];
+    Object.assign(m, { city: 'post1', transport: 'cart' });
+    await put(w);
+    assert.match(await cli('map'), /街道.*運河で途切れている/);
+    assert.match(await cli('route', 'kohaku', ...mid), /行けない/);
+    await assert.rejects(cli('road', String(id)), { stdout: /path post1 kohaku road/ });
+    assert.match(await cli('path', 'post1', 'kohaku', 'road', 'confirm'), /荷車: 約/);
+    assert.match(await cli('map'), new RegExp(`#${id} .*街道 .*約`));
+    Object.assign(m, { city: 'seikai', transport: 'dhow', cargo: { rice: 90 } });
+    const stops = ['seikai', 'kohaku sell:rice'];
+    await put(w);
+    await cli('order', 'add', ...stops, '--hold', ...mid);
+    assert.match(await cli('order', 'add', ...stops, ...mid), /前の荷が残っている（米90個）/);
+    assert.match(await cli('ships'), /直近の便.*荷90個・積載90\/90/);
+    assert.match(await cli('order', 'list'), /直近の便.*荷90個・積載90\/90/);
+    assert.match(await cli('transport', 'carrack', ...mid), /直近の便.*荷90個・積載90\/90/);
+    const enRoute = await load();
+    for (const hold of [true, false]) {
+      await put(enRoute);
+      const answer = await cli('order', 'pause', 'kohaku', ...(hold ? ['--hold'] : []), ...mid);
+      assert.match(answer, hold ? /荷を積んだまま/ : /売買は済ませる/);
+      const arrival = await cli('wait', '120', '-m', String(m.id));
+      assert.match(arrival, hold ? /荷を積んだまま/ : /売買は済ませた/);
+      const arrived = (await load()).player.merchants[0];
+      assert.ok(arrived.order.paused);
+      assert.equal(arrived.cargo.rice || 0, hold ? 90 : 0);
+      assert.equal(arrived.order.lastLoad.used, 90);
+    }
+  });
 
   await t.test('s3の未達成目標、工房のレシピ、荷台が埋まる設定の注意', async () => {
     const w = setup('s3');

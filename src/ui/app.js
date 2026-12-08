@@ -309,7 +309,10 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       // 自分の町・目標の町のラッシュの決算は、始まりと同じく大きく出す（画面だけのテスト8回目の Sol: 決算が右下のログだけだった）
       case 'crash': if (e.mine) { fx.banner('ラッシュの決算', e.text.replace(/^.*?終わった。/, '').replace(/。これから.*$/, ''), 'ui/rush'); fx.toast(e.text, { icon: 'ui/crash' }); } else fx.toast(e.text, { kind: 'bad', icon: 'ui/crash' }); sfx.crash(); break;
       case 'crashEnd': if (e.mine) fx.toast(e.text, { icon: 'ui/crash' }); break;
-      case 'rushRipe': fx.toast(e.text, { kind: 'rare', icon: 'ui/rush' }); break;
+      case 'rushRipe':
+        if (!app.state.skip && e.mine && G.festivalOn(app.world, e.city)) setSpeed(0);
+        fx.toast(e.text, { kind: 'rare', icon: 'ui/rush' });
+        break;
       // 自分の町・目標の町の火入れは大きく出す（画面だけのテスト7回目の Opus: ⏭ の1回で火入れ・ラッシュ・達成が続けて過ぎた）
       case 'ignite': if (e.mine) fx.banner('🔥火が入った！', e.text.replace(/^🔥/, ''), 'ui/rush'); else fx.toast(e.text, { kind: 'rare', icon: 'ui/rush' }); sfx.fanfare(); break;
       case 'repUp': fx.banner(`評判 レベル${e.level}`, '手数料が下がった！', 'ui/trophy'); sfx.levelUp(); break;

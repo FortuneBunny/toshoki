@@ -271,6 +271,40 @@ test('s6の早送りは季節風が変わる日に止まる', async (t) => {
   assert.match(f.document.body.textContent, /冬の季節風（西へ）に切り替わった/);
 });
 
+test('フリープレイの早送りは大祭の町が熟した日に止まる', async (t) => {
+  const f = browser(t, '#seed=77');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?free-ripe');
+  const app = window.__toshoki;
+  app.startScenario('free');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const c = w.cities.post1;
+  const x = w.festivals[0];
+  x.city = c.id;
+  w.day = x.start + 1;
+  w.player.silver = 50000;
+  Object.assign(c, { glucose: 200, sweetHist: [1], ripeNoted: false });
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  app.skip();
+  now += 250;
+  loop();
+  assert.equal(w.day, x.start + 2);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /町が熟した/);
+  w.day = x.start + 1;
+  Object.assign(c, { glucose: 200, sweetHist: [1], ripeNoted: false });
+  const fast = f.document.body.find((e) => e.tag === 'button' && e.textContent === '▶▶▶');
+  fast.dispatchEvent(new Event('click'));
+  now += 250;
+  loop();
+  assert.equal(w.day, x.start + 2);
+  assert.equal(app.state.speed, 0);
+});
+
 test('地図を開き直すと前のタイマーと見張りが片付く。結果を待つ間にタイトルへ戻れる', async (t) => {
   const f = browser(t, '#play=s2&v3');
   await import('../src/ui/app.js?cleanup');

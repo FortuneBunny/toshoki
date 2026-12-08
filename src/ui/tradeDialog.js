@@ -41,8 +41,8 @@ export function openTrade(app, merchantId) {
   function limits(id) {
     const have = m.cargo[id] || 0;
     const stock = Math.floor(city.stock[id] || 0);
-    const wants = G.cityWants(city, id);
-    return { maxBuy: stock, maxSell: wants ? have : 0 };
+    const wants = G.portWants(world, city, id);
+    return { maxBuy: stock, maxSell: wants ? Math.min(have, G.portRoom(world, m, city, id)) : 0 };
   }
 
   function preview() {
@@ -120,11 +120,11 @@ export function openTrade(app, merchantId) {
     const goods = [...world.scenario.goods];
     if (sortBy === 'price') goods.sort((a, b) => G.goodBase(city, b) - G.goodBase(city, a));
     else goods.sort((a, b) => Object.keys(CATEGORIES).indexOf(GOODS[a].cat) - Object.keys(CATEGORIES).indexOf(GOODS[b].cat));
-    const wanted = goods.filter((id) => G.cityWants(city, id) || (city.stock[id] || 0) >= 1);
+    const wanted = goods.filter((id) => G.portWants(world, city, id) || (city.stock[id] || 0) >= 1);
     const unwanted = goods.filter((id) => !wanted.includes(id) && (m.cargo[id] || 0) > 0);
     const shown = onlyTradeable ? wanted.filter((id) => (m.cargo[id] || 0) > 0 || (city.stock[id] || 0) >= 1) : wanted;
     const fee = outsideFeeText(world, city);
-    const effects = [...new Set(shown.filter((id) => G.cityWants(city, id)).map((id) => sellHeirloomText(world, city, id, m)).filter(Boolean))];
+    const effects = [...new Set(shown.filter((id) => G.portWants(world, city, id)).map((id) => sellHeirloomText(world, city, id, m)).filter(Boolean))];
 
     const header = h('header', {},
       icon(`transport/${m.portrait}`, 'icon-lg'),
@@ -168,7 +168,8 @@ export function openTrade(app, merchantId) {
       const stock = Math.floor(city.stock[id] || 0);
       const q = qty[id] || 0;
       const { maxBuy, maxSell } = limits(id);
-      const sell = maxSell > 0 || G.cityWants(city, id) ? G.unitSell(world, city, id, m) : null;
+      const wants = G.portWants(world, city, id);
+      const sell = wants && G.portRoom(world, m, city, id) > 0 ? G.sellValue(world, m, city, id, 1) : null;
       const buy = stock > 0 ? G.unitBuy(world, city, id) : null;
       const cheapness = (p) => (p < G.goodBase(city, id) * 0.75 ? 'cheap' : p > G.goodBase(city, id) * 1.35 ? 'dear' : '');
       // 左側（買う方向: <<, <）

@@ -13,7 +13,8 @@ import { gangCrossings, safeDepartDay } from './gangs.js';
 import { PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
-import { portRoom } from './markets.js';
+import { portRoom, portWants } from './markets.js';
+import { festivalOn } from './festivals.js';
 
 export function arriveAt(world, m) {
   observe(world, m.city);
@@ -27,9 +28,11 @@ export function arriveAt(world, m) {
   }
   if (m.order?.pauseNext && (m.order.pauseNext === true || m.order.pauseNext === m.city)) {
     m.order.pauseNext = false;
-    runOrder(world, m, { depart: false });
+    const keepCargo = m.order.pauseWithCargo;
+    delete m.order.pauseWithCargo;
+    if (!keepCargo) runOrder(world, m, { depart: false });
     m.order.paused = true;
-    emit(world, { type: 'arrive', merchant: m.id, city: m.city, text: `${m.name}が${world.cities[m.city].name}に到着し、定期便を止めた（売買は済ませた）` });
+    emit(world, { type: 'arrive', merchant: m.id, city: m.city, text: `${m.name}が${world.cities[m.city].name}に到着し、定期便を止めた（${keepCargo ? '荷を積んだまま' : '売買は済ませた'}）` });
     return;
   }
   if (m.order && !m.order.paused) {
@@ -70,6 +73,12 @@ function fireAtStop(world, m, city, stop) {
   if (!goods.length) return out;
   for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
   if (city.rush > 0 || city.crash > 0 || city.ignite != null) return out;
+  const goal = world.scenario.goals?.find((g) => g.type === 'rushes' && g.city === city.id && g.during === 'festival');
+  if (goal && !(goal.anyAfter && world.day >= goal.anyAfter) && !festivalOn(world, city.id) &&
+      (rushRipe(world, city) || m.order.festivalHolding === city.id)) {
+    out.waitFestival = true;
+    return out;
+  }
   const names = goods.map((g) => GOODS[g].name).join('・');
   if (rushRipe(world, city)) {
     const sale = executeTrade(world, m, goods.map((g) => ({ good: g, qty: -Math.floor(m.cargo[g]) })), { auto: true, ignite: true });
@@ -109,7 +118,7 @@ export function runOrder(world, m, { depart = true } = {}) {
     // どの停泊地でも扱わない積荷（定期便を組み替える前の残りなど）は、買い取る町で売る（砂漠の食料は残す）
     const handled = new Set(o.stops.flatMap((st) => [...(st.sell || []).map((x) => x.good), ...(st.unload || []), ...(st.buy || []).map((x) => x.good), ...(st.load || []).map((x) => String(x).split('*')[0])]));
     for (const good of Object.keys(m.cargo)) {
-      if (handled.has(good) || PROVISIONS.includes(good) || !cityWants(city, good)) continue;
+      if (handled.has(good) || PROVISIONS.includes(good) || !portWants(world, city, good)) continue;
       executeTrade(world, m, [{ good, qty: -m.cargo[good] }], { auto: true });
       notes.push(`便で扱わない${GOODS[good].name}を売り払った`);
     }
@@ -126,7 +135,7 @@ export function runOrder(world, m, { depart = true } = {}) {
     // 売り: 最低価格を下回るなら売らずに持ち越す（赤字売りを防ぐ）
     for (const s of stop.sell || []) {
       const have = (m.cargo[s.good] || 0) - (s.keep || 0) - (fire.keep[s.good] || 0);
-      if (have <= 0 || !cityWants(city, s.good)) continue;
+      if (have <= 0 || !portWants(world, city, s.good)) continue;
       // 隊商市への臨時の便を予約していて、まだ切り替わっていないなら、その品は市のために残す
       // （予約してから切り替わるまでの間に、いつもの売り場で売り切って、空荷で市に着いた。32回目の Sol）
       const saved = (o.alts || []).find((a) => a.shift && a.id !== o.altOn && a.from <= world.day && a.until > world.day && (world.shifts || []).some((x) => x.id === a.shift && x.good === s.good && x.fair !== city.id && world.day < fairEnd(x)));
@@ -199,6 +208,13 @@ export function runOrder(world, m, { depart = true } = {}) {
       if (world.day - o.holdSince < 30) { o.holding = true; return; }
       notes.push(`${GOODS[stop.waitFor.good].name}が${stop.waitFor.qty}個そろわないまま30日たったので出発`);
     }
+    if (depart && fire.waitFestival) {
+      if (o.festivalHolding !== city.id) emit(world, { type: 'orderNote', merchant: m.id, city: m.city, text: `${m.name}（定期便）: ${city.name}で大祭を待つ（火入れの分を残している）` });
+      o.festivalHolding = city.id;
+      o.holding = true;
+      return;
+    }
+    delete o.festivalHolding;
     // 熟す手前の町なら、熟すまで待つ（最大 fireWaitDays 日。待つ間も、毎日売り買いをやり直す）
     if (fire.wait) {
       o.fireSince = o.fireSince ?? world.day;
@@ -239,8 +255,11 @@ export function runOrder(world, m, { depart = true } = {}) {
   }
   autoProvision(world, m, target);
   m.guards = o.guards || 0;
+  const from = m.city;
   const res = departWithExpectation(world, m, target);
-  if (!res.ok) {
+  if (res.ok) {
+    o.lastLoad = { day: world.day, from, to: target, qty: Object.values(m.cargo).reduce((sum, n) => sum + n, 0), used: cargoUsed(m), cap: cargoCap(m) };
+  } else {
     o.paused = true;
     emit(world, { type: 'orderStuck', merchant: m.id, bad: true, text: `${m.name}の定期便が止まった: ${res.error}` });
   }

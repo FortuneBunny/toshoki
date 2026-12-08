@@ -8,9 +8,10 @@ import { recipeUsable, neededTech } from './techs.js';
 import { BALANCE as B } from '../data/balance.js';
 
 // world があれば、そのシナリオで使える作り方の材料だけ
-export function buildingInputs(type, world = null) {
+export function buildingInputs(type, world = null, building = null) {
   const ids = new Set();
-  for (const r of world ? recipeList(world, type) : BUILDINGS[type].recipes || []) for (const id of Object.keys(r.in)) ids.add(id);
+  const recipes = building ? usableRecipes(world, building) : world ? recipeList(world, type) : BUILDINGS[type].recipes || [];
+  for (const r of recipes) for (const id of Object.keys(r.in)) ids.add(id);
   return [...ids];
 }
 
@@ -34,27 +35,55 @@ export function howToMake(world, good) {
 }
 export const recipeLine = (r) => `${Object.entries(r.in).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}→${Object.entries(r.out).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}${r.lock ? `（要: ${r.lock}）` : ''}`;
 
-function tryBatch(world, b, recipe, wh, city) {
-  b.why = null;
+function usableRecipes(world, b) {
+  return BUILDINGS[b.type].recipes.filter((r) => (r.minTier ?? 0) <= cityTier(world.cities[b.city]) &&
+    (!b.recipe || b.recipe === r.name) && recipeUsable(world, r.name) &&
+    [...Object.keys(r.in), ...Object.keys(r.out)].every((g) => world.scenario.goods.includes(g)));
+}
+
+function batchPlan(world, b, recipe, wh, city) {
   const missing = {};
   for (const [id, n] of Object.entries(recipe.in)) {
     const lack = n - Math.floor(wh.stock[id] || 0);
     if (lack > 0) missing[id] = lack;
   }
   // 足りない材料を市場から買う（基準価格の1.5倍まで）
-  b.silverStall = false;
   if (Object.keys(missing).length) {
     const names = Object.keys(missing).map((id) => GOODS[id].name).join('・');
-    if (!b.autoBuy) { b.why = `倉庫に${names}がない（自動仕入れは切ってある）`; return false; }
+    if (!b.autoBuy) return { why: `倉庫の${names}が1回分に足りない（自動仕入れは切ってある）` };
     let total = 0;
     for (const [id, n] of Object.entries(missing)) {
-      if ((city.stock[id] || 0) < n) { b.why = `倉庫にも${city.name}の市場にも${GOODS[id].name}が足りない`; return false; }
+      if ((city.stock[id] || 0) < n) return { why: `倉庫にも${city.name}の市場にも${GOODS[id].name}が足りない` };
       const cost = quote(world, city, id, n);
       const cap = b.priceCap ?? 1.5; // 自動仕入れの上限（基準の何倍まで買うか。workshop <番号> maxprice で変えられる）
-      if (cost / n > GOODS[id].base * cap) { b.why = `${GOODS[id].name}の相場（${(cost / n).toFixed(1)}）が自動仕入れの上限（基準の${cap}倍 = ${(GOODS[id].base * cap).toFixed(1)}）を超えている。上げるには workshop ${b.id} maxprice <倍率>`; return false; }
+      if (cost / n > GOODS[id].base * cap) return { why: `${GOODS[id].name}の相場（${(cost / n).toFixed(1)}）が自動仕入れの上限（基準の${cap}倍 = ${(GOODS[id].base * cap).toFixed(1)}）を超えている。上げるには workshop ${b.id} maxprice <倍率>` };
       total += cost;
     }
-    if (world.player.silver - total < B.autoBuyReserve) { b.why = `手元の銀が少ないので自動仕入れを控えている（${B.autoBuyReserve}銀を残す）`; b.silverStall = true; return false; }
+    if (world.player.silver - total < B.autoBuyReserve) return { why: `手元の銀が少ないので自動仕入れを控えている（${B.autoBuyReserve}銀を残す）`, silverStall: true };
+  }
+  return { missing };
+}
+
+export function productionBlocker(world, b) {
+  const wh = world.player.warehouses[b.city];
+  if (!wh) return '倉庫がない';
+  const recipes = usableRecipes(world, b);
+  if (!recipes.length) return '今使えるレシピがない';
+  const reasons = [];
+  for (const r of recipes) {
+    const { why } = batchPlan(world, b, r, wh, world.cities[b.city]);
+    if (!why) return null;
+    reasons.push(recipes.length > 1 ? `${r.name}: ${why}` : why);
+  }
+  return reasons.join('／');
+}
+
+function tryBatch(world, b, recipe, wh, city) {
+  const { missing, why, silverStall } = batchPlan(world, b, recipe, wh, city);
+  b.why = why ?? null;
+  b.silverStall = !!silverStall;
+  if (why) return false;
+  if (Object.keys(missing).length) {
     for (const [id, n] of Object.entries(missing)) {
       const cost = quote(world, city, id, n);
       city.stock[id] -= n;
@@ -91,9 +120,9 @@ export function updateProduction(world) {
     const wh = world.player.warehouses[b.city];
     world.player.silver -= def.upkeep * (world.player.mods?.upkeep ?? 1);
     if (!b.active) continue;
+    const recipes = usableRecipes(world, b);
     let made = 0;
     for (let i = 0; i < def.batches + (world.player.mods?.batchBonus || 0); i++) {
-      const recipes = def.recipes.filter((r) => (r.minTier ?? 0) <= cityTier(city) && (!b.recipe || b.recipe === r.name) && Object.keys(r.in).every((g) => world.scenario.goods.includes(g)) && Object.keys(r.out).every((g) => world.scenario.goods.includes(g)) && recipeUsable(world, r.name));
       let ok = false;
       // 止まった理由は、上から試したレシピごとに並べる（下のレシピも試したことが分かるように）
       const whys = [];
@@ -102,11 +131,13 @@ export function updateProduction(world) {
       if (!ok) break;
     }
     b.lastMade = made;
+    b.lastChecked = world.day;
     // 止まった知らせは、理由が変わったときか、30日ぶりのときだけ
     if (made === 0 && world.day - (b.idleDay ?? -99) >= 30) {
       b.idleWarned = b.why || 'none';
       b.idleDay = world.day;
-      emit(world, { type: 'idle', city: b.city, text: `${city.name}の${def.name}が止まっている: ${b.why || '材料がない'}（材料: ${buildingInputs(b.type, world).map((id) => GOODS[id].name).join('、')}。倉庫へ下ろせば動く）` });
+      const inputs = buildingInputs(b.type, world, b);
+      emit(world, { type: 'idle', city: b.city, text: `${city.name}の${def.name}は${world.day}日目に稼働しなかった: ${b.why || '今使えるレシピがない'}${inputs.length ? `（材料: ${inputs.map((id) => GOODS[id].name).join('、')}）` : ''}` });
     } else if (made > 0 && world.day - (b.idleDay ?? -99) >= 30) b.idleWarned = null;
   }
 }

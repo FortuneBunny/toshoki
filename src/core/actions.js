@@ -15,6 +15,7 @@ import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { buildingInputs, recipeList } from './production.js';
+import { landPathCut } from './paths.js';
 import { placeCheck, placeableTiles, addBuilding, cityRadius, coordName, civicWants, civicsIn } from './district.js';
 import { PRODUCERS, CIVICS } from '../data/district.js';
 import { emit } from './events.js';
@@ -483,12 +484,16 @@ export function setOrder(world, mid, order) {
   if (prep.error) return fail(prep.error);
   const mergedNote = prep.merged;
   order = { ...order, stops: prep.stops };
+  const previousCargo = m.order && Object.entries(m.cargo).filter(([, n]) => n > 0)
+    .map(([g, n]) => `${GOODS[g].name}${Math.floor(n)}個`).join('・');
+  const cargoWarning = previousCargo ? `${m.name}には前の荷が残っている（${previousCargo}）` : '';
   // 臨時の便の予約は、いつもの便を組み直しても残す（keepAlt）
   const alts = order.keepAlt ? (m.order?.alts || []).filter((a) => a.until > world.day) : [];
   m.order = { stops: order.stops, next: 0, paused: false, since: world.day, profit: 0, runs: 0, guards: Number.isFinite(order.guards) ? Math.max(0, Math.min(12, Math.floor(order.guards))) : 0, reserve: Number.isFinite(order.reserve) ? Math.max(0, Math.floor(order.reserve)) : 50, alts, altSeq: m.order?.altSeq || 0,
     // 強盗団の「待つ」は、便を組み直しても残す（画面だけのテスト6回目の Opus: 押し直しのたびに戻った）
     gangWait: order.gangWait ?? m.order?.gangWait ?? [], gangAvoid: order.gangAvoid ?? m.order?.gangAvoid ?? false };
   emit(world, { type: 'order', merchant: m.id, big: true, text: `${m.name}の定期便を設定した。あとは自動で回る${mergedNote ? '（同じ町が続く停泊地は1つにまとめた。最後に出発地を書かなくても、最初の町へ戻って繰り返す）' : ''}` });
+  if (cargoWarning) emit(world, { type: 'orderStartNote', merchant: m.id, text: cargoWarning });
   // 今いる町、積荷を売る町、一番近い町の順に始める停泊地を選ぶ。
   const here = m.travel ? m.travel.to : m.city;
   let idx = order.stops.findIndex((s) => s.city === here);
@@ -498,7 +503,7 @@ export function setOrder(world, mid, order) {
     order.stops.forEach((s, i) => { const r = findPath(world, here, s.city, m.transport); if (r && r.days < best) { best = r.days; idx = i; } });
   }
   m.order.next = Math.max(0, idx);
-  const loadWarning = noteOrderLoad(world, m, order.stops);
+  const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops)].filter(Boolean);
   waitRoomNote(world, m);
   const empty = !cargoUsed(m);
   const traveling = !!m.travel;
@@ -509,9 +514,9 @@ export function setOrder(world, mid, order) {
   if (empty && !cargoUsed(m) && headingThere && next.sell?.length && !next.buy?.length && !next.load?.length) {
     const warning = `積荷が空のまま${world.cities[next.city].name}へ向かう便です。先に仕入れる所から始めると早く荷を届けられます。`;
     emit(world, { type: 'orderStartNote', merchant: m.id, city: next.city, text: warning });
-    return { ok: true, warning: [loadWarning, warning].filter(Boolean).join('\n') };
+    warnings.push(warning);
   }
-  return loadWarning ? { ok: true, warning: loadWarning } : { ok: true };
+  return warnings.length ? { ok: true, warning: warnings.join('\n') } : { ok: true };
 }
 
 // 上限なしの積み込みに気づけるように、確定したときだけ知らせる。
@@ -564,16 +569,23 @@ export function resumeOrder(world, mid) {
   if (m.settlers) return fail(`${m.name}は開拓団を連れている（交易所に住みつかせてから）`);
   m.order.paused = false;
   m.order.pauseNext = false; // 止める予約も消す
+  delete m.order.pauseWithCargo;
   if (!m.travel) runOrder(world, m);
   return { ok: true };
 }
 
-export function pauseOrderAtNext(world, mid, cityId = null) {
+export function pauseOrderAtNext(world, mid, cityId = null, { hold = false } = {}) {
   const m = getMerchant(world, mid);
   if (!m?.order) return fail('定期便がない');
   if (cityId && !m.order.stops.some((s) => s.city === cityId)) return fail('その町は定期便の停泊地にない');
-  if (!m.travel && (!cityId || m.city === cityId)) { m.order.paused = true; return { ok: true, now: true }; }
+  if (!m.travel && (!cityId || m.city === cityId)) {
+    m.order.paused = true;
+    delete m.order.pauseNext;
+    delete m.order.pauseWithCargo;
+    return { ok: true, now: true };
+  }
   m.order.pauseNext = cityId || true;
+  m.order.pauseWithCargo = hold;
   return { ok: true, now: false };
 }
 
@@ -588,6 +600,7 @@ export function planRoadUpgrade(world, edgeId) {
   const edge = world.edges.find((x) => x.id === Number(edgeId));
   if (!edge) return fail('その道はない');
   if (!(world.scenario.buildings || []).includes('road')) return fail('このシナリオでは道を整備できない');
+  if (landPathCut(world, edge)) return fail(`運河で道が途切れている。path ${edge.a} ${edge.b} road で敷き直す`);
   if (edge.kind !== 'trail') return fail('整備できるのは小道だけ');
   const tiles = world.grid.edgeTiles[edge.id];
   if (!tiles?.length) return fail('その道の道筋がない');
@@ -616,7 +629,7 @@ export function upgradeRoad(world, edgeId) {
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）
 // 銀が底をついたこと（debt）では止めない（status と記録で分かる。止まりすぎて操作が増えるため）
-const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
+const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid', 'rushRipe']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
 export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
   const collected = [];
   for (let i = 0; i < days; i++) {

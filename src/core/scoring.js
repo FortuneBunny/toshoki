@@ -6,7 +6,7 @@ import { cityTier, tierName } from './city.js';
 import { cityWants, goodBase, quote } from './market.js';
 import { emit } from './events.js';
 import { openFairNotes } from './shifts.js';
-import { knownMarkets, marketCapacityText, marketStateText, portRoomLeft } from './markets.js';
+import { knownMarkets, marketCapacityText, marketStateText, portRoom, portWants } from './markets.js';
 import { BALANCE as B } from '../data/balance.js';
 import { GRID_W, GRID_H, T } from './grid.js';
 
@@ -151,8 +151,8 @@ export function goalProgress(world, g) {
       const pm = world.scenario.portMarket;
       const port = pm && pm.city === g.city && pm.good === g.good;
       const market = port ? knownMarkets(world).map((x) => `。港の市 ${marketStateText(world, x)}（${marketCapacityText(world, x)}）`).join('') : '';
-      const room = port ? `。ふだんの買い取りの空き ${portRoomLeft(world)}個${market}` : '';
-      const notYet = g.city && !cityWants(world.cities[g.city], g.good) ? `。${world.cities[g.city].name}はまだ${GOODS[g.good].name}を買い取らない──町が育つと買い取る${market}` : room;
+      const room = port ? `。ふだんの買い取りの空き ${portRoom(world, null, world.cities[g.city], g.good)}個${market}` : '';
+      const notYet = g.city && !portWants(world, world.cities[g.city], g.good) ? `。${world.cities[g.city].name}はまだ${GOODS[g.good].name}を買い取らない──町が育つと買い取る${market}` : room;
       return { p: v / g.amount, text: `${where}${GOODS[g.good].name}を ${g.amount} 個売る（今 ${v}${notYet}）` };
     }
     case 'rushes': {

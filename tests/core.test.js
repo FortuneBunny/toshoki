@@ -146,21 +146,21 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s2: '1526b931a675f8c3c8ec21f6df39e9bc74043fda08146e5e88c8fe0bbd5ee0f1',
     s3: '2325b98ac9b95cd777551500be306b9f8e6a627fdbae1119edb2cfae355783cd',
     s4: '0b960dd51368fcb3954ec882c799da360bfc3f103e2ad890394cd82be6d7407f',
-    s5: 'efc3b92379ff0430c22449d0e61fbef667815595917d8eef4f6223488cce7c70',
+    s5: '08e23c1c5f45d171f4e25134a0df7a14f267abf41c959d4f76a0cc04c362055a',
     s6: '0f190c211436dffc6f3c5e661d57a1d18e5d8b8c6601f991bd1fc24b687e0430',
-    s7: '8d81295131a46579cff4e73baeb6f5b305321fe10985c391aa8b54359bb25934',
+    s7: 'd666fc1f9e450cd0caae4dd7729153ef30eee43ea876d78d7804ff93d4548c00',
     s8: '674e61a1d738565f7c4c5f5e12debc1930b5fc76d135a76c5bc6607faf4da4e2',
-    free: '38b9cafc56de8164b3012030db1a10b498edfc392a1b882ba6b5de4934501326',
+    free: 'a5ff41c0d918cd2a987f6f698adc380f4b08af22ff38ee2bf652644dc43c3ebb',
   }, 77: {
     s1: '3eeeda8df82391e01bbe56d6cbdca13fad4db9fa30bff6cbf8d91cc316978759',
     s2: '4e40251b346fe3aa31fc63df2cc7ad4d77cee82a78986b999db1d394e5cb86a9',
-    s3: '188bf19b634cb4b996e67c486c05b04ec441f206e774250305603a4135a4e3da',
+    s3: '04d457dcd90f1dd873dfafc23c341a7c74e3d79dd593ea3843c74652cfcd042f',
     s4: '55c818a758b5d5c0a6da75628fe9d534bd501a12527795b09911548c43e71522',
-    s5: '3b2a78d3c23b6f82e9ecfc4037b3c5fdbb908de0b5a5234fbce393633a41b91e',
+    s5: '6daf1f7522e77578737fe5004faf962467464d634556babc0e2cdbcfe6123fdf',
     s6: 'e250ad475d56a93cc160aa4ccf501740885846557b34005958d06affcd5420c1',
     s7: '378f88bb9df5b2616922d01d21b9a45b835ba56e5deff6a15e441b5e01dd3f7c',
     s8: '32617a27567309763cd348f265562faf84626f3ecdcc23f8df3196a569f7bf29',
-    free: 'b0b4e9d7448603bd96349367ec6af8cbb252e58a179ccc7f1476cae3fe027a67',
+    free: 'd27c616c75c1ffaffe67e32f06ba8acb56385968fe6a692e979be3165315027b',
   } };
   for (const seed of [42, 77]) for (const id of [...G.SCENARIO_ORDER, 'free']) {
     const w = startScenario(id, { seed });
@@ -292,6 +292,7 @@ test('早耳は対象の売りだけ12%上がり、フリープレイでは予�
       good = x.good;
       w.day = x.start;
       Object.assign(m, { city: city.id, lastFrom: w.scenario.portMarket.from, arriveDay: w.day });
+      m.cargo[good] = 2;
       assert.equal(G.sellBonus(w, city, good), 0.97);
     } else {
       const x = w.shifts[0];
@@ -693,6 +694,7 @@ test('早耳の売値は隊商市・港の市・大祭で12%上がり、婚礼�
       const c = w.cities[event.fair || event.city];
       const g = event.good || 'rawsugar';
       const m = G.addMerchant(w, { city: c.id, transport: key === 'markets' ? 'dhow' : 'donkey' });
+      m.cargo[g] = 2;
       if (eligible) { m.lastFrom = w.scenario.portMarket?.from; m.arriveDay = w.day; }
       return G.sellValue(w, m, c, g, 2);
     };
@@ -2518,6 +2520,7 @@ test('火入れ（35回目の相談）: 売り戻しでは火が入らない・�
     // 定期便の fire
     {
       const { w, c, a, m } = mk();
+      w.day = w.festivals[0].start;
       const need = G.igniteNeed(c, a);
       m.cargo = { [a]: need + 3 }; m.cost = { [a]: 1 };
       m.order = { stops: [{ city: 'saito', sell: [{ good: a, min: 0, fire: true }], buy: [], unload: [], load: [] }, { city: 'satou', sell: [], buy: [], unload: [], load: [] }], next: 0 };
@@ -2762,6 +2765,75 @@ test('新旧のフリープレイで大祭を予定し、早耳なら10日早く
     assert.deepEqual(early.festivals.map(({ start, end }) => [start, end]), w.festivals.map(({ start, end }) => [start, end]));
     assert.equal(w.festivals[0].announce - early.festivals[0].announce, 10);
   }
+});
+
+test('s5の定期便は大祭まで火入れを待ち、365日目からは会期外でも火を入れる', () => {
+  for (const day of [null, 361, 364, 365]) {
+    let w = startScenario('s5', { seed: 77 });
+    const fest = w.festivals[0];
+    w.day = day ?? fest.start - 2;
+    let c = w.cities.saito, m = w.player.merchants[0];
+    c.glucose = 200;
+    c.sweetLevel = 1;
+    c.stock.honey = 0;
+    c.stock.rawsugar = 0;
+    const need = G.igniteNeed(c, 'honey', m);
+    Object.assign(m, { city: c.id, cargo: { honey: need + 3, rawsugar: 1 } });
+    const sell = ['honey', 'rawsugar'].map((good) => ({ good, fire: true }));
+    assert.ok(G.setOrder(w, m.id, { stops: [{ city: c.id, sell }, { city: 'post1' }] }).ok);
+    if (day === 365) {
+      assert.equal(c.ignite, 365);
+    } else {
+      assert.equal(c.ignite, undefined);
+      assert.equal(m.cargo.honey, need);
+      assert.equal(m.cargo.rawsugar, 1);
+      assert.equal(m.order.holding, true);
+    }
+    if (day == null) {
+      w = G.deserialize(G.serialize(w));
+      c = w.cities.saito;
+      m = w.player.merchants[0];
+      w.day = fest.start;
+      G.runOrder(w, m, { depart: false });
+      assert.equal(c.ignite, w.day);
+      G.advance(w, 1, silent);
+      assert.equal(c.festRushCount, 1);
+    }
+  }
+});
+
+test('フリープレイの大祭で町が熟した日に日送りが止まる', () => {
+  const w = startScenario('free', { seed: 77 });
+  const c = w.cities.post1;
+  const x = w.festivals[0];
+  x.city = c.id;
+  w.day = x.start + 1;
+  Object.assign(c, { glucose: 200, sweetHist: [1], ripeNoted: false });
+  const a = G.advance(w, 5);
+  assert.equal(a.day, x.start + 2);
+  assert.match(a.events.find((e) => e.type === 'rushRipe')?.text, /町にない種類は、火を入れる商人が積んで一緒に売る/);
+});
+
+test('s8の運河で途切れた街道は同じ路線番号で敷き直せる', () => {
+  let w = G.createWorld('s8', { seed: 77 });
+  G.chooseFamily(w, 'budou');
+  w.player.silver = 50000;
+  assert.ok(G.foundPost(w, 44, 18).ok);
+  assert.ok(G.buildPath(w, 'post1', 'kohaku', 'road').ok);
+  const id = w.edges.find((e) => e.built && e.kind === 'road').id;
+  assert.ok(G.findPath(w, 'post1', 'kohaku', 'cart'));
+  assert.ok(G.buildPath(w, 'seikai', 'kohaku', 'canal').ok);
+  w = G.deserialize(G.serialize(w));
+  assert.equal(G.findPath(w, 'post1', 'kohaku', 'cart'), null);
+  assert.ok(G.landPathCut(w, w.edges.find((e) => e.id === id)));
+  assert.match(G.planRoadUpgrade(w, id).error, /運河で道が途切れている/);
+  assert.equal(G.pathCheck(w, 'road', 'post1', 'kohaku'), null);
+  assert.ok(G.buildPath(w, 'post1', 'kohaku', 'road').ok);
+  w = G.deserialize(G.serialize(w));
+  assert.ok(G.findPath(w, 'post1', 'kohaku', 'cart'));
+  assert.ok(G.findPath(w, 'seikai', 'kohaku', 'dhow'));
+  assert.equal(G.landPathCut(w, w.edges.find((e) => e.id === id)), false);
+  assert.match(G.pathCheck(w, 'road', 'post1', 'kohaku'), /すでに街道がある/);
 });
 
 test('火付け役は手売りと定期便の火入れに同じ半分の量を使う', () => {
