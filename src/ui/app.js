@@ -164,7 +164,7 @@ app.afterTrade = (r, x, y, before) => {
   for (const f of r.fx) {
     if (f.type === 'profit') {
       const big = f.amount > 400 ? 'huge' : f.amount > 120 ? 'big' : 'normal';
-      fx.floatNumber(x, y - 10, `+${fmt(f.amount)} 銀`, { size: big });
+      fx.floatNumber(x, y - 10, `+${f.amount < 0.5 ? G.profitText(f.amount) : fmt(f.amount)} 銀`, { size: big });
       fx.coinsTo(x, y, silverEl, Math.min(14, 4 + Math.round(f.amount / 40)));
       sfx.coin(f.amount, f.streak);
       if (f.streak >= 3) setTimeout(() => fx.floatNumber(x, y - 50, `🔥 ${f.streak}連続黒字！`, { size: 'normal' }), 200);
@@ -255,7 +255,7 @@ function setSpeed(s) {
 // 次の知らせまで進める（画面だけのテスト4回目: 止めたい日に止められず、待ちすぎた・期限まで飛んだ。33回目の相談）
 // 止まるのは、行動を変える必要があるときだけ。定期便の到着では止まらない。30日で必ず止めて、その間をまとめる
 const SKIP_DAYS = 30;
-const SKIP_STOP = new Set(['gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'victory', 'defeat', 'aid']);
+const SKIP_STOP = new Set(['gang', 'gangSoon', 'portMarket', 'portMarketSail', 'portMarketStart', 'grandFest', 'grandFestStart', 'grandFestMissed', 'goalRelax', 'blight', 'shift', 'gangHeld', 'tierUp', 'tierDown', 'contract', 'debt', 'orderStuck', 'settled', 'settlersLost', 'popMilestone', 'gangDodged', 'portMarketReady', 'monsoon', 'victory', 'defeat', 'aid']);
 // 止めた理由の短い名前（知らせの本文は別に出るので、同じ文を二度出さない）
 const SKIP_WHY = { gang: '強盗団の予告', gangSoon: '強盗団が5日後から', portMarket: '港の市の予告', portMarketSail: '出航の目安の日', portMarketStart: '港の市の始まり', grandFest: '大祭の予告', grandFestStart: '大祭の始まり', grandFestMissed: '大祭を逃した', goalRelax: '目標が変わった', blight: '不作の予告', shift: '売り場の交代の予告', gangHeld: '強盗団に捕まった', tierUp: '町の段階が上がった', tierDown: '町の段階が下がった', contract: '新しい大口注文', debt: '銀が尽きた', orderStuck: '定期便が止まった', settled: '開拓団が住みついた', settlersLost: '開拓団を失った', popMilestone: '町の人口の節目', gangDodged: '強盗団を避けた', portMarketReady: '市で売れる船がいる', rushRipe: '町が熟した', ignite: '火が入った', rush: 'シュガーラッシュ', crash: 'ラッシュの決算', crashEnd: '反動の終わり', victory: '目標の達成', defeat: '期限', arrive: '商人が着いた', robbed: '盗賊に襲われた', starve: '食料が切れた' };
 function skipStop(w, evs) {
@@ -320,7 +320,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
         if (!skipTrade && e.auto) {
           const m = app.world.player.merchants.find((x) => x.id === e.merchant);
           const p = m ? app.map.screenPos(...app.map.unitPos(m)) : at;
-          if (app.settings.fx > 0) fx.floatNumber(p[0], p[1] - 20, `+${fmt(e.amount)}`, { size: e.amount > 300 ? 'big' : 'normal' });
+          if (app.settings.fx > 0) fx.floatNumber(p[0], p[1] - 20, `+${e.amount < 0.5 ? G.profitText(e.amount) : fmt(e.amount)}`, { size: e.amount > 300 ? 'big' : 'normal' });
           sfx.coin(e.amount * 0.5, Math.min(4, e.streak));
         }
         break;
@@ -639,7 +639,8 @@ function renderGoals() {
   const w = app.world;
   const el = clear(app.els.goals);
   for (const g of G.goalsStatus(w)) {
-    add(el, h('div', { class: `goal ${g.done ? 'done' : ''} ${g.p > 0.85 && !g.done ? 'near' : ''}` }, g.done ? '✔' : '◇', h('span', {}, g.text.split('（')[0]), h('div', { class: 'bar' }, h('i', { style: { width: `${Math.round(g.p * 100)}%` } })), h('span', { class: 'num dim' }, `${/（今 (\d+)/.test(g.text) ? `今 ${fmt(Number(g.text.match(/（今 (\d+)/)[1]))}・` : ''}${Math.round(g.p * 100)}%`)));
+    const percent = G.goalPercent(g);
+    add(el, h('div', { class: `goal ${g.done ? 'done' : ''} ${g.p > 0.85 && !g.done ? 'near' : ''}` }, g.done ? '✔' : '◇', h('span', {}, g.text.split('（')[0]), h('div', { class: 'bar' }, h('i', { style: { width: `${percent}%` } })), h('span', { class: 'num dim' }, `${/（今 (\d+)/.test(g.text) ? `今 ${fmt(Number(g.text.match(/（今 (\d+)/)[1]))}・` : ''}${percent}%`)));
   }
   const left = w.scenario.deadline - w.day;
   const hints = w.finished ? [] : G.goalHints(w, G.getMerchant(w, app.state.selMerchant));

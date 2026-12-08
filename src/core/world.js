@@ -303,7 +303,7 @@ export function tick(world) {
   if (world.setup) return;
   world.day += 1;
   if (world.scenarioId === 's6' && world.day % 180 === 0 && world.edges.some((e) => e.monsoon)) {
-    emit(world, { type: 'monsoon', text: `${SEASON_NAMES[seasonOf(world)]}に切り替わった` });
+    emit(world, { type: 'monsoon', big: true, text: `${SEASON_NAMES[seasonOf(world)]}に切り替わった` });
   }
   applyModifiers(world);
   scriptedUnlocks(world);

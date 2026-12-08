@@ -32,6 +32,8 @@ const fmt = (n, d = 1) => (n === undefined || n === null || Number.isNaN(n) ? '-
 const silver = (n) => `${Math.floor(n)} 銀`;
 const gname = (id) => `${GOODS[id].name}(${id})`;
 const scenarioWorkshops = (world) => (world.scenario.buildings || []).filter((b) => BUILDINGS[b]?.recipes && G.recipeList(world, b).length);
+const armText = (m) => G.guardBonus(m) ? `、腕っぷしで護衛${G.guardBonus(m)}人分` : '';
+const buyCapNote = (e) => e.type === 'orderNote' && /買値 .* が上限/.test(e.text);
 
 function firestarterText(world, city) {
   if (!G.BALANCE.rushIgnite || !world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) return '';
@@ -43,14 +45,16 @@ function firestarterText(world, city) {
 // 定期便の売却はまとめて1行にする（大事な通知が埋もれないように）
 function compactEvents(events) {
   const autos = events.filter((e) => (e.type === 'profit' || e.type === 'loss') && e.auto);
-  const rest = events.filter((e) => !autos.includes(e) && e.type !== 'orderNote' && !e.quiet);
+  const rest = events.filter((e) => !autos.includes(e) && !['orderNote', 'orderFireSkip'].includes(e.type) && !e.quiet);
   const out = rest.map(eventLine);
   if (autos.length) {
     const sum = autos.reduce((acc, e) => acc + e.amount, 0);
     out.push(`💰 定期便: 売却${autos.length}回、損益合計 ${sum >= 0 ? '+' : ''}${Math.round(sum)} 銀`);
   }
   const notes = events.filter((e) => e.type === 'orderNote');
-  if (notes.length) out.push(`・ 定期便の見送り ${notes.length}件（最新: ${notes[notes.length - 1].text}）${notes.some((n) => /上限/.test(n.text)) ? '。買値の上限を上げるなら order edit <停泊地の番号> "..." -m <番号>' : ''}`);
+  if (notes.length) out.push(`・ 定期便の見送り ${notes.length}件（最新: ${notes.at(-1).text}）${notes.some(buyCapNote) ? '。買値の上限を上げるなら order edit <停泊地の番号> "..." -m <番号>' : ''}`);
+  const fire = events.filter((e) => e.type === 'orderFireSkip');
+  if (fire.length) out.push(`・ 定期便の火入れの見送り ${fire.length}件（最新: ${fire.at(-1).text}）`);
   return out;
 }
 
@@ -110,7 +114,7 @@ function rushGap(glucose, sweet, plan = null, line = 140, city = null, merchant,
     if (s < rs) need.push(`甘味の摂取をあと${rs - s}%（今${s}%）`);
     if (need.length && !(city && G.rushRipe(world, city))) return `熟すまで ${need.join('、')}。熟したら、火を入れて売る（trade ... --fire）と翌日にラッシュ（ふつうに売っても起きない）`;
     const kinds = G.BALANCE.rushIgniteKinds ?? 2;
-    const sw = city ? Object.keys(city.stock).filter((k) => GOODS[k]?.kind === 'sweet') : [];
+    const sw = city ? world.scenario.goods.filter((k) => GOODS[k].kind === 'sweet' && G.cityWants(city, k)) : [];
     return `🔥熟している。甘味をまとめて火を入れて売ると（trade ... --fire）火が入る${city ? `（${sw.length ? sw.slice(0, 3).map((k) => `${GOODS[k].name}なら${G.igniteNeed(city, k, merchant)}個`).join('・') : '町の画面の個数'}）` : ''}${kinds > 1 ? `。そのとき町に甘味が${kinds}種類以上要る` : ''}`;
   }
   if (g < line) need.push(`糖度をあと${line - g}（今${g}。食べ物を何種類も届ける）`);
@@ -226,7 +230,9 @@ function statusText(world, opts = {}) {
   if (sc.pioneer) out.push(`町のない土地: まだ交易所の圏にない集落 ${G.wildernessList(world).hamlets.length}・古い建物 ${G.wildernessList(world).wilds.length}（wild で一覧。交易所を開くか、市場に格上げして圏に入れる）`);
   out.push('目標（全部が同時にそろった時に達成。銀・資産・町の人口や段階は、一度届いても下回ると戻る）:');
   G.goalsStatus(world).forEach((g, i) => {
-    out.push(`  ${g.done ? '✔' : '□'} ${g.text}  [${'█'.repeat(Math.round(g.p * 10))}${'░'.repeat(10 - Math.round(g.p * 10))}] ${Math.round(g.p * 100)}%`);
+    const percent = G.goalPercent(g);
+    const filled = Math.floor(percent / 10);
+    out.push(`  ${g.done ? '✔' : '□'} ${g.text}  [${'█'.repeat(filled)}${'░'.repeat(10 - filled)}] ${percent}%`);
     const def = sc.goals[i];
     if (!g.done && ['cityTier', 'cityPop', 'rushes'].includes(def.type)) {
       const c = world.cities[def.city];
@@ -240,7 +246,7 @@ function statusText(world, opts = {}) {
   for (const x of G.goalHints(world, merchant)) if (x.plan) out.push(`  💡 ${world.cities[x.city].name}: ${x.plan}`);
   out.push('商人:');
   // 定期便が直近10日に買値の上限で見送った品
-  const skipped = (world.log || []).filter((e) => e.type === 'orderNote' && world.day - e.day <= 10 && /上限/.test(e.text));
+  const skipped = (world.log || []).filter((e) => world.day - e.day <= 10 && buyCapNote(e));
   if (skipped.length) out.push(`⚠ 定期便が買値の上限で仕入れを見送っている（直近: ${skipped[skipped.length - 1].text}）。上げるなら order edit`);
   // 毎日の出費と、今の銀で何日もつか
   const daily = G.dailyCost(world, { guards: true });
@@ -401,7 +407,8 @@ function cityText(world, id, merchant) {
   }
   const routes = world.edges.filter((e) => e.a === id || e.b === id).map((e) => {
     const other = e.a === id ? e.b : e.a;
-    return `  #${e.id} → ${world.cities[other].name}(${other})  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${e.danger ? `  危険度${e.danger}` : ''}${e.monsoon ? '  季節風の影響あり' : ''}`;
+    const danger = G.edgeDanger(world, e);
+    return `  #${e.id} → ${world.cities[other].name}(${other})  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${danger ? `  危険度${danger}` : ''}${e.monsoon ? '  季節風の影響あり' : ''}`;
   });
   out.push('道:', ...routes);
   const shops = Object.keys(TRANSPORTS).filter((t) => G.canBuyTransportAt(world, c, t) && TRANSPORTS[t].cost > 0);
@@ -483,7 +490,8 @@ function mapText(world) {
   for (const e of world.edges) {
     const days = Math.max(1, Math.round(e.len / TRANSPORTS.donkey.speed / (e.kind === 'desert' ? 0.6 : 1)));
     const ok = TRANSPORTS.donkey.modes.includes(e.kind) ? `約${days}日` : 'ロバは不可';
-    out.push(`  #${e.id} ${world.cities[e.a].name} ⇔ ${world.cities[e.b].name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}  ${ok}${e.danger ? `  危険度${e.danger}` : ''}${e.monsoon ? '  季節風' : ''}`);
+    const danger = G.edgeDanger(world, e);
+    out.push(`  #${e.id} ${world.cities[e.a].name} ⇔ ${world.cities[e.b].name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}  ${ok}${danger ? `  危険度${danger}` : ''}${e.monsoon ? '  季節風' : ''}`);
   }
   return out.join('\n');
 }
@@ -825,7 +833,7 @@ function run(world, cmd, pos, opts) {
       if (pos[1] !== 'confirm') {
         const why = G.siteCheck(world, x, y);
         const upkeep = G.postUpkeep(world);
-        const fee = upkeep ? `開拓魂の維持費が毎日${upkeep}銀かかる。` : '';
+        const fee = upkeep ? `開拓魂の維持費が毎日${upkeep}銀かかる（市場に格上げすると消える）。` : '';
         if (!why && world.scenario.pioneer) {
           const pv = G.sitePreview(world, x, y);
           out.push(`${x},${y} に交易所を開く: ${postCostText(world)}。圏に入る集落: ${pv.hamlets.map((hm) => `${hm.name}（人口${hm.pop}・${Object.keys(hm.foods).map((g) => GOODS[g].name).join('・')}）`).join('、') || 'なし'}${pv.wilds.length ? `。古い建物: ${pv.wilds.map((w) => G.CIVICS[w.type].name).join('、')}` : ''}。人口${pv.pop}人から始まる。${fee}確定するには: found ${pos[0]} confirm`);
@@ -857,7 +865,7 @@ function run(world, cmd, pos, opts) {
       const m = pickMerchant(world, opts);
       const r = G.routeInfo(world, m.id, pos[0]);
       if (!r) { out.push(`${TRANSPORTS[m.transport].name}では行けない`); break; }
-      out.push(`${r.path.map((id) => world.cities[id].name).join(' → ')}  約${r.days}日${r.danger ? `  最大危険度${r.danger}（護衛 ${r.danger * 2 + 1}人でたいてい撃退）` : ''}`);
+      out.push(`${r.path.map((id) => world.cities[id].name).join(' → ')}  約${r.days}日${r.danger ? `  最大危険度${r.danger}（護衛 ${r.danger * 2 + 1}人分でたいてい撃退${armText(m)}）` : ''}`);
       if (G.knownGangs(world).length) {
         // 移動中なら、今の旅のあとに出たときの見積もり（32回目の Opus: 移動中に route を打つと出なかった）
         const from = m.travel ? m.travel.to : m.city;
@@ -935,7 +943,7 @@ function run(world, cmd, pos, opts) {
       for (const row of r.rows) out.push(`  ${row.qty > 0 ? '買' : '売'} ${gname(row.good)} ×${Math.abs(row.qty)}  ${row.total > 0 ? '+' : ''}${fmt(row.total)} 銀${row.capped ? `（${row.capped}個のうち、買い取りの上限で${Math.abs(row.qty)}個だけ）` : ''}`);
       out.push(`銀 ${Math.floor(world.player.silver)}（${r.silverDelta >= 0 ? '+' : ''}${fmt(r.silverDelta)}）  積載 ${G.cargoUsed(m)}/${G.cargoCap(m)}`);
       for (const f of r.fx) {
-        if (f.type === 'profit') out.push(`💰 利益 +${Math.round(f.amount)} 銀${f.streak > 1 ? `  🔥${f.streak}連続黒字！` : ''}  評判 +${f.rep}`);
+        if (f.type === 'profit') out.push(`💰 利益 +${G.profitText(f.amount)} 銀${f.streak > 1 ? `  🔥${f.streak}連続黒字！` : ''}  評判 +${f.rep}`);
         if (f.type === 'loss') out.push(`✖ 損失 ${Math.round(f.amount)} 銀`);
         if (f.type === 'streakBroken') out.push(`連続黒字が途切れた（${f.was}連続）`);
         if (f.type === 'contract') out.push(`📜 大口注文達成！報酬 +${f.reward} 銀`);
@@ -956,15 +964,19 @@ function run(world, cmd, pos, opts) {
           out.push(`⚠ 食料が足りないまま砂漠へ（${food}/${need}）`);
         }
         const rec = plan.danger * 2 + 1;
-        if (plan.danger && world.scenario.bandits && Number(opts.guards || 0) < rec) out.push(`⚠ 盗賊の出る道（危険度${plan.danger}）。護衛は${rec}人いればたいてい撃退できる（今 ${Number(opts.guards || 0)}人。--guards n で雇う、1人1日${G.BALANCE.guardWage}銀）`);
+        if (plan.danger && world.scenario.bandits) {
+          const guards = Number(opts.guards || 0);
+          if (guards + G.guardBonus(m) < rec) out.push(`⚠ 盗賊の出る道（危険度${plan.danger}）。護衛${rec}人分でたいてい撃退できる（今 ${guards}人${armText(m)}。--guards n で雇う、1人1日${G.BALANCE.guardWage}銀）`);
+          else if (G.guardBonus(m)) out.push(`護衛は${guards + G.guardBonus(m)}人分（雇った護衛${guards}人${armText(m)}）`);
+        }
       }
       if (world.player.silver < 0) out.push('⚠ 銀がマイナス。着いた町で売らないと仕入れができない');
-      if (!Object.keys(m.cargo).length) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
+      if (!G.cargoUsed(m)) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
       const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0) }));
       out.push(`${m.name}が${world.cities[pos[0]].name}へ出発（約${r.days}日）`);
       if ('nowait' in opts) { out.push('（時間は進めていない。ほかの商人にも指示してから wait で進める）'); break; }
       // 予告でも止める（16日の航海中に港の市の予告を通り過ぎた。31回目の Opus）
-      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail']) });
+      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail', 'monsoon']) });
       out.push(...compactEvents(adv.events));
       if (!m.travel && m.city === pos[0]) out.push('', marketText(world, m));
       break;
@@ -975,7 +987,7 @@ function run(world, cmd, pos, opts) {
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
       const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid'].includes(e.type))) break; } return { events: evs }; })()
+        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon'].includes(e.type))) break; } return { events: evs }; })()
         : G.advance(world, n);
       out.push(...compactEvents(adv.events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）
@@ -1085,7 +1097,14 @@ function run(world, cmd, pos, opts) {
     case 'road': {
       const e = world.edges.find((x) => x.id === Number(pos[0]));
       if (!e) throw new Error('道の番号を指定（map で一覧）');
-      if (pos[1] !== 'confirm') { out.push(`道 #${e.id} の整備: ${Math.round(e.len * BUILDINGS.road.costPerLength)}銀。確定するには: road ${e.id} confirm`); break; }
+      if (pos[1] !== 'confirm') {
+        const why = !(world.scenario.buildings || []).includes('road') ? 'このシナリオでは道を整備できない' : e.kind !== 'trail' ? '整備できるのは小道だけ' : G.pathCheck(world, 'road', e.a, e.b);
+        if (why) throw new Error(why);
+        const plan = G.planPath(world, e.a, e.b, 'road', { trail: e });
+        if (!plan) throw new Error('その2つの町は結べない（山や海を越えられない）');
+        out.push(`道 #${e.id} の整備: ${plan.cost}銀。確定するには: road ${e.id} confirm`);
+        break;
+      }
       out.push(`整備した（${after(G.upgradeRoad(world, pos[0])).cost}銀）`);
       break;
     }
@@ -1175,15 +1194,16 @@ function run(world, cmd, pos, opts) {
         if (t.buyAt.tier) conditions.push(`「${G.tierName(t.buyAt.tier)}」以上`);
         if (!allowed && unlock) conditions.push(`${unlock.day}日目に解放`);
         if (!allowed && tech) conditions.push(`${tech.from}日目から技術「${tech.name}」を取得（tech ${k} confirm）`);
-        out.push(`  ${t.name}(${k}): ${t.cost}銀  積載${t.cap}  速さ${t.speed}  維持費${t.upkeep}/日  通れる道: ${t.modes.map((x) => G.ROUTE_KINDS[x].name).join('・')}  買える町: ${t.cost ? where.join('、') || '今はなし' : '（最初から持っている）'}${t.cost && conditions.length ? `（条件: ${conditions.join('、')}）` : ''}`);
+        const cap = G.cargoCap({ transport: k, capMult: pl.mods?.cap, cartCap: pl.mods?.cartCap });
+        out.push(`  ${t.name}(${k}): ${t.cost}銀  積載${cap}  速さ${t.speed}  維持費${t.upkeep}/日  通れる道: ${t.modes.map((x) => G.ROUTE_KINDS[x].name).join('・')}  買える町: ${t.cost ? where.join('、') || '今はなし' : '（最初から持っている）'}${t.cost && conditions.length ? `（条件: ${conditions.join('、')}）` : ''}`);
       }
       const bs = scenarioWorkshops(world);
       out.push(`工房（build <種類> confirm [--at 町]）: ${bs.length ? '同じ種類は1つの町に1つまで。倉庫が付く。材料は倉庫から使い、足りなければ市場で自動仕入れ（基準価格の1.5倍まで、手元の銀20は残す）' : 'このシナリオでは建てられない'}`);
       for (const b of bs) out.push(`  ${BUILDINGS[b].name}(${b}): ${G.buildCost(world, b)}銀  維持費${BUILDINGS[b].upkeep}/日  1日${BUILDINGS[b].batches}回  ${G.recipeList(world, b).map((r) => G.recipeLine(r)).join(' / ')}${G.neededTech(world, 'buildings', b) ? `  ✖ 要: 技術「${G.neededTech(world, 'buildings', b)}」` : ''}`);
-      out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? `小道を街道にする。距離×${BUILDINGS.road.costPerLength}銀` : 'このシナリオではできない'}`);
+      out.push(`道の整備（road <番号> confirm）: ${(sc.buildings || []).includes('road') ? '小道を街道にする。費用は新しく整備するマスの地形で決まる' : 'このシナリオではできない'}`);
       out.push(`商館（branch confirm [--at 町]）: ${G.branchesAllowed(world) ? `次は ${G.branchCost(world)}銀（2つ目からは倍々）＋維持費${G.BALANCE.branchUpkeep}/日。「${G.BALANCE.tierNames[G.BALANCE.branchMinTier]}」以上の町に1つずつ。雇える商人 +1、その町の倉庫が使え、相場がいつでも分かる。今あるもの: ${(pl.branches || []).map((id) => world.cities[id].name).join('・') || 'なし'}` : 'このシナリオでは建てられない'}`);
       if (G.settlersAllowed(world)) out.push(`開拓団（settle <交易所> confirm [-m 番号]）: 「${G.BALANCE.tierNames[G.BALANCE.settlerMinTier]}」以上の町から${G.settlerGroup(world)}人を交易所へ運ぶ。1団目 ${G.settlerBaseCost(world)}銀、交易所ごとに${G.BALANCE.settlerCostStep}ずつ高くなり${G.BALANCE.settlerMax}団まで。受け入れる交易所に、家の空き地と、食べ物3種類が届いて糖度${G.BALANCE.settlerGlucose}以上の食卓が要る${Object.values(world.cities).filter((c) => c.founded).map((c) => `
-  ${c.name}(${c.id}): 住みついた${c.settlerGroups || 0}団${world.player.merchants.filter((m) => m.settlers?.to === c.id).length ? `・運んでいる途中${world.player.merchants.filter((m) => m.settlers?.to === c.id).length}団` : ''} 次 ${G.settlerCost(world, c.id)}銀  ${G.settleCheck(world, c.id) ? `✖ ${G.settleCheck(world, c.id)}` : '○ 今なら住みつける'}`).join('')}`);
+  ${c.name}(${c.id}): 住みついた${c.settlerGroups || 0}団${world.player.merchants.filter((m) => m.settlers?.to === c.id).length ? `・運んでいる途中${world.player.merchants.filter((m) => m.settlers?.to === c.id).length}団` : ''}  ${G.settlerLimit(world, c.id) || `次 ${G.settlerCost(world, c.id)}銀  ${G.settleCheck(world, c.id) ? `✖ ${G.settleCheck(world, c.id)}` : '○ 今なら住みつける'}`}`).join('')}`);
       out.push(`護衛: 1人1日${G.BALANCE.guardWage}銀（travel <町> --guards n）`);
       break;
     }
@@ -1287,7 +1307,7 @@ function run(world, cmd, pos, opts) {
         const def = BUILDINGS[b.type];
         const wh = world.player.warehouses[b.city];
         out.push(`#${b.id} ${def.name}（${world.cities[b.city].name}）${b.active ? '稼働中' : '停止中'}  自動仕入れ${b.autoBuy ? `あり（手元の銀が${G.BALANCE.autoBuyReserve}を切ると止まる）` : 'なし'}  昨日 ${b.lastMade || 0}回  累計 ${Object.entries(b.made || {}).map(([g, n]) => `${GOODS[g].name}${n}`).join(' ') || 'なし'}`);
-        out.push(`   レシピ（${b.recipe ? `「${b.recipe}」だけ` : '上から順に試す'}。1日${def.batches + (world.player.mods?.batchBonus || 0)}回。固定するには workshop ${b.id} recipe <名前>）: ${def.recipes.map((r) => `「${r.name}」${Object.entries(r.in).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}→${Object.entries(r.out).map(([g, n]) => `${GOODS[g].name}${n}`).join('+')}`).join(' / ')}`);
+        out.push(`   レシピ（${b.recipe ? `「${b.recipe}」だけ` : '上から順に試す'}。1日${def.batches + (world.player.mods?.batchBonus || 0)}回。固定するには workshop ${b.id} recipe <名前>）: ${G.recipeList(world, b.type).map((r) => `「${r.name}」${G.recipeLine(r)}`).join(' / ')}`);
         out.push(`   材料は倉庫から使い、足りなければ町の市場で買う（基準価格の${b.priceCap ?? 1.5}倍まで。変えるには workshop ${b.id} maxprice <倍率>）。できた品は倉庫に入る（load で積む）。${b.why ? `\n   ⚠ 止まっている理由: ${b.why}` : ''}`);
         out.push(`   倉庫: ${Object.entries(wh?.stock || {}).filter(([, q]) => q >= 1).map(([g, q]) => `${GOODS[g].name}${Math.floor(q)}`).join(' ') || '空'}`);
       }

@@ -22,7 +22,7 @@ export const settlerGroup = (world) => world.scenarioId === 's8' ? B.trials.s8Si
 // その交易所に次の一団を送る費用（交易所ごとに 6000 → 9000 → 12000）。運んでいる途中の団も数える
 // （住みついた数だけ見ていたので、同時に送ると全部6000銀になった。13回目の Opus・Sol の指摘）
 export function settlerCost(world, postId) {
-  const n = (world.cities[postId]?.settlerGroups || 0) + pendingTo(world, postId);
+  const n = settlerCount(world, postId);
   return Math.round((settlerBaseCost(world) + B.settlerCostStep * n) * (world.player.mods?.buildCost ?? 1));
 }
 
@@ -86,7 +86,15 @@ export function settlerCheck(world, mid, postId) {
   if (src) return src;
   const post = world.cities[postId];
   if (!post?.founded) return '開拓団を送れるのは自分で開いた交易所だけ';
-  if ((post.settlerGroups || 0) + pendingTo(world, postId) >= B.settlerMax) return `${post.name}に送れる開拓団は${B.settlerMax}団まで`;
+  return settlerLimit(world, postId);
+}
+
+function settlerCount(world, postId) {
+  return (world.cities[postId]?.settlerGroups || 0) + pendingTo(world, postId);
+}
+
+export function settlerLimit(world, postId) {
+  if (settlerCount(world, postId) >= B.settlerMax) return `${world.cities[postId].name}に送れる開拓団は${B.settlerMax}団まで`;
   return null;
 }
 

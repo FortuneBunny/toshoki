@@ -200,6 +200,7 @@ export function goalProgress(world, g) {
 const CUMULATIVE = new Set(['produce', 'deliver', 'rushes', 'share', 'sellValue']);
 // relaxAfter: 日: その日を過ぎたら、要る回数を relaxCount（既定1）に下げる（見落とした人の救い。29回目の相談の Opus）
 export const goalRushCount = (world, g) => (g.relaxAfter && world.day >= g.relaxAfter ? g.relaxCount ?? 1 : g.count);
+export const goalPercent = (g) => g.done ? 100 : Math.min(99, Math.floor(g.p * 100));
 
 export function goalsStatus(world) {
   world.goalsDone = world.goalsDone || [];

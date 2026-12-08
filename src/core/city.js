@@ -1,7 +1,7 @@
 // 町: 生産、消費、糖度、人口、シュガーラッシュとクラッシュ
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
-import { midPrice, targetStock } from './market.js';
+import { cityWants, midPrice, targetStock } from './market.js';
 import { jitter, inStream } from './rng.js';
 import { emit, supplyWave, waveTrough } from './events.js';
 import { districtProduction, staffing, housingCap, updateHousing, civicDemand, civicsIn, civicSatisfaction, wildDemand } from './district.js';
@@ -215,8 +215,8 @@ export function igniteWhy(world, city, sold = {}, merchant, returned = {}) {
 
 // 火入れに要るもの（熟した知らせ・町の画面・定期便の🔥火入れに出す。画面だけのテスト8回目の Opus: 「甘味が2種類要る」を、火入れに失敗して初めて知った）
 export function igniteNeedText(world, city, merchant) {
-  const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
-  return `火入れに要るもの: 甘味のどれか1品をその日まとめて（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）、売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類`;
+  const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && cityWants(city, g));
+  return `火入れに要るもの: 甘味のどれか1品をその日まとめて${sweets.length ? `（${sweets.slice(0, 4).map((g) => `${GOODS[g].name}${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}、売ったあと町に甘味が${B.rushIgniteKinds ?? 2}種類`;
 }
 
 export function igniteCheck(world, city, good, n, merchant) {
@@ -446,8 +446,8 @@ export function cityOutlook(world, city, merchant) {
   if (city.rush > 0) out.push({ kind: 'rush', text: `🍬ラッシュ中（あと${city.rush}日）。甘味がよく売れる。終わるとクラッシュ${city.founded ? `（${crashDays(world)}日、${crashCost}）` : ''}` });
   else if (city.crash > 0) out.push({ kind: 'crash', text: `💥クラッシュ中（あと${city.crash}日）。甘味が売れにくく、町も育たない${city.founded && B.crashGrowth < 0 ? '（人口が少しずつ減る）' : ''}` });
   else if (B.rushIgnite && rushRipe(world, city)) {
-    const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
-    out.push({ kind: 'rushSoon', text: `🔥熟した（糖度${Math.round(city.glucose)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると（${sweets.slice(0, 3).map((g) => `${GOODS[g].name}なら${igniteNeed(city, g, merchant)}個`).join('・')}）${(B.rushIgniteKinds ?? 2) > 1 ? `、甘味が${B.rushIgniteKinds ?? 2}種類そろっていれば` : ''}翌日ラッシュが始まる。ふつうに売っても起きない${cost}` });
+    const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && cityWants(city, g));
+    out.push({ kind: 'rushSoon', text: `🔥熟した（糖度${Math.round(city.glucose)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると${sweets.length ? `（${sweets.slice(0, 3).map((g) => `${GOODS[g].name}なら${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}${(B.rushIgniteKinds ?? 2) > 1 ? `、甘味が${B.rushIgniteKinds ?? 2}種類そろっていれば` : ''}翌日ラッシュが始まる。ふつうに売っても起きない${cost}` });
   } else if (B.rushIgnite && city.glucose >= line - 45 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {
     out.push({ kind: 'rushSoon', text: `🍬もうすぐ熟す（糖度${Math.round(city.glucose)}/${line - B.rushRipeGap}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）。熟すと、「火を入れて売る」で甘味をまとめて売った翌日にラッシュを起こせる` });
   } else if (city.glucose >= line - 15 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {

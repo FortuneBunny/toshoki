@@ -262,10 +262,11 @@ function cityPanel(app, id) {
   add(box, h('div', { class: 'section' }, '道'));
   for (const e of world.edges.filter((x) => x.a === id || x.b === id)) {
     const other = world.cities[e.a === id ? e.b : e.a];
-    const canRoad = (world.scenario.buildings || []).includes('road') && e.kind === 'trail';
+    const road = (world.scenario.buildings || []).includes('road') && e.kind === 'trail' && !G.pathCheck(world, 'road', e.a, e.b) && G.planPath(world, e.a, e.b, 'road', { trail: e });
+    const danger = G.edgeDanger(world, e);
     add(box, h('div', { class: 'dim', style: { fontSize: '12px', display: 'flex', gap: '6px', alignItems: 'center' } },
-      `→ ${other.name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${e.danger ? `  ⚔危険度${e.danger}` : ''}${e.monsoon ? '  季節風' : ''}`,
-      canRoad ? h('button', { class: 'btn tiny', onclick: () => app.confirm(`街道に整備（${Math.round(e.len * BUILDINGS.road.costPerLength)}銀）`, '小道を街道にすると荷車が通れる。', () => app.run(() => G.upgradeRoad(world, e.id), 'road')) }, '整備') : null));
+      `→ ${other.name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${danger ? `  ⚔危険度${danger}` : ''}${e.monsoon ? '  季節風' : ''}`,
+      road ? h('button', { class: 'btn tiny', onclick: () => app.confirm(`街道に整備（${road.cost}銀）`, '小道を街道にすると荷車が通れる。', () => app.run(() => G.upgradeRoad(world, e.id), 'road')) }, '整備') : null));
   }
   return box;
 }

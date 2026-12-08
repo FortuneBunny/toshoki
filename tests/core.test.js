@@ -8,6 +8,8 @@ import { updateMarkets } from '../src/core/markets.js';
 import { applyShifts, updateShifts } from '../src/core/shifts.js';
 import { updateProduction } from '../src/core/production.js';
 import { rivalTechs } from '../src/core/techs.js';
+import { updateEvents } from '../src/core/events.js';
+import { hashSeed } from '../src/core/rng.js';
 
 const silent = { stopOn: new Set() };
 
@@ -20,6 +22,121 @@ function startScenario(id, options = {}) {
   }
   return w;
 }
+
+test('s6の市が風の切り替わり後なら出航の目安に知らせ、切り替わりで止まる', () => {
+  const w = startScenario('s6', { seed: 77 });
+  w.day = 174;
+  w.cities.byakudan.pop = 4500;
+  w.markets = [{ id: 3, city: 'byakudan', good: 'spice', announce: 160, start: 190, end: 196 }];
+  updateMarkets(w);
+  const note = G.drainEvents(w).find((e) => e.type === 'portMarketSail');
+  assert.ok(note, '出航の目安が出る');
+  const adv = G.advance(w, 10);
+  assert.deepEqual([note.text.includes('180日目に風向きが変わる'), adv.day, adv.events.find((e) => e.type === 'monsoon')?.big], [true, 180, true]);
+});
+
+test('s7の早耳で予約した市の品も、臨時の便が始まるまでは売れる', () => {
+  const w = startScenario('s7', { seed: 77, heirloom: 'hayamimi' });
+  const m = w.player.merchants[0];
+  const x = w.shifts[0];
+  assert.equal(x.announce, 7);
+  w.day = 9;
+  m.city = x.low;
+  const sell = [{ good: x.good, min: 0, explicitMin: true }];
+  assert.ok(G.setOrder(w, m.id, { stops: [{ city: x.low, sell }, { city: 'post1' }], hold: true }).ok);
+  assert.ok(G.setOrderAlt(w, m.id, { stops: [{ city: 'post1' }, { city: x.fair, sell }], from: 26, until: 59, shift: x.id }).ok);
+  for (const day of [10, 26]) {
+    w.day = day;
+    m.cargo = { [x.good]: 12 };
+    m.order.next = 0;
+    G.runOrder(w, m, { depart: false });
+    assert.equal(m.cargo[x.good] || 0, day === 10 ? 0 : 12, `${day}日目`);
+  }
+});
+
+test('s5の熟した町で火が入らなければ、火入れの積荷と銀は動かない', () => {
+  const w = startScenario('s5', { seed: 77 });
+  const m = w.player.merchants[0];
+  const c = w.cities.saito;
+  w.day = 189;
+  c.glucose = 200;
+  c.sweetLevel = 0.9;
+  for (const g of w.scenario.goods.filter((g) => G.GOODS[g].kind === 'sweet')) c.stock[g] = 0;
+  m.city = c.id;
+  const n = G.igniteNeed(c, 'honey', m) + 3;
+  m.cargo = { honey: n };
+  const silver = w.player.silver;
+  m.order = { stops: [{ city: c.id, sell: [{ good: 'honey', fire: true }] }, { city: 'post1' }], next: 0 };
+  G.runOrder(w, m, { depart: false });
+  assert.equal(c.ignite, undefined);
+  assert.equal(m.cargo.honey, n);
+  assert.equal(w.player.silver, silver);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'orderFireSkip')?.text, /種類/);
+  c.rush = 3;
+  m.order.next = 0;
+  G.runOrder(w, m, { depart: false });
+  assert.equal(m.cargo.honey, G.igniteNeed(c, 'honey', m));
+  assert.equal(m.order.holding, false);
+});
+
+test('s2の同じ町の作物に大豊作が続かず、セーブを挟んでも間が空く', () => {
+  let w = startScenario('s2', { seed: 77 });
+  const first = G.advance(w, 64, silent).events;
+  assert.ok(first.some((e) => e.type === 'harvest' && e.city === 'kohaku' && e.day === 64 && e.goods.includes('dates')));
+  w = G.deserialize(G.serialize(w));
+  G.advance(w, 29, silent);
+  assert.deepEqual(w.modifiers.filter((m) => m.kind === 'prod' && m.city === 'kohaku' && m.mult > 1 && m.goods.includes('dates')).map((m) => m.until), [94]);
+});
+
+test('フリープレイの同じ町の米の飢饉は4日後には重ならず、30日後には起こる', () => {
+  const w = startScenario('free', { seed: 77, heirloom: 'kaitaku' });
+  const c = w.cities.post1;
+  c.produces = { rice: 10 };
+  G.drainEvents(w);
+  for (const day of [200, 204, 230]) {
+    w.day = day;
+    // 同じ飢饉のくじを引く。
+    w.rngState = hashSeed('77:195');
+    updateEvents(w);
+    const famines = G.drainEvents(w).filter((e) => e.type === 'famine');
+    assert.deepEqual(famines.map((e) => e.goods), day === 204 ? [] : [['rice']]);
+    if (day === 200) assert.equal(w.modifiers.at(-1).until, 240);
+  }
+});
+
+test('s4の小道で護衛なしでも腕っぷしで盗賊を撃退できる', () => {
+  for (const talent of [null, 'strong']) {
+    const w = startScenario('s4', { seed: 77 });
+    w.day = 23;
+    const m = w.player.merchants[0];
+    m.city = 'yado';
+    m.talent = talent;
+    m.cargo = { wheat: 20, silk: 5 };
+    assert.ok(G.travel(w, m.id, 'ryokumon').ok);
+    const events = G.advance(w, 1, silent).events;
+    if (talent) {
+      assert.match(events.find((e) => e.type === 'repelled')?.text, /腕っぷし込みで護衛2人分/);
+      assert.equal(m.cargo.silk, 5);
+    } else {
+      assert.ok(events.some((e) => e.type === 'robbed'));
+      assert.ok(m.cargo.silk < 5);
+    }
+  }
+});
+
+test('s4の格上げで圏に入った集落は当日に取り込む', () => {
+  const w = startScenario('s4', { seed: 77 });
+  const [x, y] = w.grid.cityTiles.post1;
+  const hm = w.hamlets.find((h) => !h.absorbedBy);
+  Object.assign(hm, { x: x + 3, y, foods: {} });
+  const post = w.cities.post1;
+  const pop = post.pop;
+  w.player.silver = 5000;
+  assert.ok(G.expandMarket(w, post.id).ok);
+  assert.equal(w.day, 0);
+  assert.equal(hm.absorbedBy, post.id);
+  assert.equal(post.pop, pop + hm.pop);
+});
 
 test('家訓なしの s1〜s6 は、seed 42 の80日目が R4-3 の前と同じ', () => {
   // 追加前の世界を記録した値。数の丸めで小さな計算誤差を吸収する。
@@ -263,12 +380,12 @@ test('次の隊商市に残す荷も、開いている隊商市では残り枠�
   m.cargo.whitesugar = 20;
   const base = { low: 'toumitsu', good: 'whitesugar', want: 25, sold: 0 };
   const x = { ...base, id: 1, fair: 'hachi', start: 90, announce: 75, end: 108, fairEnd: 101, sold: 15 };
-  const next = { ...base, id: 2, fair: 'natsume', start: 101, announce: 85, end: 130 };
+  const next = { ...base, id: 2, fair: 'natsume', start: 150, announce: 85, end: 175 };
   w.shifts = [x, next];
   applyShifts(w);
   const sell = [{ good: 'whitesugar', min: 0 }];
   assert.ok(G.setOrder(w, m.id, { stops: [{ city: m.city, sell }, { city: 'toumitsu', sell }], hold: true }).ok);
-  assert.ok(G.setOrderAlt(w, m.id, { stops: [{ city: 'toumitsu' }, { city: next.fair, sell }], from: 98, until: 110, shift: next.id }).ok);
+  assert.ok(G.setOrderAlt(w, m.id, { stops: [{ city: 'toumitsu' }, { city: next.fair, sell }], from: 95, until: 160, shift: next.id }).ok);
   G.runOrder(w, m, { depart: false });
   assert.equal(x.sold, 25);
   assert.equal(m.cargo.whitesugar, 10);
@@ -1599,16 +1716,20 @@ test('s7: ライバルの隊商も市の総量を取り合う。残りの分し�
   assert.equal(m.cargo.whitesugar, 13);
 });
 
-test('臨時の便の下書きは、市の品だけを上限なしで積む。待つ数に届かない積み方は知らせる', () => {
+test('待つ品と別の品を上限なしで積む便は確定せず、臨時の便の下書きは市の品だけを上限なしで積む', () => {
   const w = G.createWorld('s3', { seed: 11 });
   const s = G.foundSites(w, 1)[0];
   G.foundPost(w, s.x, s.y);
   const p = Object.values(w.cities).find((c) => c.founded).id;
-  const home = { city: p, buy: [], sell: [], load: ['whitesugar*8', 'molasses'], waitFor: { good: 'whitesugar', qty: 14 } };
+  const home = { city: p, buy: [], sell: [], load: ['whitesugar*14', 'molasses'], waitFor: { good: 'whitesugar', qty: 14 } };
+  const away = { city: 'suitou', buy: [], sell: [{ good: 'whitesugar', min: 35 }], load: [] };
   G.drainEvents(w);
-  assert.ok(G.setOrder(w, 1, { stops: [home, { city: 'suitou', buy: [], sell: [{ good: 'whitesugar', min: 35 }], load: [] }] }).ok);
-  assert.ok(G.drainEvents(w).some((e) => e.type === 'orderNote' && /待つ数に届かない/.test(e.text)));
-  const draft = G.altDraftFor(w, w.player.merchants[0], w.shifts[0]);
+  assert.match(G.setOrder(w, 1, { stops: [home, away] }).error, /待つ数に届かない/);
+  const m = w.player.merchants[0];
+  assert.ok(!m.order && !m.travel);
+  assert.deepEqual(G.drainEvents(w), []);
+  assert.ok(G.setOrder(w, 1, { stops: [{ ...home, load: ['whitesugar*14', 'molasses*2'] }, away], hold: true }).ok);
+  const draft = G.altDraftFor(w, m, w.shifts[0]);
   assert.deepEqual(draft[0].load, ['whitesugar']);
 });
 

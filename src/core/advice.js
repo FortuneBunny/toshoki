@@ -2,7 +2,7 @@
 import { GOODS, PROVISIONS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
 import { quote, cityWants } from './market.js';
-import { settlersAllowed, settlerCost, settlerGroup, settleCheck, settlerSourceCheck } from './settlers.js';
+import { settlersAllowed, settlerCost, settlerGroup, settleCheck, settlerSourceCheck, settlerLimit } from './settlers.js';
 import { routeInfo, merchantCap, hireCost, branchesAllowed, branchCost, branchCheck, donateCost, hasPresence } from './actions.js';
 import { dailyCost } from './world.js';
 import { glucoseNeed, cityTier, dailyDemand, rushSweetPlan, growthPlanText, rushLineOf, rushRipe, igniteNeed } from './city.js';
@@ -186,7 +186,7 @@ export function silverAdvice(world) {
   // 交易所の目標がまだなら、開拓団（目標の町が別にあっても出す。13回目の Opus の指摘）
   const postGoal = world.scenario.goals.findIndex((g, i) => g.type === 'postTier' && !st[i]?.done);
   const bigPost = Object.values(world.cities).filter((c) => c.founded).sort((a, b) => b.pop - a.pop)[0];
-  if (postGoal >= 0 && bigPost && settlersAllowed(world) && (bigPost.settlerGroups || 0) < B.settlerMax) {
+  if (postGoal >= 0 && bigPost && settlersAllowed(world) && !settlerLimit(world, bigPost.id)) {
     const cost = settlerCost(world, bigPost.id);
     const src = Object.values(world.cities).filter((x) => !x.founded && cityTier(x) >= B.settlerMinTier && !settlerSourceCheck(world, x)).sort((a, b) => b.pop - a.pop).slice(0, 3).map((x) => x.name);
     const why = settleCheck(world, bigPost.id);

@@ -26,6 +26,12 @@ export function neighbors(world, cityId) {
   return world.edges.filter((e) => e.a === cityId || e.b === cityId);
 }
 
+export function edgeDanger(world, edge) {
+  return (world.grid.edgeTiles[edge.id] || []).reduce((danger, [x, y]) => Math.max(danger, world.grid.danger[gridKey(x, y)]), edge.danger || 0);
+}
+
+export const guardBonus = (merchant) => merchant.talent === 'strong' ? 2 : 0;
+
 const isShip = (id) => TRANSPORTS[id].modes.includes('sea');
 const sailingSpeed = (m) => m.talent === 'sailor' && isShip(m.transport) ? 1.15 : 1;
 const sailingDays = (total, m) => Math.ceil((total - 1e-9) / sailingSpeed(m));
@@ -221,11 +227,14 @@ function banditCheck(world, m, danger) {
   const p = B.banditBase * danger * (world.player.mods?.safety ?? 1);
   if (!chance(world, p)) return;
   const power = randInt(world, B.banditPower[0], Math.round(B.banditPower[1] * Math.min(1.5, (1 + danger) / 2)));
-  const guard = (m.guards + (m.talent === 'strong' ? 2 : 0)) * B.guardPower;
+  const bonus = guardBonus(m);
+  const guards = m.guards + bonus;
+  const guard = guards * B.guardPower;
+  const arm = bonus ? `、腕っぷし込みで護衛${guards}人分` : '';
   if (guard >= power) {
     world.player.rep += 10;
     world.stats.banditsRepelled = (world.stats.banditsRepelled || 0) + 1;
-    emit(world, { type: 'repelled', merchant: m.id, big: true, text: `${m.name}の護衛が盗賊（強さ${power}）を撃退した！評判 +10` });
+    emit(world, { type: 'repelled', merchant: m.id, big: true, text: `${m.name}の隊商が盗賊（強さ${power}${arm}）を撃退した！評判 +10` });
     return;
   }
   let lost = 0;
@@ -239,7 +248,7 @@ function banditCheck(world, m, danger) {
   }
   world.stats.banditLoss = (world.stats.banditLoss || 0) + lostValue;
   // 何も奪われなかったときは、時間を止めるほどの出来事ではない
-  emit(world, { type: lost ? 'robbed' : 'robbedNothing', merchant: m.id, bad: true, value: Math.round(lostValue), text: `${m.name}が盗賊（強さ${power}、護衛${m.guards}人）に襲われ、積荷${lost}個（約${Math.round(lostValue)}銀分）を奪われた${m.order && m.guards < power / B.guardPower ? `。定期便の護衛は、定期便の画面で決める（今は${m.guards}人）` : ''}` });
+  emit(world, { type: lost ? 'robbed' : 'robbedNothing', merchant: m.id, bad: true, value: Math.round(lostValue), text: `${m.name}が盗賊（強さ${power}、護衛${m.guards}人${arm}）に襲われ、積荷${lost}個（約${Math.round(lostValue)}銀分）を奪われた${m.order && guards < power / B.guardPower ? `。定期便の護衛は、定期便の画面で決める（今は${m.guards}人）` : ''}` });
 }
 
 export function stepTravel(world, m) {

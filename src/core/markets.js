@@ -275,7 +275,7 @@ function sailNote(world, x, sc) {
   const sailorAt = sailArrival(world, sc, { ...dhow, talent: 'sailor' });
   const left = x.end - 1 - at;
   const nextWind = world.day + 180 - world.day % 180;
-  const window = world.day + left >= nextWind ? `。${nextWind}日目に風向きが変わるので、出航日が変わるときは日数を確かめよう`
+  const window = x.end - 1 >= nextWind ? `。${nextWind}日目に風向きが変わるので、出航日が変わるときは日数を確かめよう`
     : left > 0 ? `。あと${left}日のうちに出せば間に合う` : '';
   const nm = (id) => world.cities[id]?.name || id;
   emit(world, { type: 'portMarketSail', big: true, city: sc.from, market: x.id, text: `⚓ 出航の目安: 今日${nm(sc.from)}を出たダウ船は、${at}日目ごろ${nm(sc.city)}に着く（市は${x.start}〜${x.end - 1}日目）。【船乗り】なら${sailorAt}日目ごろ${window}` });

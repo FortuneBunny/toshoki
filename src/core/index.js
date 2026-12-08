@@ -8,7 +8,7 @@ export * from './knowledge.js';
 export * from './scoring.js';
 export * from './save.js';
 export { buildingInputs, recipeList, recipeLine, howToMake } from './production.js';
-export { previewTrade, previewIgnite, talentPrice, executeTrade, sellValue } from './trade.js';
+export { previewTrade, previewIgnite, talentPrice, executeTrade, sellValue, profitText } from './trade.js';
 export * from './district.js';
 export * from './grid.js';
 export * from './paths.js';

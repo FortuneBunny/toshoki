@@ -14,14 +14,15 @@ import { fairRoom, noteShiftSale } from './shifts.js';
 import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt } from './orders.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
-import { gridKey, P } from './grid.js';
 import { buildingInputs, recipeList } from './production.js';
 import { placeCheck, placeableTiles, addBuilding, cityRadius, coordName, civicWants, civicsIn } from './district.js';
 import { PRODUCERS, CIVICS } from '../data/district.js';
 import { emit } from './events.js';
 import { checkGoals } from './scoring.js';
 import { gainRep as gainRepFromAction } from './trade.js';
-import { postGrade, gradeName } from './posts.js';
+import { postGrade, gradeName, postUpkeep } from './posts.js';
+import { absorbAround } from './pioneer.js';
+import { buildPath } from './paths.js';
 import { buildingUsable, producerUsable, neededTech } from './techs.js';
 
 const fail = (error) => ({ ok: false, error });
@@ -218,6 +219,7 @@ export function civicCheck(world, cityId, type) {
   if (civicsIn(city).some((b) => b.type === type)) return 'すでにある';
   // 交易所の格: 需要施設は「市場」から、宮殿は「大市場」から
   const need = type === 'palace' ? 2 : 1;
+  if (type === 'palace' && city.oldTown) return '宮殿はこの既存の町には建てられない。自分で開いた交易所を大市場に格上げする';
   if (postGrade(city) < need) return `${c.name}は「${gradeName(need)}」に格上げした交易所に建てられる`;
   return null;
 }
@@ -272,7 +274,9 @@ export function expandMarket(world, cityId) {
     if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
     world.player.silver -= cost;
     city.grade += 1;
-    emit(world, { type: 'expand', city: cityId, big: true, text: `${city.name}を「${gradeName(city.grade)}」に格上げした！市場の圏は${cityRadius(city, cityTier(city))}マス` });
+    const upkeep = city.grade === 1 ? postUpkeep(world) : 0;
+    emit(world, { type: 'expand', city: cityId, big: true, text: `${city.name}を「${gradeName(city.grade)}」に格上げした！市場の圏は${cityRadius(city, cityTier(city))}マス${upkeep ? `。開拓魂の維持費（毎日${upkeep}銀）が消えた` : ''}` });
+    absorbAround(world, city);
     return { ok: true, cost, grade: city.grade };
   }
   if ((city.district.radiusBonus || 0) >= 2) return fail('これ以上は広げられない（町が育つと自然に広がる）');
@@ -410,6 +414,7 @@ function prepareStops(world, m, stops) {
   if (merged.length > 1 && merged[0].city === merged[merged.length - 1].city) {
     const last = merged.pop();
     for (const k of ['sell', 'buy', 'unload', 'load']) merged[0][k] = [...(last[k] || []), ...(merged[0][k] || [])];
+    if (last.waitFor) merged[0].waitFor ??= last.waitFor;
   }
   const problem = validateOrder(world, { stops: merged });
   if (problem) return { error: problem };
@@ -562,22 +567,12 @@ export function upgradeRoad(world, edgeId) {
   if (!e) return fail('その道はない');
   if (!(world.scenario.buildings || []).includes('road')) return fail('このシナリオでは道を整備できない');
   if (e.kind !== 'trail') return fail('整備できるのは小道だけ');
-  const cost = Math.round(e.len * BUILDINGS.road.costPerLength);
-  if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
-  world.player.silver -= cost;
-  e.kind = 'road';
-  for (const [x, y] of world.grid.edgeTiles[e.id] || []) {
-    const k = gridKey(x, y);
-    if (world.grid.path[k] < P.ROAD) { world.grid.path[k] = P.ROAD; world.gridMods.push({ x, y, path: P.ROAD }); }
-  }
-  world.grid.version++;
-  emit(world, { type: 'road', big: true, text: `${world.cities[e.a].name}〜${world.cities[e.b].name}の小道を街道に整備した！荷車が通れる` });
-  return { ok: true, cost };
+  return buildPath(world, e.a, e.b, 'road', { trail: e });
 }
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）
 // 銀が底をついたこと（debt）では止めない（status と記録で分かる。止まりすぎて操作が増えるため）
-const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'aid']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
+const STOP_TYPES = new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
 export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
   const collected = [];
   for (let i = 0; i < days; i++) {

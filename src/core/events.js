@@ -70,10 +70,15 @@ export function applyModifiers(world) {
   applyGangs(world); // 強盗団で道がふさがる間の値上がり（s4）
 }
 
-// 同じ作物に、逆の出来事を重ねない。
-function opposingCropEvent(world, city, good, harvest) {
+const harvestDays = 30;
+const famineDays = 40;
+const cropEventGap = 30;
+
+// 同じ作物の出来事は30日あけ、逆の出来事も重ねない。
+function recentCropEvent(world, city, good, harvest) {
   return world.modifiers.some((m) => m.city === city.id && m.kind === 'prod' && m.until > world.day &&
-    (harvest ? m.mult < 1 : m.mult > 1) && m.goods.includes(good));
+    m.goods.includes(good) && ((harvest ? m.mult < 1 : m.mult > 1) ||
+    world.day - (m.until - (m.mult > 1 ? harvestDays : famineDays)) < cropEventGap));
 }
 
 const weddingPrice = 1.25;
@@ -84,9 +89,9 @@ const EVENT_TYPES = [
   {
     id: 'famine', weight: 3,
     fire(world, city) {
-      const staples = Object.keys(city.produces).filter((id) => GOODS[id].kind === 'food' && !opposingCropEvent(world, city, id, false));
+      const staples = Object.keys(city.produces).filter((id) => GOODS[id].kind === 'food' && !recentCropEvent(world, city, id, false));
       if (!staples.length) return null;
-      world.modifiers.push({ city: city.id, kind: 'prod', goods: staples, mult: 0.25, until: world.day + 40 });
+      world.modifiers.push({ city: city.id, kind: 'prod', goods: staples, mult: 0.25, until: world.day + famineDays });
       return { type: 'famine', bad: true, text: `${city.name}で飢饉。${staples.map((id) => GOODS[id].name).join('・')}の値が跳ね上がるだろう`, goods: staples };
     },
   },
@@ -96,8 +101,8 @@ const EVENT_TYPES = [
       const ids = Object.keys(city.produces);
       if (!ids.length) return null;
       const id = pick(world, ids);
-      if (opposingCropEvent(world, city, id, true)) return null;
-      world.modifiers.push({ city: city.id, kind: 'prod', goods: [id], mult: 2.5, until: world.day + 30 });
+      if (recentCropEvent(world, city, id, true)) return null;
+      world.modifiers.push({ city: city.id, kind: 'prod', goods: [id], mult: 2.5, until: world.day + harvestDays });
       return { type: 'harvest', text: `${city.name}で${GOODS[id].name}が大豊作。安く仕入れる好機`, goods: [id] };
     },
   },

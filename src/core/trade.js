@@ -101,13 +101,15 @@ export function previewIgnite(world, merchant, rows) {
   return why && Object.values(returned).some((n) => n > 0) ? `${why}。この町で買った分は火入れに数えない` : why;
 }
 
+export const profitText = (amount) => amount < 0.5 ? String(Number(amount.toPrecision(2))) : String(Math.round(amount));
+
 export function executeTrade(world, m, lines, { auto = false, ignite = false } = {}) {
   // 売りを先に（売った銀で買えるように）
   lines = mergeLines(lines).sort((a, b) => a.qty - b.qty);
   const pv = previewTrade(world, m, lines);
   if (!pv.ok) return pv;
   const city = world.cities[m.city];
-  if (ignite && !auto) {
+  if (ignite) {
     const why = previewIgnite(world, m, pv.rows);
     if (why) {
       city.igniteFail = { day: world.day, why };
@@ -205,7 +207,7 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
         fx.push({ type: 'hit', good: hit.good, diff: hit.diff });
         emit(world, { type: 'hit', merchant: m.id, city: city.id, big: true, text: `読み的中！${GOODS[hit.good].name}が、出発時に知っていた相場より高く売れた（相場の差 +${Math.round(hit.diff)} 銀ぶん）` });
       }
-      emit(world, { type: 'profit', merchant: m.id, city: city.id, amount: profit, streak: pl.streak, auto, big: profit > 300, text: `${m.name}: ${city.name}で売却、利益 +${Math.round(profit)} 銀${pl.streak > 1 ? `（${pl.streak}連続黒字！）` : ''}` });
+      emit(world, { type: 'profit', merchant: m.id, city: city.id, amount: profit, streak: pl.streak, auto, big: profit > 300, text: `${m.name}: ${city.name}で売却、利益 +${profitText(profit)} 銀${pl.streak > 1 ? `（${pl.streak}連続黒字！）` : ''}` });
     } else if (profit < 0) {
       world.stats.lossSales += 1;
       if (pl.streak > 1) fx.push({ type: 'streakBroken', was: pl.streak });

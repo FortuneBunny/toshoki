@@ -63,17 +63,24 @@ export function arriveAt(world, m) {
 
 // 定期便の火入れ（35回目の相談: 熟した日と便の着く日が噛み合わず、流すだけの便では火が入らなかった）
 // 返り値: keep = 売らずに残す数（火入れの分）、wait = 熟すのを待つか
-function fireAtStop(world, m, city, stop, notes) {
+function fireAtStop(world, m, city, stop) {
   const out = { keep: {}, wait: false };
-  const goods = (stop.sell || []).filter((s) => s.fire && (m.cargo[s.good] || 0) >= 1 && cityWants(city, s.good)).map((s) => s.good);
-  if (!B.rushIgnite || !goods.length || city.rush > 0 || city.crash > 0 || city.ignite != null) return out;
+  if (!B.rushIgnite) return out;
+  const goods = [...new Set((stop.sell || []).filter((s) => s.fire && GOODS[s.good].kind === 'sweet' && (m.cargo[s.good] || 0) >= 1 && cityWants(city, s.good)).map((s) => s.good))];
+  if (!goods.length) return out;
+  for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
+  if (city.rush > 0 || city.crash > 0 || city.ignite != null) return out;
   const names = goods.map((g) => GOODS[g].name).join('・');
   if (rushRipe(world, city)) {
-    executeTrade(world, m, goods.map((g) => ({ good: g, qty: -Math.floor(m.cargo[g]) })), { auto: true, ignite: true });
-    if (city.ignite == null) notes.push(`熟した${city.name}に${names}をまとめて売ったが、火は入らなかった（${city.igniteFail?.why || '量か、町にある甘味の種類が足りない'}）`);
+    const sale = executeTrade(world, m, goods.map((g) => ({ good: g, qty: -Math.floor(m.cargo[g]) })), { auto: true, ignite: true });
+    if (sale.ok) {
+      out.keep = {};
+    } else {
+      for (const g of goods) out.keep[g] = m.cargo[g];
+      emit(world, { type: 'orderFireSkip', merchant: m.id, city: city.id, text: `${m.name}（定期便）: ${city.name}で${names}を残した。${sale.errors.join('、')}` });
+    }
     return out;
   }
-  for (const g of goods) out.keep[g] = igniteNeed(city, g, m);
   // 熟す手前（糖度が熟す目安の10手前から）なら待つ
   out.wait = city.glucose >= rushLineOf(world) - B.rushRipeGap - 10;
   return out;
@@ -115,14 +122,14 @@ export function runOrder(world, m, { depart = true } = {}) {
       return;
     }
     // 火入れ（売る品の fire）: 熟した町では、その品をまとめて1回で売って火を入れる。熟していなければ、火入れの分を残して売る
-    const fire = fireAtStop(world, m, city, stop, notes);
+    const fire = fireAtStop(world, m, city, stop);
     // 売り: 最低価格を下回るなら売らずに持ち越す（赤字売りを防ぐ）
     for (const s of stop.sell || []) {
       const have = (m.cargo[s.good] || 0) - (s.keep || 0) - (fire.keep[s.good] || 0);
       if (have <= 0 || !cityWants(city, s.good)) continue;
       // 隊商市への臨時の便を予約していて、まだ切り替わっていないなら、その品は市のために残す
       // （予約してから切り替わるまでの間に、いつもの売り場で売り切って、空荷で市に着いた。32回目の Sol）
-      const saved = (o.alts || []).find((a) => a.shift && a.id !== o.altOn && a.until > world.day && (world.shifts || []).some((x) => x.id === a.shift && x.good === s.good && x.fair !== city.id && world.day < fairEnd(x)));
+      const saved = (o.alts || []).find((a) => a.shift && a.id !== o.altOn && a.from <= world.day && a.until > world.day && (world.shifts || []).some((x) => x.id === a.shift && x.good === s.good && x.fair !== city.id && world.day < fairEnd(x)));
       if (saved && !openFair(s.good)) { notes.push(`${GOODS[s.good].name}は予約した隊商市のために売らずに残す（${saved.from}日目から臨時の便）`); continue; }
       // 最低売値を自分で決めたときは、その値で売る。
       // ただし、仕入れ値の縛りで60日売れないままなら、最低売値だけで売る（積荷が埋まって便が止まらないように）
@@ -341,7 +348,13 @@ export function validateOrder(world, order) {
       if (x.keep !== undefined) { if (!(x.keep >= 0)) return '残す数は0以上'; x.keep = Math.ceil(x.keep); }
     }
     for (const x of s.buy || []) { if (!(x.qty > 0)) return '買う数は1以上'; x.qty = Math.floor(x.qty) || 1; }
-    if (s.waitFor) { if (!(s.waitFor.qty > 0)) return '待つ数は1以上'; s.waitFor.qty = Math.ceil(s.waitFor.qty); }
+    if (s.waitFor) {
+      if (!Object.hasOwn(GOODS, s.waitFor.good)) return `不明な品物: ${s.waitFor.good}`;
+      if (!(s.waitFor.qty > 0)) return '待つ数は1以上';
+      const fillsCargo = (s.load || []).find((item) => !String(item).includes('*') && item !== s.waitFor.good);
+      if (fillsCargo) return `${world.cities[s.city].name}で${GOODS[fillsCargo].name}を上限なしで積むと、${GOODS[s.waitFor.good].name}が待つ数に届かない。積む品に「*個数」の上限をつける`;
+      s.waitFor.qty = Math.ceil(s.waitFor.qty);
+    }
   }
   // 同じ町が続くと便が先へ進まない（order edit で作れたため。13回目の Sol の指摘）
   const n = order.stops.length;

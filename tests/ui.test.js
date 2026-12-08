@@ -218,6 +218,24 @@ test('画面で次の知らせまで進めると、長老の援助が来た日�
   assert.match(f.document.body.textContent, /長老から援助が届いた/);
 });
 
+test('s6の早送りは季節風が変わる日に止まる', async (t) => {
+  const f = browser(t, '#play=s6&seed=77&v3');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?monsoon');
+  const app = window.__toshoki;
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  app.world.day = 179;
+  app.world.markets = [];
+  app.world.player.silver = 2000;
+  app.skip();
+  now += 250;
+  loop();
+  assert.equal(app.world.day, 180);
+  assert.equal(app.state.speed, 0);
+  assert.match(f.document.body.textContent, /冬の季節風（西へ）に切り替わった/);
+});
+
 test('地図を開き直すと前のタイマーと見張りが片付く。結果を待つ間にタイトルへ戻れる', async (t) => {
   const f = browser(t, '#play=s2&v3');
   await import('../src/ui/app.js?cleanup');
