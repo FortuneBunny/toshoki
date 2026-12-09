@@ -178,7 +178,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s2: '1526b931a675f8c3c8ec21f6df39e9bc74043fda08146e5e88c8fe0bbd5ee0f1',
     s3: '2325b98ac9b95cd777551500be306b9f8e6a627fdbae1119edb2cfae355783cd',
     s4: '0b960dd51368fcb3954ec882c799da360bfc3f103e2ad890394cd82be6d7407f',
-    s5: '1298e385710996860f238cd10c6f26dceb57f166200a568019d6eb4b8dfbeb32',
+    s5: 'db214ee1a4d93fbc41e1db673bae23746d75ecc8ab598dea134f764805090c7d',
     s6: '8b420a7a8f8f89133acb66ff6d8c379e830c7961ed680d797af44710f40b3c98',
     s7: 'd666fc1f9e450cd0caae4dd7729153ef30eee43ea876d78d7804ff93d4548c00',
     s8: 'c05088d5aced78060a740e49006cb407172b6c5607eefe509147a760ef4f6045',
@@ -188,7 +188,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s2: '4e40251b346fe3aa31fc63df2cc7ad4d77cee82a78986b999db1d394e5cb86a9',
     s3: '04d457dcd90f1dd873dfafc23c341a7c74e3d79dd593ea3843c74652cfcd042f',
     s4: '55c818a758b5d5c0a6da75628fe9d534bd501a12527795b09911548c43e71522',
-    s5: '7261041fa51d702715f24d2493545cb75ce3f344f5d9883bdfea9b5337680d70',
+    s5: 'c9a481d078d70976187490123f97d8d19e4199bba14a08ad8dbac938e1109473',
     s6: '760ecf7071d796268c4a3eef98f0c0464218652f60ab30d0cc4472956dd1adea',
     s7: '378f88bb9df5b2616922d01d21b9a45b835ba56e5deff6a15e441b5e01dd3f7c',
     s8: 'b047374573d678d46275f52f143da25c8271bcd1b6189f87e8993a4bff6bbc8a',
@@ -2914,9 +2914,9 @@ function festivalFireOrder(w) {
   return { c, m, need, stops: [{ city: c.id, sell }, { city: 'post1' }] };
 }
 
-test('s5PassHold は次が会期後の便だけを開幕まで止め、セーブから再開する', () => {
+test('既定の開幕待ちは次が会期後の便だけを開幕まで止め、セーブから再開する', () => {
   for (const [early, back, holds] of [[6, 'post1', true], [6, 'ine', false], [7, 'post1', false]]) {
-    let w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+    let w = startScenario('s5', { seed: 99 });
     const fest = w.festivals[0];
     const { c, m, stops } = festivalFireOrder(w);
     stops[0].firePass = true;
@@ -2939,15 +2939,18 @@ test('s5PassHold は次が会期後の便だけを開幕まで止め、セーブ
     assert.equal(m.order.passHolding.start, fest.start);
     assert.match(G.fireOrderOutlook(w, m), /会期の後。開幕まで6日待つ.*後の停泊地は6日遅れる.*積み待ちを含まない/);
     assert.equal(G.drainEvents(w).filter((e) => e.type === 'orderFirePassHold').length, 1);
-    w = G.deserialize(G.serialize(w));
+    const saved = JSON.parse(G.serialize(w));
+    saved.trials = ['s5PassHold', 's5FestRipe'];
+    w = G.deserialize(JSON.stringify(saved));
+    assert.deepEqual(w.trials ?? [], []);
     const res = G.advance(w, early, silent);
     assert.ok(res.events.some((e) => e.type === 'ignite' && e.day === fest.start));
     assert.equal(w.player.merchants[0].travel.to, back);
   }
 });
 
-test('s5PassHold は早着の警告で、見送り指定による開幕待ちを案内する', () => {
-  const w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+test('既定の開幕待ちは早着の警告で、見送り指定による開幕待ちを案内する', () => {
+  const w = startScenario('s5', { seed: 99 });
   const { c, m, stops } = festivalFireOrder(w);
   Object.assign(c, { glucose: 120, glucoseTarget: 0 });
   m.city = 'post1';
@@ -2957,8 +2960,8 @@ test('s5PassHold は早着の警告で、見送り指定による開幕待ちを
   assert.match(G.drainEvents(w).find((e) => e.type === 'orderFireWarn').text, /@pass にすれば開幕まで待つ/);
 });
 
-test('s5PassHold の開幕待ちのあとで、最大4日の熟待ちを始める', () => {
-  const w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+test('既定の開幕待ちのあとで、最大4日の熟待ちを始める', () => {
+  const w = startScenario('s5', { seed: 99 });
   const f = w.festivals[0];
   const { c, m, stops } = festivalFireOrder(w);
   stops[0].firePass = true;
@@ -2981,7 +2984,7 @@ test('s5PassHold の開幕待ちのあとで、最大4日の熟待ちを始め�
 });
 
 test('祭都の予告に数周先の開幕待ちを含め、糖度83では入荷を残して開幕日に出る', () => {
-  const w = startScenario('s5', { seed: 113, trial: 's5PassHold,s5FestRipe' });
+  const w = startScenario('s5', { seed: 113 });
   const fest = w.festivals[1];
   const { c, m } = festivalFireOrder(w);
   const port = 'satou';
@@ -3004,7 +3007,7 @@ test('祭都の予告に数周先の開幕待ちを含め、糖度83では入荷
   Object.assign(m, { travel: null, city: c.id, cargo: { whitesugar: need, rawsugar: 1 } });
   m.order.next = 0;
   arriveAt(w, m);
-  assert.match(G.drainEvents(w).find((e) => e.type === 'orderFirePassHold').text, /初日の糖度の目安は約83.*目安105に約22届かない/);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'orderFirePassHold').text, /初日の糖度の目安は約83.*目安115に約32届かない/);
   w.day = fest.start;
   assert.equal(w.day, 128);
   updateFestivals(w);
@@ -3014,8 +3017,8 @@ test('祭都の予告に数周先の開幕待ちを含め、糖度83では入荷
   assert.equal(m.travel.to, port);
   assert.equal(m.cargo.whitesugar, need);
   assert.equal(m.cargo.rawsugar, 1);
-  assert.match(events.find((e) => e.type === 'grandFestStart').text, /町の更新前.*糖度83\/105/);
-  assert.match(events.find((e) => e.type === 'orderFirePassHold').text, /開幕日に出発.*糖度86.*目安105.*糖度95以上/);
+  assert.match(events.find((e) => e.type === 'grandFestStart').text, /町の更新前.*糖度83\/115/);
+  assert.match(events.find((e) => e.type === 'orderFirePassHold').text, /開幕日に出発.*糖度86.*目安115.*糖度105以上/);
 });
 
 test('祭都の仕入れ不足に購入数と原因が出る', () => {
@@ -3061,16 +3064,16 @@ test('火入れの知らせはラッシュの日付と、期間中に甘味を�
   assert.match(ignite(), /甘味の便の見込み：補給船（\d+日目ごろ）/);
 });
 
-test('s5FestRipe は会期中の祭都だけ105で熟し、緩和で熟した印だけが閉幕で切れる', () => {
-  const w = startScenario('s5', { trial: 's5FestRipe' });
+test('既定では会期中の祭都だけ115で熟し、緩和で熟した印だけが閉幕で切れる', () => {
+  const w = startScenario('s5');
   const c = w.cities.saito;
   const f = w.festivals[0];
   assert.equal(G.rushRipeLine(w, c, f.start - 1), 120);
-  assert.equal(G.rushRipeLine(w, c, f.start), 105);
+  assert.equal(G.rushRipeLine(w, c, f.start), 115);
   assert.equal(G.rushRipeLine(w, w.cities.ine, f.start), 120);
   assert.equal(G.rushRipeLine(w, c, f.end), 120);
   w.day = f.start;
-  Object.assign(c, { glucose: 105, sweetHist: [], sweetLevel: 0.39 });
+  Object.assign(c, { glucose: 115, sweetHist: [], sweetLevel: 0.39 });
   assert.equal(G.rushRipe(w, c), false);
   c.sweetLevel = 0.4;
   assert.equal(G.rushRipe(w, c), true);
@@ -3217,17 +3220,14 @@ test('大祭の計測は1件ごとに6種類の結果を返し、セーブには
   }
 });
 
-test('s5の固定火入れ便は見送りを選ばなければ改修前のseed 99と同じ結果', () => {
+test('s5の固定火入れ便は見送り指定がなければ6日の開幕待ちを使わない', () => {
   const w = startScenario('s5', { seed: 99 });
   w.day = w.festivals[4].start - 8;
   const { m, stops } = festivalFireOrder(w);
   assert.ok(G.setOrder(w, m.id, { stops }).ok);
-  G.advance(w, 24, silent);
-  const start = w.log.find((e) => e.type === 'start');
-  start.text = start.text.split('。「大祭前は見送る」')[0] + '。';
-  w.log = w.log.filter((e) => !['orderFireWarn', 'orderFireShortage'].includes(e.type));
-  const state = JSON.stringify(w, baselineState);
-  assert.equal(createHash('sha256').update(state).digest('hex'), '7c82cef553bc1ce723c69108087971b73cb7e40fe8f3379734d8651fa9545887');
+  const { events } = G.advance(w, 24, silent);
+  assert.ok(events.some((e) => e.type === 'ignite'));
+  assert.ok(!events.some((e) => e.type === 'orderFirePassHold'));
 });
 
 test('s5の見送りは2種類を残して周回し、同じ祭りでは見送りを1回知らせる', () => {
@@ -3365,7 +3365,7 @@ test('seed 103の248日目に、寄港なし・量不足・寄港時は熟す前
     w.day = 248;
     updateFestivals(w);
     const notice = G.drainEvents(w).find((e) => e.type === 'grandFestMissed').text;
-    assert.match(notice, /最高は、糖度 135\/120.*会期中に祭都へ寄った火入れの便/);
+    assert.match(notice, /最高は、糖度 135\/115.*会期中に祭都へ寄った火入れの便/);
     assert.match(notice, visit === 'なし' ? /便：なし.*確認できない/ : visit === '不足' ? /242日目.*火入れの分が不足/ : /242日目.*火入れの分は足りた.*熟す前/);
   }
 });
@@ -3454,7 +3454,7 @@ test('s5の見送りは既存便へ到着前に知らせ、会期中の補給品
   assert.match(shortage.text, /蜂蜜あと2個.*粗糖.*各1個/);
 });
 
-test('s5の火入れの警告は次の寄港が会期に間に合うときだけ見送りを案内する', () => {
+test('s5の火入れの警告は寄港が開幕直前なら開幕待ちを案内する', () => {
   for (const [early, fits] of [[2, false], [9, true]]) {
     const w = startScenario('s5', { seed: 99 });
     const fest = w.festivals[4];
@@ -3469,8 +3469,7 @@ test('s5の火入れの警告は次の寄港が会期に間に合うときだけ
     if (fits) assert.match(warn.text, /fire:品@pass/);
     else {
       const next = fest.start - early + days + G.findPath(w, c.id, 'ine', m.transport).days;
-      assert.match(warn.text, new RegExp(`見送ると次の寄港は${next}日目.*今回の大祭に間に合わない.*order pause.*--hold.*--fire`));
-      assert.doesNotMatch(warn.text, /@pass/);
+      assert.match(warn.text, new RegExp(`@pass にすれば開幕まで待つ.*次は${next}日目で会期の後.*開幕まで2日待つ`));
     }
   }
 });
@@ -3511,7 +3510,7 @@ test('s5の定期便は熟すまで待つ間、便で扱わない甘味も火入
   const fest = w.festivals[4];
   w.day = fest.start;
   const { c, m, stops } = festivalFireOrder(w);
-  Object.assign(c, { glucose: 116, sweetHist: [1], ripeNoted: false });
+  Object.assign(c, { glucose: 111, sweetHist: [1], ripeNoted: false });
   for (const g of w.scenario.goods) c.stock[g] = G.GOODS[g].kind === 'sweet' ? 0 : 1000;
   m.cargo = { rawsugar: G.igniteNeed(c, 'rawsugar', m), whitesugar: 3 };
   stops[0].sell = [{ good: 'rawsugar', fire: true }];
@@ -3534,7 +3533,7 @@ test('s5の大祭総括には最終日の糖度と熟しを含める', () => {
   w = G.deserialize(G.serialize(w));
   const { events } = G.advance(w, 1, silent);
   const summary = events.find((e) => e.type === 'grandFestMissed')?.text;
-  assert.match(summary, new RegExp(`糖度 ${peak}/120`));
+  assert.match(summary, new RegExp(`糖度 ${peak}/115`));
   assert.match(summary, /町は熟していたが、火が入らなかった/);
 });
 

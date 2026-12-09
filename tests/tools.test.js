@@ -93,7 +93,7 @@ test('CLIの定期便の開始と一覧に同じ開幕待ちの見込みが出�
   t.after(() => rm(dir, { recursive: true, force: true }));
   const save = join(dir, 'run.json');
   const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', save])).stdout;
-  const w = G.createWorld('s5', { seed: 113, trial: 's5PassHold,s5FestRipe' });
+  const w = G.createWorld('s5', { seed: 113 });
   G.chooseFamily(w, G.familyList(w)[0].id);
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
@@ -107,6 +107,11 @@ test('CLIの定期便の開始と一覧に同じ開幕待ちの見込みが出�
   assert.match(outlook, /通常126日目着.*開幕まで2日待つ/);
   assert.ok(start.includes(outlook));
   assert.ok((await cli('order', 'list')).includes(outlook));
+  const merchant = G.getMerchant(saved, m.id);
+  Object.assign(merchant, { city: 'saito', travel: null });
+  saved.day = saved.festivals[1].start;
+  await writeFile(save, G.serialize(saved));
+  assert.match(await cli('city', 'saito', '-m', String(m.id)), /115以上で甘味を食べていると熟し/);
 });
 
 test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を確かめる', async (t) => {

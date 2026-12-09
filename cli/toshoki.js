@@ -247,7 +247,8 @@ function statusText(world, opts = {}) {
       const k = world.player.knowledge[c.id];
       const here = world.player.merchants.some((m) => m.city === c.id) || G.isVisited(world, c.id) || c.founded;
       const adv = here ? G.dietAdvice(world, c).slice(0, 3) : [];
-      out.push(`      ${c.name}: 糖度 ${here ? Math.round(c.glucose) : k?.glucose !== undefined ? `${Math.round(k.glucose)}（${world.day - k.day}日前）` : '?'}${def.type === 'rushes' ? `、${rushGap(here ? c.glucose : k?.glucose, (here ? c.sweetLevel : k?.sweetLevel) || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), here ? c : null, world)}` : ''}${here ? (() => { const why = G.growthBlocker(world, c); return why ? `。⚠ ${why}` : ''; })() : k?.blocker ? `。⚠ ${world.day - k.day}日前に見たとき: ${k.blocker}` : ''}${adv.length ? `。続けて届けると伸びる: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}（20日ごとの便なら1回に約${Math.ceil(a.perDay * 20)}個）`).join('、')}` : here ? '' : '（詳しくは商人を送って city で）'}`);
+      const ripeCity = here ? c : { id: c.id };
+      out.push(`      ${c.name}: 糖度 ${here ? Math.round(c.glucose) : k?.glucose !== undefined ? `${Math.round(k.glucose)}（${world.day - k.day}日前）` : '?'}${def.type === 'rushes' ? `、${rushGap(here ? c.glucose : k?.glucose, (here ? c.sweetLevel : k?.sweetLevel) || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), ripeCity, world)}` : ''}${here ? (() => { const why = G.growthBlocker(world, c); return why ? `。⚠ ${why}` : ''; })() : k?.blocker ? `。⚠ ${world.day - k.day}日前に見たとき: ${k.blocker}` : ''}${adv.length ? `。続けて届けると伸びる: ${adv.map((a) => `${GOODS[a.good].name} 約${fmt(a.perDay, 1)}個/日で+${a.gain}（20日ごとの便なら1回に約${Math.ceil(a.perDay * 20)}個）`).join('、')}` : here ? '' : '（詳しくは商人を送って city で）'}`);
     }
   });
   // 町を育てる次の一手（画面と同じ。画面だけのテスト4回目）
@@ -702,7 +703,7 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
                                          load:品[*数]     倉庫にある分を、積めるだけ（数を書けばその数まで）積む（工房の製品）
                                          wait:品*数       その品がその数だけ積めるまで、この町で待つ（最大30日。空荷の往復を防ぐ）
                                          fire:品          （火入れがあるとき）熟した町ではその品をまとめて売って火を入れる。熟していなければ火入れの分を残して売る。祭都では、開幕4日以内で熟し続ける見込みなら会期まで待つ
-                                         fire:品@pass     s5 の祭都で「大祭前は見送る」。開幕1〜10日前は見送り、会期中は熟した祭都への寄港で火を入れる
+                                         fire:品@pass     s5 の祭都で「大祭前は見送る」。開幕1〜10日前は見送り。次の寄港が会期後なら、甘味を持ったまま最大6日、開幕まで待つ。会期中の祭都は糖度115で熟す
                                        処理の順番は 下ろす → 積む → 売る → 買う
   order list                           定期便ごとの損益
   order edit <停泊地の番号> "<町 ...>"  停泊地を1つだけ書き直す（番号は、その商人の定期便の停泊地の順。-m で商人を選ぶ）

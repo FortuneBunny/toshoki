@@ -47,6 +47,7 @@ export const BALANCE = {
   // 糖度が線の rushRipeGap 手前・甘味の摂取 rushRipeSweet 以上で「熟した🔥」。熟した町に甘味を
   // その品の rushIgniteDays 日分まとめて売り、甘味が2種類以上そろうと、翌日ラッシュが始まる
   rushIgnite: true,
+  festivalRipeGap: 15,        // s5 の祭都、会期中だけ
   rushRipeGap: 10,
   rushRipeSweet: 0.4,
   rushIgniteDays: 2,         // 35回目の相談の Opus: 3日分は都市の祭都で荷車1便を超えた
@@ -86,7 +87,6 @@ export const BALANCE = {
     earlyFairs: 8,
     earlyFairMin: 15,
     s8Sinks: { settlerCost: 3000, settlerGroup: 200, carrackFrom: 150 },
-    s5FestRipe: { rushRipeGap: 25 },
     licenseFee: 1.2,
   },
   // 開拓団（大きな町から交易所へ人を移す。src/core/settlers.js）

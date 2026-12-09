@@ -13,7 +13,6 @@ import { executeTrade, previewTrade, moveWarehouse, sellValue } from './trade.js
 import { fairRoom, noteShiftSale } from './shifts.js';
 import { portRoom, notePortSale } from './markets.js';
 import { departWithExpectation, validateOrder, runOrder, switchAlt, noteFirePassOrder, warnFirePass, firstOrderStop } from './orders.js';
-import { hasTrial } from '../data/trials.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { buildingInputs, recipeList } from './production.js';
 import { landPathCut } from './paths.js';
@@ -470,7 +469,7 @@ export function setOrderAlt(world, mid, { stops, from, until, shift }) {
   emit(world, { type: 'order', merchant: m.id, text: `${m.name}の臨時の便を予約した（${from}〜${until}日目: ${r.stops.map((s) => world.cities[s.city].name).join('→')}）。期間に入ってから町に着いたとき（または町を出るとき）切り替わり、過ぎたら元の便に戻る${cut.length ? `（重なる予約: ${cut.join('、')}）` : ''}` });
   // 待っている商人も、すぐ新しい予約へ（走っている予約を置き換えると、いつもの便に戻って待ち続けた。25回目の Opus）
   if (!m.travel && !o.paused && switchAlt(world, m) && o.stops[o.next]?.city === m.city) runOrder(world, m);
-  const warning = [noteOrderLoad(world, m, r.stops), noteFirePassOrder(world, m, r.stops, hasTrial(world, 's5PassHold') ? { fromDay: from } : undefined)].filter(Boolean).join('\n');
+  const warning = [noteOrderLoad(world, m, r.stops), noteFirePassOrder(world, m, r.stops, (world.scenarioId === 's5') ? { fromDay: from } : undefined)].filter(Boolean).join('\n');
   return warning ? { ok: true, warning } : { ok: true };
 }
 
@@ -507,7 +506,7 @@ export function setOrder(world, mid, order) {
   // 今いる町、積荷を売る町、一番近い町の順に始める停泊地を選ぶ。
   const here = m.travel ? m.travel.to : m.city;
   m.order.next = firstOrderStop(world, m, order.stops);
-  const forecastAfterStart = hasTrial(world, 's5PassHold');
+  const forecastAfterStart = world.scenarioId === 's5';
   const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops), !forecastAfterStart && noteFirePassOrder(world, m, order.stops)].filter(Boolean);
   waitRoomNote(world, m);
   const empty = !cargoUsed(m);

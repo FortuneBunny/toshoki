@@ -3,7 +3,6 @@ import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
 import { rulesText, ruleText, activeTrialText } from '../data/help.js';
-import { hasTrial } from '../data/trials.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
 import { postUpgradeText } from './postUpgradeText.js';
 
@@ -590,7 +589,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       for (const a of m.order.alts || []) add(body, h('div', { class: 'row', style: { fontSize: '12px' } }, `予約: ${a.from}〜${a.until}日目 ${a.stops.map((x) => world.cities[x.city].name).join('→')}${m.order.altOn === a.id ? '（今はこちらを回っている）' : ''}`, h('button', { class: 'btn tiny ghost', onclick: () => { altStops = clone(a.stops); altFrom = a.from; altUntil = a.until; draw(); } }, '開く'), h('button', { class: 'btn tiny ghost', onclick: () => { G.clearOrderAlt(world, mid, a.id); app.toast('臨時の便の予約を消した'); draw(); } }, '消す')));
       add(body, h('div', { class: 'row' }, '期間', h('input', { type: 'number', value: altFrom, onchange: (e) => {
         altFrom = Number(e.target.value);
-        if (hasTrial(world, 's5PassHold')) draw();
+        if (world.scenarioId === 's5') draw();
       } }), '日目から', h('input', { type: 'number', value: altUntil, onchange: (e) => { altUntil = Number(e.target.value); } }), '日目まで'));
       // 予告に合わせる: 隊商市に着く日が期間に入るよう、行く日数だけ前へずらす
       if (shifts.length) add(body, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '予告に合わせる:'), shifts.map((x) => h('button', { class: 'btn tiny', onclick: () => { fit(x); draw(); } }, `${world.cities[x.low].name}が安い→${world.cities[x.fair].name}の隊商市（${x.start}〜${win0(x)}日目に売れる）`))));
@@ -623,7 +622,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
           add(fireRules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => {
             if (e.target.checked) st.firePass = true;
             else delete st.firePass;
-            if (hasTrial(world, 's5PassHold')) draw();
+            if (world.scenarioId === 's5') draw();
           } }), '大祭前は見送る'));
         } else if (st.firePass) delete st.firePass;
         (st.buy ||= []).forEach((x, j) => {

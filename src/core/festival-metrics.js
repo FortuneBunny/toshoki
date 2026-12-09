@@ -6,7 +6,30 @@ import { crashDays, igniteNeed, igniteSweetKinds, rushRipe } from './city.js';
 const measurements = new WeakMap();
 
 export function trackFestivalResults(world) {
-  measurements.set(world, { visits: new Map(), fires: [] });
+  measurements.set(world, { visits: new Map(), fires: [], holds: [], activeHolds: new WeakMap() });
+}
+
+export function recordFestivalHold(world, order, hold) {
+  const record = measurements.get(world);
+  if (!record) return;
+  const wait = { start: hold.start, fired: false };
+  record.holds.push(wait);
+  record.activeHolds.set(order, wait);
+}
+
+export function recordFestivalHoldFire(world, order) {
+  const wait = measurements.get(world)?.activeHolds.get(order);
+  if (wait && world.day >= wait.start) wait.fired = true;
+}
+
+export function endFestivalHold(world, order) {
+  measurements.get(world)?.activeHolds.delete(order);
+}
+
+export function festivalHoldResults(world) {
+  const holds = measurements.get(world)?.holds ?? [];
+  const fired = holds.filter((hold) => hold.fired).length;
+  return { fired, unfired: holds.length - fired };
 }
 
 function currentVisit(world, city) {

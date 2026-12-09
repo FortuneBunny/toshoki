@@ -33,5 +33,5 @@ export { knownBlights, blightActive, blightStateText, blightPriceText } from './
 export { knownMarkets, marketActive, marketOn, marketStateText, portRoomLeft, portRoom, portWants, marketCapacityText, portMarketCapacityText, portQuoteLines, shipText as marketShipText, trialLeft, portWhy, marketDepart } from './markets.js';
 export { knownGangs, gangActive, gangZone, gangStateText, inGangZone, gangCrossings, gangCrossText, travelGangCrossings, safeDepartDay, gambleDepartDay, setOrderGangWait, gangChanceOn, gangBoostOn } from './gangs.js';
 export { knownFestivals, festivalActive, festivalOn, festivalStateText, festivalCountText, festGluForecast, festNoticeText } from './festivals.js';
-export { trackFestivalResults, festivalResults } from './festival-metrics.js';
+export { trackFestivalResults, festivalResults, festivalHoldResults } from './festival-metrics.js';
 export { activeCoastalFreight, assignCoastalFreight, coastalFreightText, coastalShipText, coastalShipAssignmentReason, coastalDepartPlan } from './coastal-freight.js';

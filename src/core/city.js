@@ -12,7 +12,6 @@ import { gainRep } from './trade.js';
 import { shiftNotes } from './shifts.js';
 import { blightActive, blightNotes, knownBlights } from './blights.js';
 import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix, mergeFestivalRipeNotice } from './festivals.js';
-import { hasTrial } from '../data/trials.js';
 import { recordFestivalFire } from './festival-metrics.js';
 import { gangNotes } from './gangs.js';
 import { marketNotes, firstMarketUpgradeText } from './markets.js';
@@ -187,10 +186,10 @@ const isMine = (world, city) => !!(city.founded && !city.rivalPost) || !!world.s
 // 火入れ（B.rushIgnite）: 熟した町か
 // いったん熟したら、糖度が熟す目安から rushRipeKeep 下回るまで熟したまま（35回目の相談の10回目の Sol: 熟したのが便の着かない日ばかりで、火を入れられなかった）
 const normalRipeLine = (world) => rushLineOf(world) - B.rushRipeGap;
-const festivalRipeTrial = (world, city) => hasTrial(world, 's5FestRipe') && city?.id === world.scenario.festivals?.city;
+const festivalRipeCity = (world, city) => world.scenarioId === 's5' && city?.id === world.scenario.festivals?.city;
 export const rushRipeLine = (world, city, day = world.day) =>
-  rushLineOf(world) - (festivalRipeTrial(world, city) && festivalOnDay(world, city.id, day)
-    ? B.trials.s5FestRipe.rushRipeGap : B.rushRipeGap);
+  rushLineOf(world) - (festivalRipeCity(world, city) && festivalOnDay(world, city.id, day)
+    ? B.festivalRipeGap : B.rushRipeGap);
 const ripeKeeping = (world, city) => city.glucose >= normalRipeLine(world) - B.rushRipeKeep;
 const ripeStarting = (city, line) => city.glucose >= line && ripeSweet(city) >= B.rushRipeSweet;
 export const rushRipe = (world, city, day = world.day) => !!B.rushIgnite && !(city.rush > 0) && !(city.crash > 0) && (
@@ -295,7 +294,7 @@ function rushCycle(world, city) {
       const merged = mergeFestivalRipeNotice(world, city, text);
       emit(world, { type: 'rushRipe', city: city.id, mine: true, text, ...(merged && { quiet: true }) });
     }
-    if (festivalRipeTrial(world, city)) {
+    if (festivalRipeCity(world, city)) {
       city.ripeNoted = city.ripeNoted ? ripeKeeping(world, city) : ripeStarting(city, normalRipeLine(world));
       if (ripe && !city.ripeNoted && festivalOn(world, city.id)) city.festivalRipe = true;
       else delete city.festivalRipe;

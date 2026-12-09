@@ -534,7 +534,7 @@ test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車
   assert.match(f.document.body.textContent, /寄港見込みが変わった。火入れの便はなし/);
 });
 
-test('s5の画面でも次の寄港が会期を過ぎる便に見送りを勧めない', async (t) => {
+test('s5の画面でも次の寄港が会期を過ぎる便に開幕待ちを案内する', async (t) => {
   const f = browser(t, '#play=s5&seed=99');
   await import('../src/ui/app.js?fire-warning');
   const app = window.__toshoki;
@@ -552,12 +552,11 @@ test('s5の画面でも次の寄港が会期を過ぎる便に見送りを勧め
   const stops = [{ city: city.id, sell }, { city: m.city }];
   assert.ok(app.run(() => G.setOrder(w, m.id, { stops })).ok);
   const warning = f.document.body.textContent;
-  assert.match(warning, /次の寄港は\d+日目.*今回の大祭に間に合わない.*--hold.*火を入れて売る/);
-  assert.doesNotMatch(warning, /@pass/);
+  assert.match(warning, /@pass にすれば開幕まで待つ.*次は\d+日目で会期の後.*開幕まで2日待つ/);
 });
 
-test('会期中の祭都に熟す目安105が出て、定期便の編集に開幕待ちが出る', async (t) => {
-  const f = browser(t, '#play=s5&seed=99&trial=s5FestRipe,s5PassHold');
+test('会期中の祭都に熟す目安115が出て、定期便の編集に開幕待ちが出る', async (t) => {
+  const f = browser(t, '#play=s5&seed=99');
   await import('../src/ui/app.js?q12-festival');
   const app = window.__toshoki;
   const w = app.world;
@@ -570,7 +569,7 @@ test('会期中の祭都に熟す目安105が出て、定期便の編集に開�
   app.state.selCity = m.city;
   w.day = x.start;
   app.render();
-  assert.match(app.els.side.textContent, /105 熟す/);
+  assert.match(app.els.side.textContent, /115 熟す/);
   m.city = 'post1';
   w.day = x.start - 5 - G.routeInfo(w, m.id, 'saito').days;
   assert.ok(G.travel(w, m.id, 'saito').ok);
