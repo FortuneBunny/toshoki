@@ -202,7 +202,7 @@ function cityPanel(app, id) {
       ways.push(h('button', { class: 'btn tiny', title: G.PATH_KINDS[kind].note, onclick: () => app.startPath(id, kind) }, `${G.PATH_KINDS[kind].name}を敷く`));
     }
     if (!G.portCheck(world, id)) ways.push(h('button', { class: 'btn tiny', title: '船が着けるようになる', onclick: () => app.confirm('港を開く', `${c.name}に港を開く: ${Math.round(G.PORT_COST * (world.player.mods?.buildCost ?? 1))}銀`, () => app.run(() => G.buildPort(world, id), 'road')) }, `港を開く ${G.PORT_COST}`));
-    if (ways.length) add(box, h('div', { class: 'section' }, `道と港（敷いた道 ${G.pathsBuilt(world)}/${G.pathsAllowed(world)}本）`), h('div', { class: 'chips' }, ways));
+    if (ways.length) add(box, h('div', { class: 'section' }, `道と港（新しく敷ける道 あと${Math.max(0, G.pathsAllowed(world) - G.pathsBuilt(world))}本）`), h('div', { class: 'chips' }, ways));
   }
   if (here.length) {
     const max = G.merchantCap(world);
@@ -246,7 +246,8 @@ function cityPanel(app, id) {
       if (world.player.buildings.some((x) => x.city === id && x.type === b)) continue;
       const def = BUILDINGS[b];
       const bc = G.buildCost(world, b);
-      add(acts, h('button', { class: 'btn small', onclick: () => app.confirm(`${def.name}を建てる（${bc}銀）`, recipeText(def, world), () => app.run(() => G.build(world, id, b), 'build')) }, `${def.name} ${bc}銀`));
+      const needsMarket = G.postGrade(c) < 1;
+      add(acts, h('button', { class: 'btn small', disabled: needsMarket || undefined, onclick: () => app.confirm(`${def.name}を建てる（${bc}銀）`, recipeText(def, world), () => app.run(() => G.build(world, id, b), 'build')) }, `${def.name} ${bc}銀${needsMarket ? '（市場への格上げが必要）' : ''}`));
     }
   }
   if (acts.children.length) add(box, h('div', { class: 'section' }, 'この町でできること'), acts);
@@ -310,24 +311,33 @@ function contractEl(world, c) {
 function appendContracts(app, box, orders, freight) {
   const world = app.world;
   if (!orders.length && !freight.length) return;
-  add(box, h('div', { class: 'section' }, '大口注文'), orders.map((c) => contractEl(world, c)));
-  for (const f of freight) {
-    const ships = world.player.merchants.filter((m) => G.isShip(m.transport) || f.ships.includes(m.id));
-    const chosen = ships.filter((m) => f.ships.includes(m.id));
-    add(box, h('div', { class: 'contract' }, icon('ui/contract', 'icon'), h('div', { style: { flex: 1 } },
+  if (orders.length) add(box, h('div', { class: 'section' }, '大口注文'), orders.map((c) => contractEl(world, c)));
+  for (const f of freight) add(box, coastalFreightPanel(app, f));
+}
+
+export function coastalFreightPanel(app, f) {
+  const world = app.world;
+  const box = h('div', { class: 'contract' });
+  const draw = () => {
+    clear(box);
+    add(box, h('div', {},
       h('div', {}, G.coastalFreightText(world, f)),
-      h('div', { class: 'faint' }, '船を2隻まで指定。積み込み開始後に出発港から直航する便に積む。着く日は、今の積荷で直航した場合の見込み。'),
-      ...chosen.map((m) => h('div', { class: 'dim' }, G.coastalShipText(world, f, m))),
-      h('div', { class: 'row chips' }, ships.length ? ships.map((m) => {
+      h('div', { class: 'faint' }, '船を2隻まで指定。積み込み開始後に出発港から直航する便に積む。'),
+      world.player.merchants.map((m) => {
         const on = f.ships.includes(m.id);
-        return h('button', { class: `btn small ${on ? 'primary' : 'ghost'}`, 'aria-pressed': String(on),
-          disabled: (on ? m.travel?.freight?.id === f.id : chosen.length >= 2) || undefined,
-          onclick: () => {
-            const ids = chosen.map((s) => s.id);
-            app.run(() => G.assignCoastalFreight(world, f.id, on ? ids.filter((id) => id !== m.id) : [...ids, m.id]));
-          } }, `${m.name} ${on ? '指定済み' : 'を指定'}`);
-      }) : h('span', { class: 'faint' }, '指定できる船がいない')))));
-  }
+        const reason = G.coastalShipAssignmentReason(world, f, m);
+        return h('div', { class: 'freight-ship' },
+          h('button', { class: `btn small ${on ? 'primary' : ''}`, 'aria-pressed': String(on), disabled: !!reason || undefined,
+            onclick: () => {
+              app.run(() => G.assignCoastalFreight(world, f.id, on ? f.ships.filter((id) => id !== m.id) : [...f.ships, m.id]));
+              draw();
+            } }, `${m.name} ${on ? '指定済み' : 'を指定'}`),
+          reason ? h('div', { class: 'amber' }, reason) : null,
+          G.isShip(m.transport) ? h('div', { class: 'dim' }, G.coastalShipText(world, f, m)) : null);
+      })));
+  };
+  draw();
+  return box;
 }
 
 function overview(app) {
@@ -407,6 +417,8 @@ export function departDialog(app, mid, to, speed) {
   const k = world.player.knowledge[to];
   const seen = G.isVisited(world, to);
   const md = G.marketDepart(world, m, to, route.days);
+  const freight = G.coastalDepartPlan(world, m, to, route.days);
+  let takeFreight = freight && freight.qty > 0 ? !freight.late : undefined;
   const marketWorld = md ? { ...world, scenario: world.scenario, day: md.at } : world;
   const seller = { ...m, city: to, lastFrom: m.city, arriveDay: world.day + route.days, whLoaded: null };
   const body = h('div', {});
@@ -414,6 +426,10 @@ export function departDialog(app, mid, to, speed) {
   const draw = () => {
     clear(body);
     add(body, 
+      freight ? h('div', { class: freight.late ? 'bad' : 'total-big' },
+        `海上輸送 #${freight.f.id}：${GOODS[freight.f.good].name}${freight.qty}個・${freight.arrival}日目着見込み・締切${freight.f.end - 1}日目${freight.late ? '（期限外）' : ''}`,
+        world.day < freight.f.loadFrom ? h('div', {}, `積み込みは${freight.f.loadFrom}日目から`) : null,
+        freight.qty ? h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: takeFreight, onchange: (e) => { takeFreight = e.target.checked; } }), '依頼の取り置きを積む') : null) : null,
       md ? h('div', { class: md.late ? 'bad' : 'total-big' }, `着く見込み ${md.at}日目／市は ${md.x.end - 1}日目まで${md.late ? '（間に合わない）' : ''}`) : null,
       h('div', {}, `${route.path.map((id) => world.cities[id].name).join(' → ')}`),
       h('div', { class: 'total-big' }, `約 ${route.days} 日`),
@@ -445,7 +461,7 @@ export function departDialog(app, mid, to, speed) {
     h('button', { class: 'btn ghost', onclick: close }, 'やめる'),
     h('span', { style: { flex: 1 } }),
     // 砂漠の食料が足りないまま出るときは確かめる（食料を積み忘れて飢えたのが、いちばん冷めた。画面だけのテスト4回目の Opus）
-    h('button', { class: 'btn primary', onclick: () => { close(); const depart = () => app.depart(mid, to, guards, speed); if (desertDays && food < need) app.confirm('食料が足りないまま出発する', `食料が${food}個しかない（必要 ${need}個）。砂漠で飢えると遅くなる。`, depart); else depart(); } }, '出発！'),
+    h('button', { class: 'btn primary', onclick: () => { close(); const depart = () => app.depart(mid, to, guards, speed, takeFreight); if (desertDays && food < need) app.confirm('食料が足りないまま出発する', `食料が${food}個しかない（必要 ${need}個）。砂漠で飢えると遅くなる。`, depart); else depart(); } }, '出発！'),
   ]);
 }
 
@@ -532,7 +548,17 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
   };
   if (tab === 'alt') openAlt();
   const body = h('div', {});
-  const cityOpts = (sel) => Object.values(world.cities).map((c) => h('option', { value: c.id, selected: c.id === sel || undefined }, c.name));
+  const townPicker = (st, i) => h('details', { class: 'order-town' },
+    h('summary', { class: 'btn small', 'aria-label': `停泊地${i + 1}の町` }, world.cities[st.city].name),
+    h('div', { class: 'order-town-options' }, Object.values(world.cities).map((c) => h('button', {
+      class: `btn small ${st.city === c.id ? 'primary' : ''}`, 'data-city': c.id,
+      onclick: () => {
+        st.city = c.id;
+        st.sell = (st.sell || []).filter((x) => !recentSales.has(x) && G.portWants(world, c, x.good));
+        if (!world.player.warehouses[st.city]) { st.unload = []; st.load = []; }
+        draw();
+      },
+    }, c.name))));
   const goodOpts = (sel) => goods.map((g) => h('option', { value: g, selected: g === sel || undefined }, GOODS[g].name));
   // ✕で行を消すと下の行が上に詰まる。続けて押して別の行を消さないように、少しの間は効かなくする（画面だけのテスト7回目の Opus）
   let lastDel = 0;
@@ -573,8 +599,10 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
         null));
     }
     if (tab === 'base') add(body, guardRow(), gangRow());
-    if (hasTrial(world, 's5PassHold')) {
-      const outlook = G.fireOrderOutlook(world, m, stops, { fromDay: tab === 'alt' ? altFrom : world.day });
+    if (world.scenarioId === 's5') {
+      const schedule = (list) => list.map((st) => [st.city, !!st.firePass, (st.sell || []).filter((v) => v.fire).map((v) => v.good)]);
+      const sameSchedule = tab === 'base' && m.order && JSON.stringify(schedule(stops)) === JSON.stringify(schedule(m.order.stops));
+      const outlook = G.fireOrderOutlook(world, m, sameSchedule ? m.order.stops : stops, { fromDay: tab === 'alt' ? altFrom : world.day });
       const current = G.fireOrderOutlook(world, m);
       if (current.includes('開幕まで') && current !== outlook) add(body, h('p', { class: 'amber' }, `運行中：${current}`));
       if (outlook) add(body, h('p', { class: 'dim' }, outlook));
@@ -583,18 +611,16 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
     stops.forEach((st, i) => {
       const box = h('div', { class: 'order-stop' });
       const rules = h('div', { class: 'order-rules', tabindex: 0, 'aria-label': `停泊地${i + 1}の売買と倉庫` });
-      add(box, h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), h('select', { 'aria-label': `停泊地${i + 1}の町`, onchange: (e) => {
-        st.city = e.target.value;
-        st.sell = (st.sell || []).filter((x) => !recentSales.has(x) && G.portWants(world, world.cities[st.city], x.good));
-        if (!world.player.warehouses[st.city]) { st.unload = []; st.load = []; }
-        draw();
-      } }, cityOpts(st.city)),
+      const fireRules = h('div', { class: 'order-fire-rules' });
+      add(box, h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), townPicker(st, i),
         h('span', { style: { flex: 1 } }), stops.length > 2 ? h('button', { class: 'btn tiny danger', onclick: () => { stops.splice(i, 1); draw(); } }, '削除') : null));
       const drawRules = () => {
         clear(rules);
-        (st.sell ||= []).forEach((x, j) => add(rules, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
+        clear(fireRules);
+        const festivalStop = G.firePassCity(world, st.city);
+        (st.sell ||= []).forEach((x, j) => add(festivalStop && x.fire && GOODS[x.good]?.kind === 'sweet' ? fireRules : rules, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
         if (G.firePassCity(world, st.city) && st.sell.some((x) => x.fire && GOODS[x.good]?.kind === 'sweet')) {
-          add(rules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => {
+          add(fireRules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => {
             if (e.target.checked) st.firePass = true;
             else delete st.firePass;
             if (hasTrial(world, 's5PassHold')) draw();
@@ -652,7 +678,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       // 次の停泊地へ、今の乗り物で行けるか（画面だけのテスト7回目の Opus: 荷車で行けないことが、便が止まってから分かった）
       const nx = stops[(i + 1) % stops.length]?.city;
       if (nx && nx !== st.city && !G.findPath(world, st.city, nx, m.transport)) add(box, h('div', { class: 'bad', style: { fontSize: '12px' } }, `⚠ ${G.TRANSPORTS[m.transport]?.name || '今の乗り物'}では、次の${world.cities[nx]?.name}へ行けない（通れる道がない）。道を敷くか、乗り物を替える`));
-      add(box, chips('sell', goods.filter((g) => G.portWants(world, c, g)), (g) => avgSell(st.city, g, 1), (g) => ({ good: g, min: minFor(g, buyerOf(g, i)) })), rules);
+      add(box, chips('sell', goods.filter((g) => G.portWants(world, c, g)), (g) => avgSell(st.city, g, 1), (g) => ({ good: g, min: minFor(g, buyerOf(g, i)) })), fireRules, rules);
       add(body, box);
     });
     // 停泊地も、知っている町のボタンで足す

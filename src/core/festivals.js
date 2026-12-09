@@ -1,4 +1,5 @@
 // 大祭の予告（28回目の相談。s5 で試作）: 町の大祭が、約30日前に予告されて、決まった期間だけ開かれる。
+import { fireOrderOutlook } from './orders.js';
 // 目標のラッシュは、大祭の期間に始まったものだけを数える（during: 'festival'）。
 // 甘味を流し続ける固定の便は、ラッシュの起きる日がたまたまになり、大祭の直前に起きると、続くクラッシュで大祭を逃す。
 // 予告を読む人は、大祭の前に甘味を止めて、期間に合わせてまとめて届ける
@@ -76,8 +77,8 @@ function festivalStartText(world, x, showRipe = true) {
   if (!showRipe || !B.rushIgnite || !city) return start;
   const ripe = rushRipeLine(world, city);
   return start + (rushRipe(world, city)
-    ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
-    : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${ripe}）。食べ物と甘味を届けて熟させよ`);
+    ? `。開幕日の町の更新前：${c}は🔥熟している（糖度${Math.round(city.glucose)}/${ripe}）。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
+    : `。開幕日の町の更新前：${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${ripe}）。食べ物と甘味を届けて熟させよ`);
 }
 
 // 予告・始まり・終わりの知らせ（毎日）
@@ -99,7 +100,7 @@ export function updateFestivals(world) {
     if (!x.city) continue;
     const c = nm(world, x.city);
     const city = world.cities[x.city];
-    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: festNoticeText(world, x) });
+    if (world.day === x.announce) emit(world, { type: 'grandFest', big: true, city: x.city, festival: x.id, text: festNoticeText(world, x, { showOrders: false }) });
     if (world.day === x.start) x.countAtStart = city?.festRushCount || 0;
     // 町の更新前なので、会期中だった昨日の状態を記録する。
     if (city && world.day > x.start && world.day <= x.end) {
@@ -127,11 +128,19 @@ export function mergeFestivalRipeNotice(world, city, text) {
   return true;
 }
 
-export function festNoticeText(world, x) {
+export function festivalOrderOutlooks(world) {
+  if (world.scenarioId !== 's5') return '';
+  return world.player.merchants.flatMap((m) => {
+    const outlook = fireOrderOutlook(world, m);
+    return outlook ? [`${m.name}：${outlook}`] : [];
+  }).join('。');
+}
+
+export function festNoticeText(world, x, { showOrders = true } = {}) {
   const sc = world.scenario.festivals;
   const city = world.cities[x.city];
   const count = sc.city === 'topPost' ? '' : `${countText(world, x.city)}。`;
-  return `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${nm(world, x.city)}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && city ? `。${igniteKindsText()}。${festGluForecast(world, city, x)}` : ''}`;
+  return `【予告】${noticeLeadText(world, x.start - sc.lead, x.announce)}${x.start - world.day}日後（${x.start}〜${x.end - 1}日目の${sc.days}日間）、${nm(world, x.city)}で大祭が開かれる。${count}ラッシュのあとには、甘味を受けつけないクラッシュ（約${crashDays(world)}日）が来るので、大祭の前にラッシュを起こすと大祭を逃す。${B.rushIgnite ? '甘味と食べ物を届け続けて町を熟させ、大祭に入ってから甘味をまとめて売って火を入れよ' : '甘味の便を止めて、大祭に合わせて2種類まとめて届けよ'}${B.rushIgnite && city ? `。${igniteKindsText()}。${festGluForecast(world, city, x)}` : ''}${showOrders ? festivalOrderOutlooks(world) : ''}`;
 }
 
 // 今日の食卓が続くと仮定した目安。

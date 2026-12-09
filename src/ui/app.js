@@ -2,7 +2,7 @@
 import { h, add, clear, icon, goodIcon, fmt, safeStorage } from './dom.js';
 import { createWorldView } from './world.js';
 import { openTrade } from './tradeDialog.js';
-import { renderSide, departDialog, orderDialog, shiftDialog, ledgerDialog, helpDialog, settingsDialog, resultDialog, titleScreen, modal, techDialog, hireDialog } from './panels.js';
+import { renderSide, departDialog, orderDialog, shiftDialog, ledgerDialog, helpDialog, settingsDialog, resultDialog, titleScreen, modal, techDialog, hireDialog, coastalFreightPanel } from './panels.js';
 import { sfx, setSound } from './audio.js';
 import { setMusic, setMusicMood, regionFor } from './music.js';
 import { openDistrict } from './district.js';
@@ -267,8 +267,8 @@ function openDepart(mid, to) {
 }
 app.openDepart = openDepart;
 
-app.depart = (mid, to, guards, speed = app.state.speed) => {
-  const r = G.travel(app.world, mid, to, { guards });
+app.depart = (mid, to, guards, speed = app.state.speed, freight) => {
+  const r = G.travel(app.world, mid, to, { guards, freight });
   if (!r.ok) return app.error(r.error);
   sfx.depart();
   app.state.pick = null;
@@ -300,7 +300,7 @@ function skipStop(w, evs) {
   // 定期便でも、大きな損（200銀以上）は止める（画面だけのテスト6回目の Opus: 648銀を奪われても⏭が止まらなかった）
   return evs.find((e) => ((SKIP_STOP.has(e.type) || SKIP_MARKET[e.type]) && !e.minor) || (e.type === 'robbed' && (e.value || 0) >= 200) || (['arrive', 'robbed', 'starve'].includes(e.type) && !(G.getMerchant(w, e.merchant)?.order && !G.getMerchant(w, e.merchant).order.paused)));
 }
-const SKIP_MARKET = { shiftStart: '隊商市の開幕', shiftEnd: '隊商市の閉幕', portMarketEnd: '港の市の閉幕', grandFestEnd: '大祭の閉幕', orderAlt: '予約した臨時の便の切り替え' };
+const SKIP_MARKET = { coastalFreightLoadDay: '海上輸送の積み込み開始', coastalFreightLastSail: '海上輸送の最終出航日', shiftStart: '隊商市の開幕', shiftEnd: '隊商市の閉幕', portMarketEnd: '港の市の閉幕', grandFestEnd: '大祭の閉幕', orderAlt: '予約した臨時の便の切り替え' };
 app.skip = () => {
   const w = app.world;
   if (!w || w.setup || app.state.modals) return;
@@ -399,7 +399,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       }
       case 'shiftStart': case 'portMarketEnd': case 'grandFestEnd': fx.toast(e.text, { icon: 'ui/festival' }); break;
       case 'shiftEnd': fx.toast(e.text, { kind: e.rare ? 'rare' : undefined, icon: 'ui/silver' }); if (e.rare) sfx.rare(); break;
-      case 'coastalFreightLoaded': case 'coastalFreightUnloaded': fx.toast(e.text, { icon: 'ui/contract' }); break;
+      case 'coastalFreightLoaded': case 'coastalFreightUnloaded': case 'coastalFreightLoadDay': case 'coastalFreightLastSail': fx.toast(e.text, { icon: 'ui/contract' }); break;
       case 'orderFirePass': case 'orderFirePassHold': case 'orderFireShortage': fx.toast(e.text, { icon: 'ui/festival' }); break;
       case 'orderAlt': fx.toast(e.text, { icon: 'ui/star' }); break;
       case 'victory': setTimeout(() => { sfx.victory(); fx.flash(); fx.burst(innerWidth / 2, innerHeight / 3, 60, { size: 24 }); }, 100); break;
@@ -411,6 +411,9 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
 
 // 予告の要点のカード（いつ・どこ・何が起きる・あなたの便）。長い文は「詳しく」の中へ（33回目の相談）
 function noticeBody(e) {
+  const freight = e.type === 'coastalFreight' && G.activeCoastalFreight(app.world).find((f) => f.id === e.freight);
+  if (freight) return h('div', {}, h('p', {}, e.text), h('details', {},
+    h('summary', { class: 'btn small' }, '依頼の詳細・船の指定'), coastalFreightPanel(app, freight)));
   const extra = e.gang && ['gang', 'gangSoon'].includes(e.type) ? gangOrderBox(e.gang) : null;
   if (!e.card) return h('div', {}, h('p', {}, e.text), extra);
   const rows = [['いつ', e.card.when], ['どこ', e.card.where], ['何が起きる', e.card.what], ['あなたの便', e.card.you]].filter(([, v]) => v);
@@ -558,7 +561,7 @@ function finishPath(to) {
   const before = W.allowedTransports.map((t) => [t, G.findPath(W, from, to, t)?.days]);
   app.confirm(`${G.PATH_KINDS[kind].name}${plan.edge ? 'に整備' : 'を敷く'}`, h('div', {},
     h('p', {}, `${W.cities[from].name}〜${W.cities[to].name}: ${plan.edge ? '格上げ' : '新しく'}${plan.newTiles}マス、`, h('b', {}, `${plan.cost}銀`), `（手持ち ${Math.floor(W.player.silver)}銀）`),
-    h('p', { class: 'muted' }, `${G.PATH_KINDS[kind].note}。敷いた道 ${G.pathsBuilt(W)}/${G.pathsAllowed(W)}本`),
+    h('p', { class: 'muted' }, `${G.PATH_KINDS[kind].note}。新しく敷ける道 あと${Math.max(0, G.pathsAllowed(W) - G.pathsBuilt(W))}本`),
     h('p', { class: 'muted' }, `今の日数: ${before.map(([t, d]) => `${G.TRANSPORTS[t].name} ${d ? `約${d}日` : '行けない'}`).join('・')}`)),
   () => app.run(() => plan.edge ? G.upgradeRoad(W, plan.edge.id) : G.buildPath(W, from, to, kind), 'road'));
 }
@@ -728,7 +731,7 @@ function renderMerchants() {
       h('div', { class: 'info' },
         h('div', { class: 'name' }, h('span', { title: m.talent ? G.TALENTS[m.talent].text : '' }, `${m.id}. ${m.name}`, m.talent ? h('small', { class: 'talent' }, ` ${G.TALENTS[m.talent].name}`) : null), h('span', { class: 'dim', style: { fontWeight: 500, fontSize: '12px' } }, icon(`transport/${m.transport}`, 'icon-sm'), ` ${used}/${cap}`)),
         h('div', { class: 'where' }, where, m.order ? (m.order.paused ? ' ・定期便(停止)' : m.order.altOn ? ((m.order.alts || []).find((a) => a.id === m.order.altOn)?.until <= w.day ? ' ・臨時の便（期間が過ぎた。次の町でいつもの便に戻す）' : ' ・臨時の便') : ' ・定期便') : '', ...G.orderShiftWarnings(w, m).filter((x) => !x.covered).map((x) => h('span', { class: 'bad', title: x.text, style: { cursor: 'help' } }, ' ⚠売り先が安くなる')), m.settlers ? ` ・開拓団${m.settlers.n}人→${w.cities[m.settlers.to].name}` : ''),
-        fire ? h('div', { class: 'dim', style: { fontSize: '12px' } }, fire) : null,
+        fire ? h('div', { class: 'dim', style: { fontSize: '12px' } }, fire, m.order.stops.some((s) => s.firePass) ? '。大祭前は見送る' : '。大祭前の見送りなし') : null,
         h('div', { class: 'cargo-bar' }, h('i', { style: { width: `${(used / cap) * 100}%` } })),
         m.travel ? h('div', { class: 'progress-bar' }, h('i', { style: { width: `${Math.min(100, (m.travel.elapsed / Math.max(1, m.travel.totalDays)) * 100)}%` } })) : null,
         h('div', { style: { display: 'flex', gap: '2px', flexWrap: 'wrap', minHeight: '18px' } }, cargo.slice(0, 6).map(([g, q]) => h('span', { title: `${GOODS[g].name} ${q}` }, goodIcon(g, 'icon-sm'), h('small', { class: 'num' }, q)))),
@@ -758,7 +761,17 @@ function transportButton(m) {
   const opts = Object.keys(TRANSPORTS).filter((t) => t !== m.transport && G.canBuyTransportAt(w, city, t));
   const trial = ruleText(w, 's8Port');
   // 替えられない町でも、ボタンを消さずに理由を出す（5回目の Opus: 雇った商人に「乗り物を替える」がなく、理由が分からなかった）
-  if (!opts.length) { const at = Object.values(w.cities).filter((c) => c.id !== city.id && Object.keys(TRANSPORTS).some((t) => t !== m.transport && G.canBuyTransportAt(w, c, t))).map((c) => c.name).slice(0, 3); return h('button', { class: 'btn small', disabled: true, title: `${city.name}では乗り物を買えない${at.length ? `（${at.join('・')}で替えられる）` : ''}${trial ? `。${trial}` : ''}` }, '乗り物を替える'); }
+  if (!opts.length) {
+    const at = Object.values(w.cities).filter((c) => c.id !== city.id && Object.keys(TRANSPORTS).some((t) => t !== m.transport && G.canBuyTransportAt(w, c, t))).map((c) => c.name).slice(0, 3);
+    const missing = w.allowedTransports.filter((t) => t !== m.transport).map((t) => {
+      const { tier, tags } = G.transportBuyAt(w, t);
+      const conditions = [tier > G.cityTier(city) && `${G.tierName(tier)}以上`, ...((tags || []).filter((tag) => !city.tags.includes(tag)).map((tag) => ({ port: '港', desert: '砂漠の町' })[tag] || tag))].filter(Boolean);
+      return `${TRANSPORTS[t].name}は${conditions.join('・')}が必要`;
+    });
+    const reason = `${city.name}では乗り物を買えない${missing.length ? `（${missing.join('、')}）` : ''}${at.length ? `。${at.join('・')}で替えられる` : ''}`;
+    return h('div', {}, h('button', { class: 'btn small', disabled: true, title: trial || reason }, '乗り物を替える'),
+      h('small', { class: 'dim transport-reason' }, reason));
+  }
   return h('button', { class: 'btn small', onclick: (e) => {
     e.stopPropagation();
     app.state.modals++;

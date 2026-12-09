@@ -18,7 +18,7 @@ import { updateProduction } from './production.js';
 import { updateRivals, rivalWorkshops } from './rival.js';
 import { planShifts } from './shifts.js';
 import { planBlights } from './blights.js';
-import { planFestivals } from './festivals.js';
+import { planFestivals, festivalOrderOutlooks } from './festivals.js';
 import { planCoastalFreight } from './coastal-freight.js';
 import { planGangs } from './gangs.js';
 import { planMarkets } from './markets.js';
@@ -329,7 +329,11 @@ export function tick(world) {
   for (const m of world.player.merchants) stepTravel(world, m);
   // 定期便で荷を待っている商人は、毎日もう一度積む・買うを試す
   for (const m of world.player.merchants) if (!m.travel && m.order?.holding && !m.order.paused) runOrder(world, m);
-  if (world.scenarioId === 's5') for (const m of world.player.merchants) warnFirePass(world, m);
+  if (world.scenarioId === 's5') {
+    for (const m of world.player.merchants) warnFirePass(world, m);
+    const notice = world.events.find((e) => e.type === 'grandFest' && e.day === world.day);
+    if (notice) notice.text += festivalOrderOutlooks(world);
+  }
   for (const m of world.player.merchants) if (m.settlers) trySettle(world, m);
   for (const id of world.passing) observe(world, id);
   updateRivals(world);

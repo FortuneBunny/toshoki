@@ -12,7 +12,8 @@ import { cityTier } from './city.js';
 import { executeTrade, previewTrade, moveWarehouse, sellValue } from './trade.js';
 import { fairRoom, noteShiftSale } from './shifts.js';
 import { portRoom, notePortSale } from './markets.js';
-import { departWithExpectation, validateOrder, runOrder, switchAlt, noteFirePassOrder, warnFirePass } from './orders.js';
+import { departWithExpectation, validateOrder, runOrder, switchAlt, noteFirePassOrder, warnFirePass, firstOrderStop } from './orders.js';
+import { hasTrial } from '../data/trials.js';
 import { cargoUsed, cargoCap, findPath, canDepart, tripDays } from './caravan.js';
 import { buildingInputs, recipeList } from './production.js';
 import { landPathCut } from './paths.js';
@@ -59,14 +60,14 @@ export function trade(world, mid, lines, { ignite = false } = {}) {
   return r.ok ? r : fail(r.errors.join(' / '));
 }
 
-export function travel(world, mid, to, { guards = 0 } = {}) {
+export function travel(world, mid, to, { guards = 0, freight } = {}) {
   const [m, err] = idle(world, mid);
   if (err) return err;
   if (!world.cities[to]) return fail(`不明な町: ${to}（町: ${Object.values(world.cities).map((c) => `${c.name}=${c.id}`).join('、')}。日本語の名前でもよい）`);
   if (to === m.city) return fail('すでにその町にいる');
   if (!Number.isInteger(guards) || guards < 0 || guards > 12) return fail('護衛は0〜12人の整数');
   m.guards = guards;
-  const r = departWithExpectation(world, m, to);
+  const r = departWithExpectation(world, m, to, { freight: freight ?? 'on-time' });
   if (!r.ok) { m.guards = 0; return fail(r.error); }
   return { ok: true, days: r.days };
 }
@@ -469,7 +470,7 @@ export function setOrderAlt(world, mid, { stops, from, until, shift }) {
   emit(world, { type: 'order', merchant: m.id, text: `${m.name}の臨時の便を予約した（${from}〜${until}日目: ${r.stops.map((s) => world.cities[s.city].name).join('→')}）。期間に入ってから町に着いたとき（または町を出るとき）切り替わり、過ぎたら元の便に戻る${cut.length ? `（重なる予約: ${cut.join('、')}）` : ''}` });
   // 待っている商人も、すぐ新しい予約へ（走っている予約を置き換えると、いつもの便に戻って待ち続けた。25回目の Opus）
   if (!m.travel && !o.paused && switchAlt(world, m) && o.stops[o.next]?.city === m.city) runOrder(world, m);
-  const warning = [noteOrderLoad(world, m, r.stops), noteFirePassOrder(world, m, r.stops)].filter(Boolean).join('\n');
+  const warning = [noteOrderLoad(world, m, r.stops), noteFirePassOrder(world, m, r.stops, hasTrial(world, 's5PassHold') ? { fromDay: from } : undefined)].filter(Boolean).join('\n');
   return warning ? { ok: true, warning } : { ok: true };
 }
 
@@ -505,20 +506,19 @@ export function setOrder(world, mid, order) {
   if (cargoWarning) emit(world, { type: 'orderStartNote', merchant: m.id, text: cargoWarning });
   // 今いる町、積荷を売る町、一番近い町の順に始める停泊地を選ぶ。
   const here = m.travel ? m.travel.to : m.city;
-  let idx = order.stops.findIndex((s) => s.city === here);
-  if (idx < 0) idx = order.stops.findIndex((s) => (s.sell || []).some((x) => m.cargo[x.good] > 0));
-  if (idx < 0) {
-    let best = Infinity;
-    order.stops.forEach((s, i) => { const r = findPath(world, here, s.city, m.transport); if (r && r.days < best) { best = r.days; idx = i; } });
-  }
-  m.order.next = Math.max(0, idx);
-  const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops), noteFirePassOrder(world, m, order.stops)].filter(Boolean);
+  m.order.next = firstOrderStop(world, m, order.stops);
+  const forecastAfterStart = hasTrial(world, 's5PassHold');
+  const warnings = [cargoWarning, noteOrderLoad(world, m, order.stops), !forecastAfterStart && noteFirePassOrder(world, m, order.stops)].filter(Boolean);
   waitRoomNote(world, m);
   const empty = !cargoUsed(m);
   const traveling = !!m.travel;
   if (order.hold) m.order.paused = true;
   else if (!traveling) runOrder(world, m);
   else warnFirePass(world, m);
+  if (forecastAfterStart) {
+    const forecast = noteFirePassOrder(world, m, m.order.stops);
+    if (forecast) warnings.push(forecast);
+  }
   const next = m.order.stops[m.order.next];
   const headingThere = m.travel?.to === next.city || ((traveling || order.hold) && next.city !== here);
   if (empty && !cargoUsed(m) && headingThere && next.sell?.length && !next.buy?.length && !next.load?.length) {
@@ -639,7 +639,7 @@ export function upgradeRoad(world, edgeId) {
 
 // 日を進める。重要な出来事が起きたら途中で止まる（CLI と自動進行の停止用）
 // 銀が底をついたこと（debt）では止めない（status と記録で分かる。止まりすぎて操作が増えるため）
-const STOP_TYPES = new Set(['coastalFreight', 'coastalFreightDelivered', 'coastalFreightExpired', 'arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid', 'rushRipe', 'orderFireWarn']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
+const STOP_TYPES = new Set(['coastalFreight', 'coastalFreightLoadDay', 'coastalFreightLastSail', 'coastalFreightDelivered', 'coastalFreightExpired', 'arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'settled', 'settlersLost', 'shift', 'blight', 'grandFest', 'gang', 'gangSoon', 'gangHeld', 'portMarket', 'portMarketSail', 'portMarketReady', 'gangDodged', 'monsoon', 'aid', 'rushRipe', 'orderFireWarn']); // shift・blight: 売り場の交代・産地の不作の予告（便を組み替える判断の時）
 export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
   const collected = [];
   for (let i = 0; i < days; i++) {

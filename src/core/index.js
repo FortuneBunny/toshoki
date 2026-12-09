@@ -34,4 +34,4 @@ export { knownMarkets, marketActive, marketOn, marketStateText, portRoomLeft, po
 export { knownGangs, gangActive, gangZone, gangStateText, inGangZone, gangCrossings, gangCrossText, travelGangCrossings, safeDepartDay, gambleDepartDay, setOrderGangWait, gangChanceOn, gangBoostOn } from './gangs.js';
 export { knownFestivals, festivalActive, festivalOn, festivalStateText, festivalCountText, festGluForecast, festNoticeText } from './festivals.js';
 export { trackFestivalResults, festivalResults } from './festival-metrics.js';
-export { activeCoastalFreight, assignCoastalFreight, coastalFreightText, coastalShipText } from './coastal-freight.js';
+export { activeCoastalFreight, assignCoastalFreight, coastalFreightText, coastalShipText, coastalShipAssignmentReason, coastalDepartPlan } from './coastal-freight.js';

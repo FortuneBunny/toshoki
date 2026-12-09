@@ -72,6 +72,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--json') opts.json = true;
     else if (a === '--nowait') opts.nowait = true;
+    else if (a === '--freight') opts.freight = true;
+    else if (a === '--no-freight') opts['no-freight'] = true;
     else if (a === '--force') opts.force = true;
     else if (a === '--hold') opts.hold = true;
     else if (a === '--fire') opts.fire = true;
@@ -653,6 +655,7 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
   trade buy wheat 20 sell dates 10    取引を確定（数量に all も使える。買いの all は積載の空き・在庫・銀の一番少ない所まで、売りの all は積荷すべて）
   trade sell rawsugar all --fire       （火入れがあるとき）熟した町で、甘味をまとめて売って火を入れる
   travel <町id> [--guards n] [--nowait]  出発して、到着か事件まで日を進める（--nowait なら時間を進めない）
+                [--freight | --no-freight] 海上輸送の取り置きを積むか選ぶ（期限外は既定で積まない）
   wait <日数> [-m 番号]                日を進める（最大120日。手動の商人の到着や重要な出来事で止まる。-m を付けるとその商人が町に着いたら止まる）
     148日目から178日目まで待つなら wait 30（途中で止まったら残りの日数で wait）
   shop                                 雇用・輸送手段・工房・道の費用と条件（どこで買えるか）
@@ -1050,7 +1053,9 @@ function run(world, cmd, pos, opts) {
         }
       }
       if (world.player.silver < 0) out.push('⚠ 銀がマイナス。着いた町で売らないと仕入れができない');
-      const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0) }));
+      const freight = plan && G.coastalDepartPlan(world, m, pos[0], plan.days);
+      if (freight) out.push(`海上輸送 #${freight.f.id}：${GOODS[freight.f.good].name}${freight.qty}個、${freight.arrival}日目着見込み、締切${freight.f.end - 1}日目${freight.late ? '（期限外。積み込むには --freight）' : ''}`);
+      const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0), freight: 'no-freight' in opts ? false : 'freight' in opts ? true : undefined }));
       if (!G.cargoUsed(m)) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
       out.push(`${m.name}が${world.cities[pos[0]].name}へ出発（約${r.days}日）`);
       if ('nowait' in opts) { out.push('（時間は進めていない。ほかの商人にも指示してから wait で進める）'); break; }
@@ -1066,7 +1071,7 @@ function run(world, cmd, pos, opts) {
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
       const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn', 'coastalFreight', 'coastalFreightDelivered', 'coastalFreightExpired'].includes(e.type))) break; } return { events: evs }; })()
+        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn', 'coastalFreight', 'coastalFreightLoadDay', 'coastalFreightLastSail', 'coastalFreightDelivered', 'coastalFreightExpired'].includes(e.type))) break; } return { events: evs }; })()
         : G.advance(world, n);
       out.push(...compactEvents(adv.events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）

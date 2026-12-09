@@ -109,7 +109,7 @@ test('定期便で買う品を続けて押しても、ほかの品と停泊地�
   Object.assign(world.cities.hachi.stock, { wheat: 20, honey: 20 });
   const app = { world, state: { modals: 1 }, modalClosed() {} };
   orderDialog(app, m.id);
-  const town = () => document.body.querySelector('select[aria-label="停泊地1の町"]');
+  const town = () => document.body.querySelector('summary[aria-label="停泊地1の町"]');
   const firstTown = town();
   const buy = document.body.find((e) => e.tag === 'div' && e.classes.has('chips') && e.textContent.startsWith('＋買う品:'));
   const chips = buy.children.slice();
@@ -128,11 +128,12 @@ test('定期便で買う品を続けて押しても、ほかの品と停泊地�
   assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight) + 1);
   assert.equal(m.cargo.wheat, undefined);
 
-  assert.match(firstTown.parent.parent.querySelector('.order-rules').textContent, /売る/);
-  firstTown.value = 'natsu';
-  firstTown.dispatchEvent(new Event('change'));
-  assert.doesNotMatch(town().parent.parent.querySelector('.order-rules').textContent, /売る/);
-  assert.equal(town().find((e) => e.attrs.value === 'natsu').attrs.selected, '');
+  const rules = () => town().parent.parent.parent.querySelector('.order-rules');
+  assert.match(rules().textContent, /売る/);
+  firstTown.click();
+  firstTown.parent.querySelector('button[data-city="natsu"]').click();
+  assert.doesNotMatch(rules().textContent, /売る/);
+  assert.equal(town().textContent, world.cities.natsu.name);
 });
 
 test('定期便の倉庫では荷を直接選び、扱わない荷の損益を確定前に読める', (t) => {
@@ -312,6 +313,14 @@ test('交易の片側に品がなくても0に戻せる', (t) => {
   };
   check('wheat', 1, 'r', ['›', '0']);
   check('dates', -1, 'l', ['0', '‹']);
+  const wheat = () => document.body.querySelector('input[aria-label="麦の数量"]');
+  wheat().value = '16';
+  wheat().dispatchEvent(new Event('input'));
+  assert.equal(wheat().value, '+16');
+  wheat().value = '0';
+  wheat().dispatchEvent(new Event('input'));
+  assert.equal(wheat().value, '0');
+  assert.match(document.querySelector('.trade-summary').textContent, /買うなし/);
 });
 
 test('港の交易画面は今の枠、回復日、次の市と赤字の見積もりを出す', (t) => {
@@ -516,9 +525,9 @@ test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車
   assert.match(f.document.body.textContent, /寄港見込みが変わった.*一巡約/);
   const button = (label) => f.document.body.find((e) => e.tag === 'button' && e.textContent === label);
   button('定期便').click();
-  const firstTown = f.document.body.querySelector('select[aria-label="停泊地1の町"]');
-  firstTown.value = 'satou';
-  firstTown.dispatchEvent(new Event('change'));
+  const firstTown = f.document.body.querySelector('summary[aria-label="停泊地1の町"]');
+  firstTown.click();
+  firstTown.parent.querySelector('button[data-city="satou"]').click();
   button('定期便を開始').click();
   assert.equal(m.order.stops[0].city, 'satou');
   assert.equal(G.fireOrderOutlook(w, m), '');
@@ -562,7 +571,9 @@ test('会期中の祭都に熟す目安105が出て、定期便の編集に開�
   w.day = x.start;
   app.render();
   assert.match(app.els.side.textContent, /105 熟す/);
-  w.day = x.start - 5;
+  m.city = 'post1';
+  w.day = x.start - 5 - G.routeInfo(w, m.id, 'saito').days;
+  assert.ok(G.travel(w, m.id, 'saito').ok);
   const stops = [{ city: 'saito', firePass: true, sell: [{ good: 'honey', fire: true }] }, { city: 'post1' }];
   assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
   app.render();
@@ -581,13 +592,91 @@ test('海上輸送の画面で船を指定すると、到着見込みと指定�
   assert.ok(G.foundPost(w, site.x, site.y).ok);
   const x = w.coastalFreight[0];
   const m = G.addMerchant(w, { name: '一番船', city: x.from, transport: 'dhow' });
+  assert.ok(G.setOrder(w, m.id, { hold: true, stops: [{ city: x.from }, { city: x.to }] }).ok);
   w.day = x.announce;
+  m.order.since = w.day - 10;
+  m.order.profit = 200;
   app.state.selCity = x.from;
   app.render();
   app.els.side.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
   assert.match(app.els.side.textContent, /2便目.*期限に間に合わない/);
+  assert.match(app.els.side.textContent, /定期便の純益の目安 .*銀\/日.*締切日までの20日間休める場合は約/);
   const saved = G.deserialize(localStorage.getItem('toshoki.save.v1'));
   assert.deepEqual(saved.coastalFreight[0].ships, [m.id]);
+});
+
+test('海上輸送の予告から船を選び、積み込み初日と最終出航日で止まる', async (t) => {
+  const f = browser(t, '#play=s8&seed=115&trial=s8CoastalFreight150');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?screen12-freight');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const x = w.coastalFreight[1];
+  const m = G.addMerchant(w, { name: '一番船', city: x.from, transport: 'dhow' });
+  const full = G.addMerchant(w, { name: '満載船', city: x.from, transport: 'dhow' });
+  full.cargo = { [x.good]: 90 };
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  const skipOne = (day) => {
+    w.day = day - 1;
+    G.drainEvents(w);
+    app.skip();
+    now += 250;
+    loop();
+    assert.equal(w.day, day);
+    assert.equal(app.state.speed, 0);
+  };
+  skipOne(x.announce);
+  const modal = () => f.document.querySelector('.modal');
+  const picker = modal().find((e) => e.tag === 'summary' && e.textContent === '依頼の詳細・船の指定');
+  picker.click();
+  const panel = picker.parent;
+  assert.match(panel.textContent, /積み込み初日に出航：初便.*戻る.*2便目.*窓の外/);
+  assert.match(panel.textContent, /積荷あり・空きなし/);
+  assert.equal(panel.find((e) => e.tag === 'button' && e.textContent === '満載船 を指定').attrs.disabled, '');
+  panel.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
+  assert.deepEqual(x.ships, [m.id]);
+  escape(f.document);
+  skipOne(x.loadFrom);
+  const last = x.end - 1 - G.routeInfo(w, m.id, x.to).days;
+  skipOne(last);
+
+  w.day = last + 1;
+  app.openDepart(m.id, x.to);
+  assert.match(modal().textContent, /米90個.*着見込み.*締切.*期限外/);
+  assert.equal(modal().querySelector('input[type="checkbox"]').attrs.checked, undefined);
+  modal().find((e) => e.tag === 'button' && e.textContent === '出発！').click();
+  assert.equal(m.travel.freight, undefined);
+  assert.equal(x.reserved, 150);
+});
+
+test('町の画面に工房の市場要件と道の残り枠、商人の札に買い替えできない理由が出る', async (t) => {
+  const f = browser(t, '#play=s8&seed=111');
+  await import('../src/ui/app.js?screen12-town');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const m = w.player.merchants[0];
+  const post = w.cities[m.city];
+  post.pop = 2000;
+  app.state.selCity = post.id;
+  app.render();
+  const refinery = () => app.els.side.find((e) => e.tag === 'button' && e.textContent.startsWith('製糖所 '));
+  assert.match(refinery().textContent, /市場への格上げが必要/);
+  assert.equal(refinery().attrs.disabled, '');
+  assert.match(app.els.side.textContent, /新しく敷ける道 あと\d+本/);
+  post.grade = 1;
+  app.render();
+  assert.equal(refinery().attrs.disabled, undefined);
+
+  m.city = Object.values(w.cities).find((city) => w.allowedTransports.every((type) => type === m.transport || !G.canBuyTransportAt(w, city, type))).id;
+  app.render();
+  assert.match(f.document.querySelector('.mcard').textContent, /では乗り物を買えない/);
 });
 
 test('s8 seed 107の早送りは再開したら前の停止日を消し、隊商市の開閉と臨時便の切り替えで止まる', async (t) => {
@@ -938,7 +1027,9 @@ test('祭都の定期便を見送りに切り替え、セーブして元に戻�
   assert.match(document.querySelector('.mcard').textContent, /一巡約\d+日.*会期中の寄港見込み/);
   const button = (label) => document.body.find((e) => e.tag === 'button' && e.textContent === label);
   const check = (checked) => {
-    const input = document.querySelector('.modal').find((e) => e.tag === 'label' && e.textContent === '大祭前は見送る').firstChild;
+    const section = document.querySelector('.modal').querySelector('.order-fire-rules');
+    assert.match(section.textContent, /🔥火入れ.*大祭前は見送る/);
+    const input = section.find((e) => e.tag === 'label' && e.textContent === '大祭前は見送る').firstChild;
     input.checked = checked;
     input.dispatchEvent(new Event('change'));
   };
@@ -946,6 +1037,7 @@ test('祭都の定期便を見送りに切り替え、セーブして元に戻�
   check(true);
   button('定期便を開始').click();
   assert.equal(G.deserialize(localStorage.getItem('toshoki.save.v1')).player.merchants[0].order.stops[0].firePass, true);
+  assert.match(document.querySelector('.mcard').textContent, /大祭前は見送る/);
   escape(document);
   button('定期便').click();
   check(false);

@@ -173,11 +173,11 @@ export function cargoCap(m) {
   return Math.floor(TRANSPORTS[m.transport].cap * (m.capMult ?? 1) * (m.transport === 'cart' ? (m.cartCap ?? 1) : 1));
 }
 
-export function startTravel(world, m, to) {
+export function startTravel(world, m, to, { freight: takeFreight } = {}) {
   const route = findPath(world, m.city, to, m.transport);
   if (!route) return { ok: false, error: `${TRANSPORTS[m.transport].name}では${world.cities[to].name}へ行けない` };
   const days = tripDays(route, m);
-  const freight = loadCoastalFreight(world, m, to, days);
+  const freight = loadCoastalFreight(world, m, to, days, takeFreight);
   m.travel = { path: [m.city, to], to, from: m.city, tiles: route.tiles, steps: route.steps, i: 0, part: 0, totalDays: route.total, elapsed: 0 };
   if (freight) m.travel.freight = freight;
   m.city = null;

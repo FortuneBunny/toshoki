@@ -341,6 +341,11 @@ body:has(.modal-back) #toasts .toast:not(.bad) { display: none; } /* 出来事�
 .order-stop { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; margin-bottom: 8px; }
 .order-stop .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; font-size: 12px; }
 .order-rules { height: 6.5rem; overflow: auto; overflow-anchor: none; border-top: 1px solid var(--line); }
+.order-fire-rules:not(:empty) { padding: 4px 0; }
+.order-town summary { cursor: pointer; }
+.order-town-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.freight-ship { margin-top: 8px; }
+.transport-reason { display: block; }
 select, input[type=number], input[type=text] { background: #120e0a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
 input[type=number] { width: 70px; }
 

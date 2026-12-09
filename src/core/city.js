@@ -1,6 +1,7 @@
 // 町: 生産、消費、糖度、人口、シュガーラッシュとクラッシュ
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
+import { rushSupplyText } from './orders.js';
 import { cityWants, goodBase, midPrice, targetStock } from './market.js';
 import { jitter, inStream } from './rng.js';
 import { emit, supplyWave, waveTrough } from './events.js';
@@ -246,7 +247,8 @@ export function igniteCheck(world, city, good, n, merchant) {
   const used = merchant?.talent === 'igniter' ? world.scenario.goods.find((g) => GOODS[g].kind === 'sweet' && city.igniteBuf.q[g] >= igniteNeed(city, g, merchant)) : null;
   const who = used ? `${city.name}で${merchant.name}（火付け役）が${GOODS[used].name}${city.igniteBuf.q[used]}個で火を入れた（ふつうは${igniteNeed(city, used)}個から）。` : `${city.name}に火が入った！`;
   recordFestivalFire(world, city);
-  emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${who}明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）` });
+  const supply = world.scenarioId === 's5' && city.id === world.scenario.festivals?.city ? rushSupplyText(world, city) : '';
+  emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${who}明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）${supply}` });
 }
 
 // 今の届け方が続いたら、糖度が線を越えるまで何日か（糖度は目標値へ1日 glucoseFollow ずつ近づく）

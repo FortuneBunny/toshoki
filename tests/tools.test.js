@@ -32,6 +32,18 @@ test('CLIで試しの海上輸送に船を指定し、期限と2便目の着く�
   assert.match(await cli('freight', 'assign', String(f.id), String(m.id)), /2便目.*期限に間に合わない/);
   assert.match(await cli('status'), /海上輸送 #1 南の港→西海港 粗糖150個/);
   assert.deepEqual(G.deserialize(await readFile(save, 'utf8')).coastalFreight[0].ships, [m.id]);
+  w.events = [];
+  w.shifts = [];
+  w.blights = [];
+  w.day = f.loadFrom - 1;
+  f.ships = [m.id];
+  await writeFile(save, G.serialize(w));
+  const loading = await cli('wait', '2');
+  assert.match(loading, /積み込みを開始/);
+  assert.ok(loading.includes(`（${f.loadFrom}日目`));
+  w.day = f.end - 2 - G.routeInfo(w, m.id, f.to).days;
+  await writeFile(save, G.serialize(w));
+  assert.match(await cli('wait', '2', '-m', String(m.id)), /最終出航日/);
 });
 
 test('CLIの定期便の見送りは最新の理由に合う案内だけを付ける', async (t) => {
@@ -74,6 +86,27 @@ test('CLIで祭都の停泊地の fire:品@pass を設定と編集で切り替�
   assert.equal((await load()).trials, undefined);
   assert.match(await cli('help', 'rules'), /造船術（1,500銀）.*大型帆船（2,200銀、維持費は毎日6銀）/);
   assert.match(await cli('help'), /造船術は1,500銀、大型帆船は2,200銀（維持費は1日6銀）/);
+});
+
+test('CLIの定期便の開始と一覧に同じ開幕待ちの見込みが出る', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const save = join(dir, 'run.json');
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', save])).stdout;
+  const w = G.createWorld('s5', { seed: 113, trial: 's5PassHold,s5FestRipe' });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const m = w.player.merchants[0];
+  m.city = 'saito';
+  w.day = w.festivals[1].announce;
+  await writeFile(save, G.serialize(w));
+  const start = await cli('order', 'add', 'saito fire:honey@pass', 'satou', '-m', String(m.id));
+  const saved = G.deserialize(await readFile(save, 'utf8'));
+  const outlook = G.fireOrderOutlook(saved, G.getMerchant(saved, m.id));
+  assert.match(outlook, /通常126日目着.*開幕まで2日待つ/);
+  assert.ok(start.includes(outlook));
+  assert.ok((await cli('order', 'list')).includes(outlook));
 });
 
 test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を確かめる', async (t) => {

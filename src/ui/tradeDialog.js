@@ -193,15 +193,22 @@ export function openTrade(app, merchantId) {
         'aria-label': `${g.name}の数量`,
         // 押したら中身を選ぶ（打った数字が今の数に付け足された。画面だけのテスト4回目の Opus）
         // クリックで入ったときは、離した瞬間に選択が外れて付け足しになった（5回目の Opus: 「15」が「1015」に）。最初の mouseup を止める
-        onmouseup: (e) => { if (e.target.dataset.sel) { e.preventDefault(); delete e.target.dataset.sel; } },
-        onchange: (e) => setQty(id, parseInt(e.target.value, 10) || 0, true),
+        onclick: (e) => {
+          if (e.target.dataset.sel) { e.target.select(); delete e.target.dataset.sel; }
+        },
+        onchange: (e) => {
+          const value = Number(e.target.value.trim());
+          if (Number.isFinite(value) && value !== (qty[id] || 0)) setQty(id, value, true);
+        },
+        onblur: (e) => {
+          if (!rendering && !/^[+-]?\d+$/.test(e.target.value.trim())) e.target.value = q > 0 ? `+${q}` : String(q);
+        },
         // 打ったそばから集計に反映する（Tab や Enter を押すまで変わらず、入力が効いていないように見えたため）
         oninput: (e) => {
           const v = e.target.value.trim();
-          const n = parseInt(v, 10);
-          if (/^[+-]?$/.test(v) || Number.isNaN(n)) return;
+          if (!/^[+-]?\d+$/.test(v)) return;
           refocus = id;
-          setQty(id, n, true);
+          setQty(id, Number(v), true);
         },
         onfocus: (e) => { if (refocus !== id) { e.target.select(); e.target.dataset.sel = '1'; } },
       });
