@@ -1,4 +1,4 @@
-import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf, crashDays, igniteWhy } from './city.js';
+import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf, rushRipeLine, crashDays, igniteWhy } from './city.js';
 import { canBuyTransportAt, buyTransport } from './actions.js';
 // 到着時の処理と定期便（自動化）
 // order = { stops: [{ city, sell: [{ good, min }], buy: [{ good, qty, max }], unload: [good], load: [good] }], next: 0, paused: false }
@@ -15,6 +15,8 @@ import { BALANCE as B } from '../data/balance.js';
 import { knownShifts, fairRoom, fairEnd, fairActive, altEntry, noteAltMiss } from './shifts.js';
 import { portRoom, portWants } from './markets.js';
 import { festivalOn, festivalOnDay, knownFestivals } from './festivals.js';
+import { hasTrial } from '../data/trials.js';
+import { recordFestivalArrival } from './festival-metrics.js';
 
 export function orderUnhandledGoods(m, stops) {
   const handled = new Set(stops.flatMap((st) => [...(st.sell || []).map((x) => x.good), ...(st.unload || []), ...(st.buy || []).map((x) => x.good), ...(st.load || []).map((x) => String(x).split('*')[0])]));
@@ -23,6 +25,7 @@ export function orderUnhandledGoods(m, stops) {
 
 export function arriveAt(world, m) {
   observe(world, m.city);
+  recordFestivalArrival(world, world.cities[m.city]);
   world.stats.trips += 1;
   // 予約した輸送手段の買い替え（買える町に着いたら）。止める指示で着いた町でも買い替える（前は止める処理が先で、次の便まで遅れた。27回目の Sol）
   if (m.pendingTransport && canBuyTransportAt(world, world.cities[m.city], m.pendingTransport)) {
@@ -96,6 +99,24 @@ function cycleDays(world, m, stops, start, nextVisit = false) {
   return days;
 }
 
+const FIRE_PASS_HOLD_DAYS = 6;
+function firePassHold(world, m, stops, index, day) {
+  if (!hasTrial(world, 's5PassHold')) return;
+  const city = stops[index].city;
+  if (!firePassCity(world, city) || festivalOnDay(world, city, day)) return;
+  const fest = knownFestivals(world).find((x) => x.city === city && x.start > day && x.start - day <= FIRE_PASS_HOLD_DAYS);
+  if (!fest) return;
+  const next = day + cycleDays(world, m, stops, index, true);
+  if (next >= fest.end) return { start: fest.start, next: Number.isFinite(next) ? next : null, day, city: fest.city };
+}
+
+function firePassHoldText(hold, today = hold.day) {
+  const delay = hold.start - hold.day;
+  const days = hold.start - Math.max(hold.day, today);
+  const next = hold.next == null ? '次の寄港日は見込めない' : `次は${hold.next}日目で会期の後`;
+  return `${next}。開幕まで${days}日待つ（後の停泊地は${delay}日遅れる）。着く日の見込みは積み待ちを含まない`;
+}
+
 export function noteFirePassOrder(world, m, stops) {
   const start = stops.findIndex((s) => s.firePass && firePassCity(world, s.city));
   if (start < 0) return;
@@ -110,17 +131,22 @@ export function noteFirePassOrder(world, m, stops) {
   return text;
 }
 
-export function fireOrderOutlook(world, m, stops = m.order?.stops || []) {
+export function fireOrderOutlook(world, m, stops = m.order?.stops || [], { fromDay = world.day } = {}) {
   const o = m.order;
   const city = world.scenario.festivals?.city;
   if (!city || !stops.some((s) => s.city === city && fireGoods(s, world.cities[city]).length)) return '';
   const loop = cycleDays(world, m, stops, 0);
   const fest = knownFestivals(world).find((x) => x.city === city);
   const visits = new Set();
-  let day = world.day + (m.travel ? remainingTravelDays(m) : 0);
+  let day = Math.max(fromDay, world.day + (m.travel ? remainingTravelDays(m) : 0));
   let from = m.travel?.to || m.city;
+  const current = o?.stops === stops;
+  const activeHold = current && o.passHolding?.start > world.day ? o.passHolding : null;
+  let hold = activeHold;
+  const first = current ? o.next || 0 : hasTrial(world, 's5PassHold') ? Math.max(0, stops.findIndex((s) => s.city === from)) : 0;
   for (let i = 0; fest && i < stops.length; i++) {
-    const stop = stops[((o?.stops === stops ? o.next || 0 : 0) + i) % stops.length];
+    const index = (first + i) % stops.length;
+    const stop = stops[index];
     if (from !== stop.city) {
       const route = findPath(world, from, stop.city, m.transport);
       if (!route) break;
@@ -128,11 +154,15 @@ export function fireOrderOutlook(world, m, stops = m.order?.stops || []) {
     }
     from = stop.city;
     if (from !== city || !fireGoods(stop, world.cities[city]).length) continue;
+    if (stop.firePass) {
+      const wait = i === 0 && activeHold ? activeHold : firePassHold(world, m, stops, index, day);
+      if (wait) { hold ??= wait; day = wait.start; }
+    }
     for (let at = day; at < fest.end; at += loop > 0 ? loop : Infinity) if (at >= fest.start) visits.add(at);
   }
   const when = !fest ? '大祭の予告待ち' : visits.size ? [...visits].sort((a, b) => a - b).map((d) => `${d}日目ごろ`).join('・') : 'なし';
   const count = fest ? `（${visits.size}回、${fest.start}〜${fest.end - 1}日目、積み待ちなどを除く${o?.paused ? '。再開した場合' : ''}）` : '';
-  return `火入れの便 一巡${Number.isFinite(loop) ? `約${loop}日` : 'できない'}・会期中の寄港見込み ${when}${count}`;
+  return `火入れの便 一巡${Number.isFinite(loop) ? `約${loop}日` : 'できない'}・会期中の寄港見込み ${when}${count}${hold ? `。${firePassHoldText(hold, world.day)}` : ''}`;
 }
 
 export function warnFirePass(world, m) {
@@ -157,7 +187,10 @@ export function warnFirePass(world, m) {
   const tab = o.altOn ? 'の「臨時の便」' : '';
   const next = day + cycleDays(world, m, o.stops, o.next, true);
   const hold = `停泊地で荷を積んだまま止めて出発日をずらす（CLI: order pause ${city.id} --hold -m ${m.id}）か、会期中に手で「🔥火を入れて売る」（CLI: trade sell 品 数 --fire）。`;
-  const how = next >= fest.end
+  const wait = firePassHold(world, m, o.stops, o.next, day);
+  const how = wait
+    ? `fire:品@pass にすれば開幕まで待つ。${firePassHoldText(wait)}。画面では「定期便」${tab}で祭都の「大祭前は見送る」を選ぶ。CLIでは ${cli}（-m ${m.id}）。`
+    : next >= fest.end
     ? `${Number.isFinite(next) ? `見送ると次の寄港は${next}日目ごろで、今回の大祭に間に合わない` : '見送ると会期中の寄港は見込めない'}。${hold}`
     : days > FIRE_PASS_DAYS || next < fest.start
       ? `${days > FIRE_PASS_DAYS ? `大祭前の見送りが効くのは開幕${FIRE_PASS_DAYS}日前から。` : `次の寄港も${next}日目ごろで、開幕より早い。`}${hold}`
@@ -191,7 +224,7 @@ function fireShortage(world, m, city, goods, charge) {
 
 // 定期便の火入れ（35回目の相談: 熟した日と便の着く日が噛み合わず、流すだけの便では火が入らなかった）
 // 返り値: keep = 売らずに残す数（火入れの分）、wait = 熟すのを待つか
-function fireAtStop(world, m, city, stop, visit) {
+function fireAtStop(world, m, city, stop, visit, passHold) {
   const out = { keep: {}, wait: false };
   if (!B.rushIgnite) return out;
   const planned = fireGoods(stop, city);
@@ -205,11 +238,18 @@ function fireAtStop(world, m, city, stop, visit) {
   const companions = (stock) => fireCompanions(world, m, city, stock, charge);
   // 待つ間に町の在庫が切れてもよいよう、足りない種類を1個ずつ残す。
   const keepCompanions = () => { for (const g of companions({})) out.keep[g] = 1; };
+  if (passHold) {
+    for (const g of goods) out.keep[g] = m.cargo[g];
+    keepCompanions();
+    out.pass = { end: passHold.start };
+    return out;
+  }
   const goal = world.scenario.goals?.find((g) => g.type === 'rushes' && g.city === city.id && g.during === 'festival');
   const ripe = ready && rushRipe(world, city);
   if (visit || (ready && during && (ripe || !m.order.holding))) {
     const sold = { ...charge };
     for (const g of companions(city.stock)) sold[g] = 1;
+    recordFestivalArrival(world, city);
     const shortage = fireShortage(world, m, city, planned, sold);
     if (visit) visit.result = shortage ? `火入れの分が不足（${shortage}）` : `火入れの分は足りた${ripe ? '' : ready ? 'が、寄港時は熟す前' : 'が、その日は火入れできる状態ではなかった'}`;
     if (shortage && ready && during && (ripe || !m.order.holding)) emit(world, { type: 'orderFireShortage', merchant: m.id, city: city.id, text: `${m.name}の便は${city.name}の大祭で甘味が足りない。${shortage}補う。` });
@@ -253,28 +293,39 @@ function fireAtStop(world, m, city, stop, visit) {
     return out;
   }
   // 熟す手前（糖度が熟す目安の10手前から）なら待つ
-  out.wait = city.glucose >= rushLineOf(world) - B.rushRipeGap - 10;
+  out.wait = city.glucose >= rushRipeLine(world, city) - 10;
   if (out.wait) keepCompanions();
   return out;
 }
 
 export function runOrder(world, m, { depart = true, arrived = false } = {}) {
   const o = m.order;
-  switchAlt(world, m, { arrive: true });
+  const opening = o.passHolding?.start === world.day && o.passHolding.city === m.city;
+  if (o.passHolding && (m.city !== o.passHolding.city || !o.stops[o.next]?.firePass || world.day >= o.passHolding.start)) {
+    if (world.day === o.passHolding.start) { o.holding = false; o.fireSince = null; }
+    delete o.passHolding;
+  }
+  if (!o.passHolding && !opening) switchAlt(world, m, { arrive: true });
   const stop = o.stops[o.next];
   const city = world.cities[m.city];
   const notes = [];
   if (o.firePassCargo && (world.day >= 365 || world.day >= o.firePassCargo.end)) delete o.firePassCargo;
   if (stop && stop.city === m.city) {
+    const newHold = depart && arrived && stop.firePass && fireGoods(stop, city).length && firePassHold(world, m, o.stops, o.next, world.day);
+    if (newHold) {
+      o.passHolding = newHold;
+      emit(world, { type: 'orderFirePassHold', merchant: m.id, city: city.id, text: `${m.name}の便。${firePassHoldText(newHold)}` });
+    }
     const fest = (arrived || stop.firePass) && world.scenarioId === 's5'
       && knownFestivals(world).find((x) => x.city === city.id && world.day >= x.start);
     const planned = fest ? fireGoods(stop, city) : [];
-    const visit = arrived && planned.length ? { day: world.day, name: m.name } : null;
+    const visit = (arrived || opening) && planned.length ? { day: world.day, name: m.name } : null;
     const keep = {};
-    if (planned.length && stop.firePass && firePassCity(world, city.id)) {
-      for (const g of planned) keep[g] = igniteNeed(city, g, m);
-      const charge = Object.fromEntries(planned.map((g) => [g, m.cargo[g] || 0]));
-      for (const g of fireCompanions(world, m, city, city.stock, charge)) keep[g] = 1;
+    const protectedGoods = o.passHolding ? fireGoods(stop, city) : planned;
+    if (protectedGoods.length && stop.firePass && firePassCity(world, city.id)) {
+      for (const g of protectedGoods) keep[g] = o.passHolding ? m.cargo[g] || 0 : igniteNeed(city, g, m);
+      const charge = Object.fromEntries(protectedGoods.map((g) => [g, m.cargo[g] || 0]));
+      for (const g of fireCompanions(world, m, city, o.passHolding ? {} : city.stock, charge)) keep[g] = 1;
     }
     for (const good of stop.unload || []) {
       const qty = (m.cargo[good] || 0) - Math.max(keep[good] || 0, o.firePassCargo?.keep[good] || 0);
@@ -294,7 +345,7 @@ export function runOrder(world, m, { depart = true, arrived = false } = {}) {
     const openFair = (good) => fairRoom(world, city, good) >= 1 && knownShifts(world).some((x) => x.fair === city.id && x.good === good && fairActive(world, x));
     const early = knownShifts(world).find((x) => x.fair === city.id && world.day < x.start && x.start - world.day <= 12 && (stop.sell || []).some((v) => v.good === x.good && (m.cargo[x.good] || 0) >= 1));
     const waitFair = early && !(stop.sell || []).some((s) => (m.cargo[s.good] || 0) > (s.keep || 0) && openFair(s.good));
-    const fire = waitFair ? { keep: {} } : fireAtStop(world, m, city, stop, visit);
+    const fire = waitFair && !o.passHolding ? { keep: {} } : fireAtStop(world, m, city, stop, visit, o.passHolding);
     if (visit) (fest.fireVisits ??= []).push(visit);
     if (fire.pass) {
       o.firePassCargo = { end: fire.pass.end, keep: fire.keep };
@@ -410,6 +461,7 @@ export function runOrder(world, m, { depart = true, arrived = false } = {}) {
       if (world.day - o.holdSince < 30) { o.holding = true; return; }
       notes.push(`${GOODS[stop.waitFor.good].name}が${stop.waitFor.qty}個そろわないまま30日たったので出発`);
     }
+    if (depart && o.passHolding) { o.holding = true; return; }
     if (depart && fire.waitFestival) {
       if (o.festivalHolding !== city.id) emit(world, { type: 'orderNote', merchant: m.id, city: m.city, text: `${m.name}（定期便）: ${city.name}で大祭を待つ（火入れの分を残している）` });
       o.festivalHolding = city.id;

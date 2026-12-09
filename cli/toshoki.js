@@ -116,7 +116,7 @@ function rushGap(glucose, sweet, plan = null, line = 140, city = null, world) {
   // 火入れ: 熟す目安と、火を入れる量（35回目の Sol: 線を越えれば起きる古い案内と、熟す目安が並んでいた）
   if (G.BALANCE.rushIgnite) {
     if (city?.ignite != null) return '火が入った（明日ラッシュが始まる）';
-    const rl = line - G.BALANCE.rushRipeGap, rs = Math.round(G.BALANCE.rushRipeSweet * 100);
+    const rl = G.rushRipeLine(world, city), rs = Math.round(G.BALANCE.rushRipeSweet * 100);
     if (g < rl) need.push(`糖度をあと${rl - g}（今${g}。食べ物を何種類も届ける）`);
     if (s < rs) need.push(`甘味の摂取をあと${rs - s}%（今${s}%）`);
     if (need.length && !(city && G.rushRipe(world, city))) return `熟すまで ${need.join('、')}。熟したら、火を入れて売る（trade ... --fire）と翌日にラッシュ（ふつうに売っても起きない）`;
@@ -290,7 +290,8 @@ function statusText(world, opts = {}) {
     out.push(`⚠ ${world.cities[b.city].name}の${BUILDINGS[b.type].name}は今の材料と銀では稼働できない（${why}）${piled.length ? `。倉庫で眠っている材料: ${piled.join('・')}` : ''}（workshops で詳細）`);
   }
   const active = world.contracts.filter((c) => !c.done && !c.failed);
-  if (active.length) {
+  const freight = G.activeCoastalFreight(world);
+  if (active.length || freight.length) {
     out.push('大口注文:');
     for (const c of active) {
       // 一番早く着ける商人（町にいる者）から、期限に間に合うかの目安
@@ -300,6 +301,7 @@ function statusText(world, opts = {}) {
       const reach = best ? `。${best.name}なら約${best.days}日で着く${best.days > left ? '（間に合わない）' : ''}` : '';
       out.push(`  #${c.id} ${world.cities[c.city].name}(${c.city}) ${gname(c.good)} ${c.delivered}/${c.qty}  残り${left}日  報酬 ${c.reward}${reach}`);
     }
+    out.push(...freightLines(world, freight));
   }
   if (world.scenario.tutorial) {
     const next = world.scenario.tutorial.find((t) => !t.done(world));
@@ -308,6 +310,15 @@ function statusText(world, opts = {}) {
   if (world.finished && G.resultHeirloom(world)) out.push('家訓つき（記録は別）');
   if (world.finished) out.push(world.finished.win ? `🏆 達成！ランク ${world.finished.rank}（${world.finished.day}日目）` : `期限切れ（ランク C）`);
   return out.join('\n');
+}
+
+function freightLines(world, list) {
+  return list.flatMap((f) => {
+    const ships = world.player.merchants.filter((m) => f.ships.includes(m.id));
+    return [G.coastalFreightText(world, f),
+      ...ships.map((m) => `  ${G.coastalShipText(world, f, m)}`),
+      `  freight assign ${f.id} <船の番号> [2隻目] で指定（番号なしで解除）。積み込み開始後に出発港から直航する便に積む。`];
+  });
 }
 
 function merchantLine(world, m) {
@@ -404,7 +415,7 @@ function cityText(world, id, merchant) {
     if (why) out.push(`伸びを止めているもの: ${why}`);
     const look = G.cityOutlook(world, c, merchant);
     if (look.length) out.push(`これから: ${look.map((o) => o.text).join(' / ')}`);
-    out.push(`糖度の目安: 40未満=飢え（人口減） 40〜110=安定（成長） 110〜140=活況（急成長） ${G.BALANCE.rushIgnite ? `${G.rushLineOf(world) - G.BALANCE.rushRipeGap}以上で甘味を食べていると熟し、甘味をまとめて売るとシュガーラッシュ` : `${G.rushLineOf(world)}以上で甘味を大量に食べるとシュガーラッシュ`} → その後クラッシュ`);
+    out.push(`糖度の目安: 40未満=飢え（人口減） 40〜110=安定（成長） 110〜140=活況（急成長） ${G.BALANCE.rushIgnite ? `${G.rushRipeLine(world, c)}以上で甘味を食べていると熟し、甘味をまとめて売るとシュガーラッシュ` : `${G.rushLineOf(world)}以上で甘味を大量に食べるとシュガーラッシュ`} → その後クラッシュ`);
     const diet = Object.entries(c.diet || {}).sort((a, b) => b[1] - a[1]);
     out.push(dwellingLine(world, c));
     const refuse = world.scenario.goods.filter((g) => !G.cityWants(c, g));
@@ -616,7 +627,7 @@ const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
 
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
-    --trial 名前   試しの決まりを入れる（${TRIALS.length ? TRIALS.join(' / ') + '。複数はカンマ区切り' : '今は選べる試しなし'}）
+    --trial 名前   試しの決まりを入れる（既定は切。複数はカンマ区切り） ${TRIALS.join(' / ')}
 ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
   scenarios                                    シナリオ一覧
 
@@ -646,6 +657,8 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
     148日目から178日目まで待つなら wait 30（途中で止まったら残りの日数で wait）
   shop                                 雇用・輸送手段・工房・道の費用と条件（どこで買えるか）
   ships                                船ごとの今の積荷と直近の定期便の積載
+  freight [list]                       海上輸送の依頼と到着見込み（s8の試し）
+  freight assign <依頼番号> [船の番号 ...]  船を最大2隻まで指定し直す。省くと解除
   hire [番号] [confirm] [--at 町]      商人を雇う（confirm なしなら費用と候補3人の才能を表示。定期便が回っている町でも雇える）
   transport <種類> [confirm]           輸送手段を買い替える（camel, cart, dhow, carrack）。定期便で移動中なら予約になり、買える町に着いたら買い替える
                                        s8 の造船術は1,500銀、大型帆船は2,200銀（維持費は1日6銀）。
@@ -728,6 +741,18 @@ function run(world, cmd, pos, opts) {
   if (world.setup && !['status', 'families', 'family', 'sites', 'found', 'wild', 'look', 'overview', 'goals', 'help', 'rules', 'save', 'techs', 'heirlooms', 'inherit'].includes(cmd)) throw new Error(`まだ始まっていない。${G.setupStage(world) === 'family' ? 'families → family <id> で一族を選ぶ' : 'sites → found <x,y> confirm で最初の交易所を置く'}`);
   switch (cmd) {
     case 'status': out.push(statusText(world, opts)); break;
+    case 'freight': {
+      const list = G.activeCoastalFreight(world);
+      if (!pos.length || pos[0] === 'list') {
+        out.push(...(list.length ? freightLines(world, list) : ['受付中の海上輸送はない']));
+        break;
+      }
+      if (pos[0] !== 'assign') throw new Error('freight list または freight assign <依頼番号> [船の番号 ...]');
+      const id = Number(pos[1]);
+      after(G.assignCoastalFreight(world, id, pos.slice(2).map(Number)));
+      out.push(...freightLines(world, list.filter((f) => f.id === id)));
+      break;
+    }
     case 'shifts': {
       const list = G.knownShifts(world);
       const early = ruleText(world, 'earlyFairs');
@@ -1025,12 +1050,12 @@ function run(world, cmd, pos, opts) {
         }
       }
       if (world.player.silver < 0) out.push('⚠ 銀がマイナス。着いた町で売らないと仕入れができない');
-      if (!G.cargoUsed(m)) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
       const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0) }));
+      if (!G.cargoUsed(m)) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
       out.push(`${m.name}が${world.cities[pos[0]].name}へ出発（約${r.days}日）`);
       if ('nowait' in opts) { out.push('（時間は進めていない。ほかの商人にも指示してから wait で進める）'); break; }
       // 予告でも止める（16日の航海中に港の市の予告を通り過ぎた。31回目の Opus）
-      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail', 'monsoon', 'orderFireWarn']) });
+      const adv = G.advance(world, r.days + 30, { stopOn: new Set(['arrive', 'victory', 'defeat', 'robbed', 'starve', 'orderStuck', 'shift', 'blight', 'grandFest', 'gang', 'gangHeld', 'portMarket', 'portMarketSail', 'monsoon', 'orderFireWarn', 'coastalFreight']) });
       out.push(...compactEvents(adv.events));
       if (!m.travel && m.city === pos[0]) out.push('', marketText(world, m));
       break;
@@ -1041,7 +1066,7 @@ function run(world, cmd, pos, opts) {
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
       const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn'].includes(e.type))) break; } return { events: evs }; })()
+        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn', 'coastalFreight', 'coastalFreightDelivered', 'coastalFreightExpired'].includes(e.type))) break; } return { events: evs }; })()
         : G.advance(world, n);
       out.push(...compactEvents(adv.events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）

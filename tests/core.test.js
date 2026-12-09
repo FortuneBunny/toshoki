@@ -14,6 +14,8 @@ import { updateProduction } from '../src/core/production.js';
 import { rivalTechs } from '../src/core/techs.js';
 import { updateEvents } from '../src/core/events.js';
 import { hashSeed } from '../src/core/rng.js';
+import { stepTravel } from '../src/core/caravan.js';
+import { updateCoastalFreight } from '../src/core/coastal-freight.js';
 
 const silent = { stopOn: new Set() };
 
@@ -2906,6 +2908,221 @@ function festivalFireOrder(w) {
   const sell = ['honey', 'rawsugar'].map((good) => ({ good, fire: true }));
   return { c, m, need, stops: [{ city: c.id, sell }, { city: 'post1' }] };
 }
+
+test('s5PassHold は次が会期後の便だけを開幕まで止め、セーブから再開する', () => {
+  for (const [early, back, holds] of [[6, 'post1', true], [6, 'ine', false], [7, 'post1', false]]) {
+    let w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+    const fest = w.festivals[0];
+    const { c, m, stops } = festivalFireOrder(w);
+    stops[0].firePass = true;
+    stops[1].city = back;
+    for (const g of w.scenario.goods) c.stock[g] = 500;
+    m.city = back;
+    const trip = G.findPath(w, back, c.id, m.transport).days;
+    w.day = fest.start - early - trip;
+    assert.ok(G.setOrder(w, m.id, { stops: stops.slice().reverse() }).ok);
+    assert.equal(m.travel.to, c.id);
+    w.day = fest.start - early;
+    Object.assign(m, { travel: null, city: c.id });
+    const cargo = { ...m.cargo };
+    arriveAt(w, m);
+    if (!holds) {
+      assert.equal(m.travel.to, back);
+      continue;
+    }
+    assert.deepEqual(m.cargo, cargo);
+    assert.equal(m.order.passHolding.start, fest.start);
+    assert.match(G.fireOrderOutlook(w, m), /会期の後。開幕まで6日待つ.*後の停泊地は6日遅れる.*積み待ちを含まない/);
+    assert.equal(G.drainEvents(w).filter((e) => e.type === 'orderFirePassHold').length, 1);
+    w = G.deserialize(G.serialize(w));
+    const res = G.advance(w, early, silent);
+    assert.ok(res.events.some((e) => e.type === 'ignite' && e.day === fest.start));
+    assert.equal(w.player.merchants[0].travel.to, back);
+  }
+});
+
+test('s5PassHold は早着の警告で、見送り指定による開幕待ちを案内する', () => {
+  const w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+  const { c, m, stops } = festivalFireOrder(w);
+  Object.assign(c, { glucose: 120, glucoseTarget: 0 });
+  m.city = 'post1';
+  const days = G.findPath(w, m.city, c.id, m.transport).days;
+  w.day = w.festivals[0].start - 5 - days;
+  assert.ok(G.setOrder(w, m.id, { stops: stops.slice().reverse() }).ok);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'orderFireWarn').text, /@pass にすれば開幕まで待つ/);
+});
+
+test('s5PassHold の開幕待ちのあとで、最大4日の熟待ちを始める', () => {
+  const w = startScenario('s5', { seed: 99, trial: 's5PassHold' });
+  const f = w.festivals[0];
+  const { c, m, stops } = festivalFireOrder(w);
+  stops[0].firePass = true;
+  w.day = f.start - 6;
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  m.order.paused = false;
+  arriveAt(w, m);
+  assert.equal(m.order.passHolding.start, f.start);
+  Object.assign(c, { ripeNoted: false, glucose: 115, sweetHist: [], sweetLevel: 0 });
+  for (w.day = f.start; w.day < f.start + 4; w.day++) {
+    G.runOrder(w, m);
+    assert.equal(m.travel, null);
+    assert.equal(m.order.fireSince, f.start);
+  }
+  G.runOrder(w, m);
+  assert.equal(m.travel.to, 'post1');
+  assert.equal(c.ignite, undefined);
+});
+
+test('s5FestRipe は会期中の祭都だけ105で熟し、緩和で熟した印だけが閉幕で切れる', () => {
+  const w = startScenario('s5', { trial: 's5FestRipe' });
+  const c = w.cities.saito;
+  const f = w.festivals[0];
+  assert.equal(G.rushRipeLine(w, c, f.start - 1), 120);
+  assert.equal(G.rushRipeLine(w, c, f.start), 105);
+  assert.equal(G.rushRipeLine(w, w.cities.ine, f.start), 120);
+  assert.equal(G.rushRipeLine(w, c, f.end), 120);
+  w.day = f.start;
+  Object.assign(c, { glucose: 105, sweetHist: [], sweetLevel: 0.39 });
+  assert.equal(G.rushRipe(w, c), false);
+  c.sweetLevel = 0.4;
+  assert.equal(G.rushRipe(w, c), true);
+  assert.match(G.igniteWhy(w, c), /量が足りない/);
+  c.glucose = 100;
+  c.festivalRipe = true;
+  assert.equal(G.rushRipe(w, c), true);
+  c.glucose = 99.99;
+  assert.equal(G.rushRipe(w, c), false);
+  c.glucose = 110;
+  w.day = f.end;
+  const loaded = G.deserialize(G.serialize(w));
+  assert.equal(G.rushRipe(loaded, loaded.cities.saito), false);
+  updateCity(loaded, loaded.cities.saito);
+  assert.equal(loaded.cities.saito.festivalRipe, undefined);
+  c.ripeNoted = true;
+  assert.equal(G.rushRipe(w, c), true);
+});
+
+test('s8CoastalFreight150 は別の乱数で予告し、手動便と臨時の便で分けて完納する', () => {
+  let w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+  const standard = startScenario('s8', { seed: 111 });
+  assert.equal(w.rngState, standard.rngState);
+  assert.deepEqual(w.markets, standard.markets);
+  assert.deepEqual(JSON.parse(G.serialize(w)).coastalFreight, []);
+  const [f, second] = w.coastalFreight;
+  assert.ok(f.announce >= 180 && f.announce <= 192);
+  assert.ok(second.announce >= 252 && second.announce <= 264);
+  assert.deepEqual([f.good, f.from, f.to, second.good, second.from, second.to],
+    ['rawsugar', 'minami', 'seikai', 'rice', 'seikai', 'minami']);
+  assert.deepEqual([f.loadFrom - f.announce, f.start - f.announce, f.end - f.start], [8, 12, 8]);
+  const ships = ['一番船', '二番船', '三番船'].map((name) => G.addMerchant(w, { name, city: f.from, transport: 'dhow' }));
+  const [a, b] = ships;
+  w.day = f.announce - 1;
+  assert.equal(G.assignCoastalFreight(w, f.id, [a.id]).ok, false);
+  w.day++;
+  updateCoastalFreight(w);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'coastalFreight').text, /南の港→西海港 粗糖150個.*1個18銀.*完納で\+450銀/);
+  assert.equal(G.assignCoastalFreight(w, f.id, ships.map((m) => m.id)).ok, false);
+  assert.equal(G.assignCoastalFreight(w, f.id, [a.id, b.id]).ok, true);
+  assert.match(G.coastalShipText(w, f, a), new RegExp(`2便目.*${f.end}日目着（期限に間に合わない）`));
+  w.day = f.loadFrom;
+  a.cargo.rice = 8;
+  const stock = w.cities[f.from].stock.rawsugar;
+  assert.equal(G.travel(w, a.id, f.to).ok, true);
+  assert.equal(a.travel.freight.qty, 82);
+  assert.equal(G.cargoUsed(a), 90);
+  const assets = G.netWorthParts(w).cargo;
+  const manifest = a.travel.freight;
+  delete a.travel.freight;
+  assert.equal(G.netWorthParts(w).cargo, assets);
+  a.travel.freight = manifest;
+  assert.equal(w.cities[f.from].stock.rawsugar, stock);
+  assert.equal(G.setOrder(w, b.id, { stops: [{ city: f.to }, { city: f.from }], hold: true }).ok, true);
+  assert.equal(G.setOrderAlt(w, b.id, { stops: [{ city: f.from }, { city: f.to }], from: w.day, until: f.end }).ok, true);
+  assert.equal(G.resumeOrder(w, b.id).ok, true);
+  assert.ok(b.order.altOn);
+  assert.equal(b.travel.freight.qty, 68);
+  w = G.deserialize(G.serialize(w));
+  const silver = w.player.silver;
+  for (; w.day < f.start;) {
+    w.day++;
+    for (const id of [a.id, b.id]) stepTravel(w, G.getMerchant(w, id));
+  }
+  assert.equal(w.coastalFreight[0].delivered, 150);
+  assert.equal(w.player.silver - silver, 3150);
+  assert.equal(G.activeCoastalFreight(w).length, 0);
+});
+
+test('海上輸送は別の寄港を積み込みにせず、期限を過ぎる荷は依頼主に返す', () => {
+  const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+  const f = w.coastalFreight[0];
+  const m = G.addMerchant(w, { name: 'ダウ船', city: f.to, transport: 'dhow' });
+  w.day = f.end - 1;
+  assert.equal(G.assignCoastalFreight(w, f.id, [m.id]).ok, true);
+  assert.equal(G.travel(w, m.id, f.from).ok, true);
+  assert.equal(m.travel.freight, undefined);
+  Object.assign(m, { city: f.from, travel: null });
+  assert.equal(G.travel(w, m.id, f.to).ok, true);
+  assert.equal(m.travel.freight.qty, 90);
+  const silver = w.player.silver;
+  w.day = f.end;
+  updateCoastalFreight(w);
+  assert.equal(m.travel.freight, undefined);
+  assert.equal(f.returned, 150);
+  assert.equal(w.player.silver, silver);
+});
+
+test('早着の荷は受け渡し開始まで預け、同じ船の2便目も数える', () => {
+  const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+  const f = w.coastalFreight[0];
+  const m = G.addMerchant(w, { name: '大型帆船', city: f.from, transport: 'carrack' });
+  m.talent = 'sailor';
+  m.cargo.rice = 130;
+  w.day = f.loadFrom;
+  assert.ok(G.assignCoastalFreight(w, f.id, [m.id]).ok);
+  const sail = (to) => {
+    const { ok, days } = G.travel(w, m.id, to);
+    assert.ok(ok);
+    for (let i = 0; i < days; i++) {
+      w.day++;
+      updateCoastalFreight(w);
+      stepTravel(w, m);
+    }
+  };
+  const silver = w.player.silver;
+  sail(f.to);
+  assert.equal(w.day, f.start - 1);
+  assert.equal(f.waiting, 90);
+  assert.equal(f.delivered, 0);
+  assert.equal(w.player.silver, silver);
+  sail(f.from);
+  assert.equal(f.delivered, 90);
+  assert.equal(w.player.silver - silver, 90 * 18);
+  sail(f.to);
+  assert.equal(f.delivered, 150);
+  assert.equal(w.player.silver - silver, 3150);
+});
+
+test('大祭の計測は1件ごとに6種類の結果を返し、セーブには入らない', () => {
+  for (const result of ['fired', 'noVisit', 'unripe', 'quantity', 'kinds', 'recoil']) {
+    const w = startScenario('s5');
+    const f = w.festivals[0];
+    const { c, m, need } = festivalFireOrder(w);
+    const save = G.serialize(w);
+    G.trackFestivalResults(w);
+    assert.equal(G.serialize(w), save);
+    w.day = f.start - (result === 'recoil' ? 2 : 0);
+    for (const g of w.scenario.goods) if (G.GOODS[g].kind === 'sweet') c.stock[g] = 0;
+    if (result === 'unripe') Object.assign(c, { ripeNoted: false, glucose: 0 });
+    if (result !== 'noVisit') arriveAt(w, m);
+    if (['fired', 'recoil'].includes(result)) c.stock.rawsugar = 1;
+    if (!['noVisit', 'unripe'].includes(result)) {
+      const qty = result === 'quantity' ? 1 : need;
+      G.executeTrade(w, m, [{ good: 'honey', qty: -qty }], { ignite: true });
+    }
+    w.day = f.end;
+    assert.deepEqual(G.festivalResults(w), [{ id: f.id, start: f.start, end: f.end, result }]);
+  }
+});
 
 test('s5の固定火入れ便は見送りを選ばなければ改修前のseed 99と同じ結果', () => {
   const w = startScenario('s5', { seed: 99 });

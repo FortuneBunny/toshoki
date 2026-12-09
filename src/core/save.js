@@ -2,6 +2,7 @@
 import { planShifts } from './shifts.js';
 import { planBlights } from './blights.js';
 import { planFestivals } from './festivals.js';
+import { planCoastalFreight } from './coastal-freight.js';
 import { planGangs } from './gangs.js';
 import { planMarkets } from './markets.js';
 import { SCENARIOS } from '../data/scenarios.js';
@@ -24,7 +25,8 @@ export function serialize(world) {
   const festivals = world.festivals ? world.festivals.filter((x) => x.announce <= world.day) : undefined;
   const gangs = world.gangs ? world.gangs.filter((x) => x.announce <= world.day) : undefined;
   const markets = world.markets ? world.markets.filter((x) => x.announce <= world.day) : undefined;
-  return JSON.stringify({ ...world, shifts, blights, festivals, gangs, markets, scenarioOverrides: world.scenario.infoNetwork !== base.infoNetwork ? { infoNetwork: world.scenario.infoNetwork } : null });
+  const coastalFreight = world.coastalFreight?.filter((x) => x.announce <= world.day);
+  return JSON.stringify({ ...world, shifts, blights, festivals, gangs, markets, coastalFreight, scenarioOverrides: world.scenario.infoNetwork !== base.infoNetwork ? { infoNetwork: world.scenario.infoNetwork } : null });
 }
 
 function hopTable(world) {
@@ -81,7 +83,7 @@ export function deserialize(json) {
       !Number.isFinite(data.player.silver) || !Array.isArray(data.player.merchants) || !Array.isArray(data.player.buildings) ||
       !record(data.player.warehouses) || !record(data.player.knowledge) ||
       !['rivals', 'contracts', 'modifiers', 'newsQueue', 'events', 'log', 'allowedTransports'].every((key) => Array.isArray(data[key]))) throw badShape();
-  for (const key of ['shifts', 'blights', 'festivals', 'gangs', 'markets', 'storms']) {
+  for (const key of ['shifts', 'blights', 'festivals', 'gangs', 'markets', 'storms', 'coastalFreight']) {
     if (data[key] != null && (!Array.isArray(data[key]) || !data[key].every(record))) throw badShape();
   }
   for (const [id, city] of Object.entries(data.cities)) {
@@ -162,6 +164,7 @@ export function deserialize(json) {
       return x;
     });
   }
+  planCoastalFreight(data, data.coastalFreight ?? []);
   if (data.gangs && !data.scenario.gangs) {
     // 強盗団を外したシナリオの古いセーブ（34回目の相談で s4 から外した）: 予定と定期便の待つ設定を消す。足止め中の便は、その日まで待って終わる
     delete data.gangs;

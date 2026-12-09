@@ -5,7 +5,7 @@ import { quote, cityWants } from './market.js';
 import { settlersAllowed, settlerCost, settlerGroup, settleCheck, settlerSourceCheck, settlerLimit } from './settlers.js';
 import { routeInfo, merchantCap, hireCost, branchesAllowed, branchCost, branchCheck, donateCost, hasPresence } from './actions.js';
 import { dailyCost } from './world.js';
-import { glucoseNeed, cityTier, dailyDemand, rushSweetPlan, growthPlanText, rushLineOf, rushRipe, igniteNeed } from './city.js';
+import { glucoseNeed, cityTier, dailyDemand, rushSweetPlan, growthPlanText, rushLineOf, rushRipeLine, rushRipe, igniteNeed } from './city.js';
 import { dwellingStatus } from './dwelling.js';
 import { goalsStatus } from './scoring.js';
 import { knowledgeAge } from './knowledge.js';
@@ -341,7 +341,7 @@ export function goalHints(world, merchant) {
       } else parts.push('このままでは育たない');
     }
     // 線はシナリオの値（s5 は130）。火入れでは熟す目安を出す（画面だけのテスト7回目の Opus: 帯の「140以上」と町の画面の「熟す120」が並んで迷った）
-    if (g.type === 'rushes') parts.push(B.rushIgnite ? `糖度 ${Math.round(k.glucose)}（${age === 0 && rushRipe(world, c) ? `🔥熟した。大祭の間に火を入れる（甘味1品を${Math.min(...world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet').map((g) => igniteNeed(c, g, merchant)))}個〜・町に甘味${B.rushIgniteKinds ?? 2}種類）` : `${rushLineOf(world) - B.rushRipeGap}以上で熟す${age === 0 ? `。食卓 ${dietLine(world, c)}` : ''}`}）` : `糖度 ${Math.round(k.glucose)}（ラッシュは ${rushLineOf(world)} 以上）`);
+    if (g.type === 'rushes') parts.push(B.rushIgnite ? `糖度 ${Math.round(k.glucose)}（${age === 0 && rushRipe(world, c) ? `🔥熟した。大祭の間に火を入れる（甘味1品を${Math.min(...world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet').map((g) => igniteNeed(c, g, merchant)))}個〜・町に甘味${B.rushIgniteKinds ?? 2}種類）` : `${rushRipeLine(world, c)}以上で熟す${age === 0 ? `。食卓 ${dietLine(world, c)}` : ''}`}）` : `糖度 ${Math.round(k.glucose)}（ラッシュは ${rushLineOf(world)} 以上）`);
     const block = k.blocker ? `止めているもの: ${k.blocker}` : late ? `このままでは期限（残り${left}日）に間に合わない。食べ物の種類と量を増やす${settlersAllowed(world) && c.founded ? '・開拓団を送る' : ''}` : '順調。届け続ける';
     // 次の一手（何を何個届ければ、何日で届くか）。今の様子が分かる町だけ（画面だけのテスト4回目）
     const plan = target && (age === 0 || c.founded) ? goalPlanText(world, c, target) : '';

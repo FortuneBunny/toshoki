@@ -3,6 +3,7 @@ import { h, add, clear, icon, goodIcon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
 import { rulesText, ruleText, activeTrialText } from '../data/help.js';
+import { hasTrial } from '../data/trials.js';
 import { outsideFeeText, postCostText } from './heirloomText.js';
 import { postUpgradeText } from './postUpgradeText.js';
 
@@ -46,10 +47,14 @@ export function renderSide(app, el) {
   else add(el, overview(app));
 }
 
-function gaugeBlock(g, target, world) {
+function gaugeBlock(g, target, world, c) {
+  const ripe = G.BALANCE.rushIgnite;
+  const line = ripe ? G.rushRipeLine(world, c) : G.rushLineOf(world);
+  const marker = h('span', {}, `${line} ${ripe ? '熟す' : 'ラッシュ'}`);
   return h('div', {},
     h('div', { class: 'gauge' }, h('div', { class: 'fill', style: { width: `${Math.min(100, (g / 200) * 100)}%` } }), target !== undefined ? h('div', { class: 'target', style: { left: `${Math.min(100, (target / 200) * 100)}%` } }) : null),
-    h('div', { class: 'gauge-legend' }, h('span', {}, '飢え'), h('span', {}, '40'), h('span', {}, '安定'), h('span', {}, '110 活況'), h('span', {}, G.BALANCE.rushIgnite ? `${G.rushLineOf(world) - G.BALANCE.rushRipeGap} 熟す` : `${G.rushLineOf(world)} ラッシュ`)));
+    h('div', { class: 'gauge-legend' }, h('span', {}, '飢え'), h('span', {}, '40'), h('span', {}, '安定'),
+      line < 110 ? marker : null, h('span', {}, '110 活況'), line >= 110 ? marker : null));
 }
 
 // 自分の交易所の格上げ（区画の画面の奥にしかなく、見つけにくかった。第15回テスト）。家が頭打ちのときは目立たせる
@@ -118,7 +123,7 @@ function cityPanel(app, id) {
     add(box, 
       look.length ? h('div', { class: 'outlook' }, look.map((o) => h('div', { class: `ol ${o.kind}` }, o.text))) : null,
       h('div', { class: 'section' }, '糖度（町の血糖値）'),
-      gaugeBlock(c.glucose, c.glucoseTarget, world),
+      gaugeBlock(c.glucose, c.glucoseTarget, world, c),
       h('dl', { class: 'kv' },
         h('dt', {}, '糖度'), h('dd', {}, `${Math.round(c.glucose)}（向かう先 ${Math.round(c.glucoseTarget)}）${c.rush ? ` 🍬ラッシュ あと${c.rush}日` : ''}${c.crash ? ` 💥クラッシュ あと${c.crash}日` : ''}`),
         h('dt', {}, '人口'), h('dd', {}, `${fmt(c.pop)}${next ? ` / 次の段階 ${fmt(next)}` : ''}`, (() => { const g = G.popGain(c, 30); return g != null ? h('span', { class: g > 0 ? 'good' : g < 0 ? 'bad' : 'dim', style: { fontSize: '11px' } }, `（この30日で${g >= 0 ? '+' : ''}${g}人）`) : null; })()),
@@ -133,7 +138,7 @@ function cityPanel(app, id) {
       G.civicsIn(c).length ? h('div', {}, h('div', { class: 'section' }, '需要施設'), h('div', { class: 'chips' }, G.civicsIn(c).map((b) => h('span', { class: 'chip', title: `${G.CIVICS[b.type].name}: ${G.civicWants(b.type, world.scenario.goods).map((g) => GOODS[g].name).join('・')}が届くほど成長` }, h('img', { src: `assets/svg/cities/${G.CIVICS[b.type]?.img || b.type}.svg`, class: 'icon-sm', alt: '' }), `${G.CIVICS[b.type].name} 満足度 ${Math.round((c.civicSat?.[b.type] || 0) * 100)}%`)))) : null,
       h('div', { class: 'section' }, '食卓（糖度への寄与）'),
       dietChips(world, c),
-      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${G.BALANCE.rushIgnite ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushLineOf(world) - G.BALANCE.rushRipeGap}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c, merchant)}。` : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
+      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${G.BALANCE.rushIgnite ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushRipeLine(world, c)}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c, merchant)}。` : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
       adviceBlock(world, c));
   } else {
     add(box, h('div', { class: 'faint' }, 'まだ訪れていない町。商人を送ると、そのあとはいつでも相場と様子が分かる。'));
@@ -260,7 +265,7 @@ function cityPanel(app, id) {
     add(box, h('div', { class: 'chips' }, items.length ? items.map(([g, q]) => h('span', { class: 'chip' }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${Math.floor(q)}`)) : h('span', { class: 'faint' }, '倉庫は空')));
   }
   const cs = world.contracts.filter((x) => x.city === id && !x.done && !x.failed);
-  if (cs.length) add(box, h('div', { class: 'section' }, '大口注文'), cs.map((x) => contractEl(world, x)));
+  appendContracts(app, box, cs, G.activeCoastalFreight(world).filter((f) => f.from === id || f.to === id));
   // 道
   add(box, h('div', { class: 'section' }, '道'));
   for (const e of world.edges.filter((x) => x.a === id || x.b === id)) {
@@ -302,6 +307,29 @@ function contractEl(world, c) {
     h('div', { style: { flex: 1 } }, `${world.cities[c.city].name}: ${GOODS[c.good].name} ${c.delivered}/${c.qty}`, h('div', { class: left < 10 ? 'bad' : 'faint' }, `残り${left}日・報酬 ${c.reward}銀`)));
 }
 
+function appendContracts(app, box, orders, freight) {
+  const world = app.world;
+  if (!orders.length && !freight.length) return;
+  add(box, h('div', { class: 'section' }, '大口注文'), orders.map((c) => contractEl(world, c)));
+  for (const f of freight) {
+    const ships = world.player.merchants.filter((m) => G.isShip(m.transport) || f.ships.includes(m.id));
+    const chosen = ships.filter((m) => f.ships.includes(m.id));
+    add(box, h('div', { class: 'contract' }, icon('ui/contract', 'icon'), h('div', { style: { flex: 1 } },
+      h('div', {}, G.coastalFreightText(world, f)),
+      h('div', { class: 'faint' }, '船を2隻まで指定。積み込み開始後に出発港から直航する便に積む。着く日は、今の積荷で直航した場合の見込み。'),
+      ...chosen.map((m) => h('div', { class: 'dim' }, G.coastalShipText(world, f, m))),
+      h('div', { class: 'row chips' }, ships.length ? ships.map((m) => {
+        const on = f.ships.includes(m.id);
+        return h('button', { class: `btn small ${on ? 'primary' : 'ghost'}`, 'aria-pressed': String(on),
+          disabled: (on ? m.travel?.freight?.id === f.id : chosen.length >= 2) || undefined,
+          onclick: () => {
+            const ids = chosen.map((s) => s.id);
+            app.run(() => G.assignCoastalFreight(world, f.id, on ? ids.filter((id) => id !== m.id) : [...ids, m.id]));
+          } }, `${m.name} ${on ? '指定済み' : 'を指定'}`);
+      }) : h('span', { class: 'faint' }, '指定できる船がいない')))));
+  }
+}
+
 function overview(app) {
   const world = app.world;
   const box = h('div', {});
@@ -310,7 +338,7 @@ function overview(app) {
   add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, sc.intro), ...activeTrialText(world).map((line) => h('div', { class: 'dim' }, line)));
   add(box, h('div', { class: 'faint', style: { fontSize: '11px', marginTop: '4px' } }, `ランク: S=${Math.floor(sc.deadline * (sc.rankS ?? 0.55))}日以内 / A=${Math.floor(sc.deadline * 0.75)}日以内 / B=期限内`));
   const active = world.contracts.filter((c) => !c.done && !c.failed);
-  if (active.length) add(box, h('div', { class: 'section' }, '大口注文'), active.map((c) => contractEl(world, c)));
+  appendContracts(app, box, active, G.activeCoastalFreight(world));
   // 次の一手の例: 選んでいる商人（町にいて、定期便がない）
   const am = world.player.merchants.find((m) => m.id === app.state.selMerchant) || world.player.merchants[0];
   if (am && !am.travel && !am.order) add(box, h('div', { class: 'section' }, `💡 ${am.name}の次の一手の例`), h('ul', { class: 'advice' }, G.adviceText(world, am.id).map((l) => h('li', {}, l))));
@@ -534,7 +562,10 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
     if (tab === 'alt') {
       add(body, h('div', { class: 'dim', style: { marginBottom: '8px', fontSize: '12px' } }, `決めた期間のあいだだけ、下の停泊地を回る。期間に入ってから町に着いたとき（または町を出るとき）切り替わり（積荷と旅程はそのまま）、期間が過ぎたら いつもの便に戻る。予約はいくつでも持てる（期間が重なる予約は置き換わる）。今は${world.day}日目。`));
       for (const a of m.order.alts || []) add(body, h('div', { class: 'row', style: { fontSize: '12px' } }, `予約: ${a.from}〜${a.until}日目 ${a.stops.map((x) => world.cities[x.city].name).join('→')}${m.order.altOn === a.id ? '（今はこちらを回っている）' : ''}`, h('button', { class: 'btn tiny ghost', onclick: () => { altStops = clone(a.stops); altFrom = a.from; altUntil = a.until; draw(); } }, '開く'), h('button', { class: 'btn tiny ghost', onclick: () => { G.clearOrderAlt(world, mid, a.id); app.toast('臨時の便の予約を消した'); draw(); } }, '消す')));
-      add(body, h('div', { class: 'row' }, '期間', h('input', { type: 'number', value: altFrom, onchange: (e) => { altFrom = Number(e.target.value); } }), '日目から', h('input', { type: 'number', value: altUntil, onchange: (e) => { altUntil = Number(e.target.value); } }), '日目まで'));
+      add(body, h('div', { class: 'row' }, '期間', h('input', { type: 'number', value: altFrom, onchange: (e) => {
+        altFrom = Number(e.target.value);
+        if (hasTrial(world, 's5PassHold')) draw();
+      } }), '日目から', h('input', { type: 'number', value: altUntil, onchange: (e) => { altUntil = Number(e.target.value); } }), '日目まで'));
       // 予告に合わせる: 隊商市に着く日が期間に入るよう、行く日数だけ前へずらす
       if (shifts.length) add(body, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '予告に合わせる:'), shifts.map((x) => h('button', { class: 'btn tiny', onclick: () => { fit(x); draw(); } }, `${world.cities[x.low].name}が安い→${world.cities[x.fair].name}の隊商市（${x.start}〜${win0(x)}日目に売れる）`))));
       add(body, h('div', { class: 'row', style: { margin: '6px 0' } },
@@ -542,6 +573,12 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
         null));
     }
     if (tab === 'base') add(body, guardRow(), gangRow());
+    if (hasTrial(world, 's5PassHold')) {
+      const outlook = G.fireOrderOutlook(world, m, stops, { fromDay: tab === 'alt' ? altFrom : world.day });
+      const current = G.fireOrderOutlook(world, m);
+      if (current.includes('開幕まで') && current !== outlook) add(body, h('p', { class: 'amber' }, `運行中：${current}`));
+      if (outlook) add(body, h('p', { class: 'dim' }, outlook));
+    }
     if (tab === 'base') add(body, h('div', { class: 'dim', style: { marginBottom: '8px', fontSize: '12px' } }, '停泊地を順番に回り続ける。最低売値より安ければ売らずに持ち越し、上限買値より高ければ買わない（赤字を防ぐ）。直近の取引から下書きを作っています。値は今の相場から: 上限買値は今の買値の15%増しか、売る町の売値の9割の高いほう。最低売値は、買う町の今の買値。定期便は、積荷の仕入れ値を割っては売らない（60日売れなければ最低売値で売る）。'));
     stops.forEach((st, i) => {
       const box = h('div', { class: 'order-stop' });
@@ -557,7 +594,11 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
         clear(rules);
         (st.sell ||= []).forEach((x, j) => add(rules, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
         if (G.firePassCity(world, st.city) && st.sell.some((x) => x.fire && GOODS[x.good]?.kind === 'sweet')) {
-          add(rules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => { if (e.target.checked) st.firePass = true; else delete st.firePass; } }), '大祭前は見送る'));
+          add(rules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => {
+            if (e.target.checked) st.firePass = true;
+            else delete st.firePass;
+            if (hasTrial(world, 's5PassHold')) draw();
+          } }), '大祭前は見送る'));
         } else if (st.firePass) delete st.firePass;
         (st.buy ||= []).forEach((x, j) => {
           const qty = h('input', { type: 'number', min: 1, value: x.qty, 'aria-label': `${GOODS[x.good].name}を買う上限数`, onchange: (e) => { x.qty = Number(e.target.value); } });

@@ -14,6 +14,7 @@ import { applyGangs } from './gangs.js';
 import { updateFestivals } from './festivals.js';
 import { updateGangs } from './gangs.js';
 import { updateMarkets } from './markets.js';
+import { updateCoastalFreight } from './coastal-freight.js';
 
 // 通知を積む。UI と CLI はここから演出を取り出す。
 export function emit(world, ev) {
@@ -277,6 +278,7 @@ export function updateEvents(world) {
   updateFestivals(world);
   updateGangs(world);
   updateMarkets(world);
+  if (world.coastalFreight) updateCoastalFreight(world);
   inStream(world, 'event', () => rollEvent(world));
   inStream(world, 'contract', () => rollContract(world));
   expireContracts(world);

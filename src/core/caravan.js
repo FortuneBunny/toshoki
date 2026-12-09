@@ -7,6 +7,7 @@ import { BALANCE as B } from '../data/balance.js';
 import { chance, randInt, inStream } from './rng.js';
 import { emit } from './events.js';
 import { arriveAt } from './orders.js';
+import { loadCoastalFreight, unloadCoastalFreight } from './coastal-freight.js';
 import { gangCheck } from './gangs.js';
 import { GRID_W, GRID_H, TILE_LEN, T, P, astar, gridKey } from './grid.js';
 
@@ -162,6 +163,7 @@ export function canDepart(world, cityId, transportId) {
 export function cargoUsed(m) {
   let used = m.settlers ? settlerLoad(m) : 0; // 開拓団は荷車の8割を使う（残りは道中の食料用）
   for (const [id, q] of Object.entries(m.cargo)) used += q * GOODS[id].weight;
+  if (m.travel?.freight) used += m.travel.freight.qty * GOODS[m.travel.freight.good].weight;
   return used;
 }
 export function settlerLoad(m) {
@@ -174,9 +176,12 @@ export function cargoCap(m) {
 export function startTravel(world, m, to) {
   const route = findPath(world, m.city, to, m.transport);
   if (!route) return { ok: false, error: `${TRANSPORTS[m.transport].name}では${world.cities[to].name}へ行けない` };
+  const days = tripDays(route, m);
+  const freight = loadCoastalFreight(world, m, to, days);
   m.travel = { path: [m.city, to], to, from: m.city, tiles: route.tiles, steps: route.steps, i: 0, part: 0, totalDays: route.total, elapsed: 0 };
+  if (freight) m.travel.freight = freight;
   m.city = null;
-  return { ok: true, days: tripDays(route, m) };
+  return { ok: true, days };
 }
 
 // 今いるマス（移動中）
@@ -311,5 +316,6 @@ export function stepTravel(world, m) {
   m.starveWarned = false;
   m.guards = 0;
   m.whLoaded = null;
+  unloadCoastalFreight(world, t);
   arriveAt(world, m);
 }

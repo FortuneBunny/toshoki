@@ -8,6 +8,7 @@ import { igniteCheck, igniteWhy } from './city.js';
 import { observe } from './knowledge.js';
 import { noteShiftSale, fairRoom } from './shifts.js';
 import { portRoom, notePortSale, portMarketQty, marketPrice, portWants, portWhy } from './markets.js';
+import { recordFestivalOffer } from './festival-metrics.js';
 
 // lines: [{ good, qty }]  qty > 0 は買い、qty < 0 は売り
 // 甘党は甘味を高く売れる
@@ -100,13 +101,15 @@ export function previewTrade(world, m, lines) {
   return { ok: errors.length === 0, errors, silverDelta, rows, cargoAfter: used };
 }
 
-export function previewIgnite(world, merchant, rows) {
+export function previewIgnite(world, merchant, rows, { measure = false } = {}) {
   const city = world.cities[merchant.city];
   const sold = Object.fromEntries(rows.filter((r) => r.qty < 0 && GOODS[r.good].kind === 'sweet').map((r) => [r.good, -r.qty]));
   const returned = Object.fromEntries(Object.entries(sold).map(([good, n]) => [good, Math.min(n, Math.floor(recentBought(world, city, good)))]));
   const stock = { ...city.stock };
   for (const { good, qty } of rows) if (qty > 0) stock[good] -= qty;
-  const why = igniteWhy(world, { ...city, stock }, sold, merchant, returned)
+  const after = { ...city, stock };
+  if (measure) recordFestivalOffer(world, after, merchant, sold, returned);
+  const why = igniteWhy(world, after, sold, merchant, returned)
     ?? (Object.entries(sold).some(([good, n]) => n > returned[good]) ? null : '火入れに使える甘味を売っていない');
   return why && Object.values(returned).some((n) => n > 0) ? `${why}。この町で買った分は火入れに数えない` : why;
 }
@@ -127,7 +130,7 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
   if (!pv.ok) return pv;
   const city = world.cities[m.city];
   if (ignite) {
-    const why = previewIgnite(world, m, pv.rows);
+    const why = previewIgnite(world, m, pv.rows, { measure: true });
     if (why) {
       city.igniteFail = { day: world.day, why };
       return { ...pv, ok: false, errors: [`火入れを見送った（${why}）`] };

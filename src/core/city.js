@@ -11,6 +11,8 @@ import { gainRep } from './trade.js';
 import { shiftNotes } from './shifts.js';
 import { blightActive, blightNotes, knownBlights } from './blights.js';
 import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix, mergeFestivalRipeNotice } from './festivals.js';
+import { hasTrial } from '../data/trials.js';
+import { recordFestivalFire } from './festival-metrics.js';
 import { gangNotes } from './gangs.js';
 import { marketNotes, firstMarketUpgradeText } from './markets.js';
 
@@ -183,9 +185,17 @@ const isMine = (world, city) => !!(city.founded && !city.rivalPost) || !!world.s
 
 // 火入れ（B.rushIgnite）: 熟した町か
 // いったん熟したら、糖度が熟す目安から rushRipeKeep 下回るまで熟したまま（35回目の相談の10回目の Sol: 熟したのが便の着かない日ばかりで、火を入れられなかった）
-export const rushRipe = (world, city) => !!B.rushIgnite && !(city.rush > 0) && !(city.crash > 0) && (city.ripeNoted
-  ? city.glucose >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep
-  : city.glucose >= rushLineOf(world) - B.rushRipeGap && ripeSweet(city) >= B.rushRipeSweet);
+const normalRipeLine = (world) => rushLineOf(world) - B.rushRipeGap;
+const festivalRipeTrial = (world, city) => hasTrial(world, 's5FestRipe') && city?.id === world.scenario.festivals?.city;
+export const rushRipeLine = (world, city, day = world.day) =>
+  rushLineOf(world) - (festivalRipeTrial(world, city) && festivalOnDay(world, city.id, day)
+    ? B.trials.s5FestRipe.rushRipeGap : B.rushRipeGap);
+const ripeKeeping = (world, city) => city.glucose >= normalRipeLine(world) - B.rushRipeKeep;
+const ripeStarting = (city, line) => city.glucose >= line && ripeSweet(city) >= B.rushRipeSweet;
+export const rushRipe = (world, city, day = world.day) => !!B.rushIgnite && !(city.rush > 0) && !(city.crash > 0) && (
+  (city.ripeNoted || (city.festivalRipe && rushRipeLine(world, city, day) < normalRipeLine(world)))
+    ? ripeKeeping(world, city)
+    : ripeStarting(city, rushRipeLine(world, city, day)));
 export const ripeSweet = (city) => Math.max(city.sweetLevel || 0, ...(city.sweetHist || []));
 // 火を入れるのに、その甘味をまとめて何個売るか
 export function igniteNeed(city, good, merchant) {
@@ -202,7 +212,7 @@ export function igniteWhy(world, city, sold = {}, merchant, returned = {}) {
   if (!B.rushIgnite) return '火入れのない決まり';
   if (city.ignite != null) return '火はもう入っている（明日ラッシュ）';
   if (city.rush > 0 || city.crash > 0) return 'ラッシュか反動の最中';
-  if (!rushRipe(world, city)) return `まだ熟していない（糖度${Math.round(city.glucose)}/${rushLineOf(world) - B.rushRipeGap}・甘味の摂取${Math.round(ripeSweet(city) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）`;
+  if (!rushRipe(world, city)) return `まだ熟していない（糖度${Math.round(city.glucose)}/${rushRipeLine(world, city)}・甘味の摂取${Math.round(ripeSweet(city) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）`;
   const buf = city.igniteBuf?.day === world.day ? city.igniteBuf.q : {};
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet');
   const q = (g) => (buf[g] || 0) + (sold[g] || 0) - (returned[g] || 0);
@@ -235,6 +245,7 @@ export function igniteCheck(world, city, good, n, merchant) {
   city.ignite = world.day;
   const used = merchant?.talent === 'igniter' ? world.scenario.goods.find((g) => GOODS[g].kind === 'sweet' && city.igniteBuf.q[g] >= igniteNeed(city, g, merchant)) : null;
   const who = used ? `${city.name}で${merchant.name}（火付け役）が${GOODS[used].name}${city.igniteBuf.q[used]}個で火を入れた（ふつうは${igniteNeed(city, used)}個から）。` : `${city.name}に火が入った！`;
+  recordFestivalFire(world, city);
   emit(world, { type: 'ignite', city: city.id, mine: isMine(world, city), text: `🔥${who}明日、シュガーラッシュが始まる（${kinds.map((g) => GOODS[g].name).join('・')}）` });
 }
 
@@ -277,12 +288,16 @@ function rushCycle(world, city) {
   // 熟したら一度だけ知らせる（自分の交易所と目標の町）
   if (B.rushIgnite) {
     const ripe = rushRipe(world, city);
-    if (ripe && !city.ripeNoted && isMine(world, city)) {
+    if (ripe && !city.ripeNoted && !city.festivalRipe && isMine(world, city)) {
       const text = `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world)}`;
       const merged = mergeFestivalRipeNotice(world, city, text);
       emit(world, { type: 'rushRipe', city: city.id, mine: true, text, ...(merged && { quiet: true }) });
     }
-    city.ripeNoted = ripe;
+    if (festivalRipeTrial(world, city)) {
+      city.ripeNoted = city.ripeNoted ? ripeKeeping(world, city) : ripeStarting(city, normalRipeLine(world));
+      if (ripe && !city.ripeNoted && festivalOn(world, city.id)) city.festivalRipe = true;
+      else delete city.festivalRipe;
+    } else city.ripeNoted = ripe;
   }
   const crossed = city.glucose >= rushLineOf(world) && (city.sweetLevel || 0) >= B.rushSweetLine;
   // 火入れの救い: ラッシュの目標の町では、どのラッシュも数える日（anyAfter）を過ぎたら、熟せば火を入れなくても起きる
@@ -294,6 +309,7 @@ function rushCycle(world, city) {
     delete city.ignite;
     // 熟したままの印も消す（反動のあとは、もう一度熟す条件から。11回目の Sol）
     delete city.ripeNoted;
+    if (city.festivalRipe) delete city.festivalRipe;
     city.rush = B.rushDays;
     city.rushCount = (city.rushCount || 0) + 1;
     city.lastRushDay = world.day;
@@ -461,7 +477,7 @@ export function cityOutlook(world, city, merchant) {
     const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet' && cityWants(city, g));
     out.push({ kind: 'rushSoon', text: `🔥熟した（糖度${Math.round(city.glucose)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると${sweets.length ? `（${sweets.slice(0, 3).map((g) => `${GOODS[g].name}なら${igniteNeed(city, g, merchant)}個`).join('・')}）` : ''}${(B.rushIgniteKinds ?? 2) > 1 ? `、甘味が${B.rushIgniteKinds ?? 2}種類そろっていれば` : ''}翌日ラッシュが始まる。ふつうに売っても起きない${cost}` });
   } else if (B.rushIgnite && city.glucose >= line - 45 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {
-    out.push({ kind: 'rushSoon', text: `🍬もうすぐ熟す（糖度${Math.round(city.glucose)}/${line - B.rushRipeGap}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）。熟すと、「火を入れて売る」で甘味をまとめて売った翌日にラッシュを起こせる` });
+    out.push({ kind: 'rushSoon', text: `🍬もうすぐ熟す（糖度${Math.round(city.glucose)}/${rushRipeLine(world, city)}・甘味の摂取${Math.round((city.sweetLevel || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%）。熟すと、「火を入れて売る」で甘味をまとめて売った翌日にラッシュを起こせる` });
   } else if (city.glucose >= line - 15 && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) {
     // このままなら何日で線を越えるか（34回目の Opus: 大祭の2日前に起きて、反動が大祭に重なった）
     const eta = rushEta(world, city);

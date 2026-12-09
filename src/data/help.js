@@ -6,6 +6,9 @@ import { hasTrial, TRIALS } from './trials.js';
 
 export const TRIAL_HELP = {
   s6Winter173: 's6 では毎年173日目から西向きの冬風に変わる。夏風に戻るのは360日目。',
+  s5PassHold: '祭都の火入れ便は、開幕の1〜6日前に着き、次の寄港が会期に間に合わなければ、甘味を残して開幕まで待つ。停泊地に「大祭前は見送る」（fire:品@pass）を指定する。',
+  s5FestRipe: '祭都は会期中だけ糖度105で新たに熟す。甘味の摂取は40%、熟し続ける目安は100。会期の緩和で熟した分は閉幕で切れる。',
+  s8CoastalFreight150: '南の港と西海港に150個ずつ運ぶ依頼が2件出る。1件に船2隻まで指定し、取り置きを直航で運ぶ。手動便でも臨時の便でもよい。1個18銀、完納で450銀を加える。',
 };
 
 export const activeTrialText = (world) =>
@@ -38,7 +41,10 @@ export function rulesText(world) {
   const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
   const rules = world?.scenarioId === 's8' ? baseRules(B.trials.s8Sinks.settlerGroup, B.trials.s8Sinks.settlerCost) : RULES;
-  return [rules, ...lines.map((line) => `・${line}`), ...activeTrialText(world)].join('\n');
+  const trials = TRIALS.filter((id) => id.startsWith(world?.scenarioId ?? 'none'));
+  const trialHelp = trials.length ? ['【試しの決まり（既定は切）】', ...trials.map((id) =>
+    `${id}${hasTrial(world, id) ? '（使用中）' : ''}　${TRIAL_HELP[id]}`)] : [];
+  return [rules, ...lines.map((line) => `・${line}`), ...trialHelp].join('\n');
 }
 
 const baseRules = (group, cost) => `【ルールの説明】

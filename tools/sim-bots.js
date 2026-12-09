@@ -402,6 +402,7 @@ BOTS.manage = (world, m) => orderBot(world, m, 45);
 
 export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, v3 = false) {
   const world = G.createWorld(scenarioId, { seed, heirloom, v3 });
+  if (scenarioId === 's5') G.trackFestivalResults(world);
   if (G.isPioneer(world)) pioneerStart(world, fam ?? seed);
   G.drainEvents(world);
   const bot = BOTS[botName];
@@ -428,6 +429,7 @@ export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, 
     transports: world.player.merchants.map((m) => m.transport).join(','),
     rival: world.rivals.map((r) => `${Math.round(r.silver)}:${JSON.stringify(r.sold)}`).join(' '),
     mine: JSON.stringify(s.soldTotal),
+    ...(scenarioId === 's5' ? { festivalResults: G.festivalResults(world) } : {}),
   };
 }
 
@@ -458,7 +460,16 @@ if (process.argv[1]?.endsWith('sim-bots.js')) {
     for (const bot of opts.bots) {
       const results = [];
       for (let s = 1; s <= opts.seeds; s++) results.push(playBot(sc, s, bot, null, null, opts.v3));
-      rows.push({ bot, ...summarize(results) });
+      const row = { bot, ...summarize(results) };
+      if (sc === 's5' && opts.verbose) {
+        const counts = { fired: 0, noVisit: 0, unripe: 0, quantity: 0, kinds: 0, recoil: 0 };
+        for (const run of results) for (const festival of run.festivalResults) counts[festival.result]++;
+        Object.assign(row, {
+          火が入った: counts.fired, 寄港なし: counts.noVisit, 寄ったが未熟: counts.unripe,
+          甘味の量が不足: counts.quantity, 甘味の種類が不足: counts.kinds, '会期外に火が入った（反動）': counts.recoil,
+        });
+      }
+      rows.push(row);
     }
     console.table(rows);
   }

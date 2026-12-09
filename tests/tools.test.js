@@ -15,6 +15,25 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+test('CLIで試しの海上輸送に船を指定し、期限と2便目の着く日を確認できる', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const save = join(dir, 'run.json');
+  const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', save])).stdout;
+  await cli('new', 's8', '--trial', 's8CoastalFreight150', '--seed', '111');
+  const w = G.deserialize(await readFile(save, 'utf8'));
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const f = w.coastalFreight[0];
+  w.day = f.announce;
+  const m = G.addMerchant(w, { name: 'ダウ船', city: f.from, transport: 'dhow' });
+  await writeFile(save, G.serialize(w));
+  assert.match(await cli('freight', 'assign', String(f.id), String(m.id)), /2便目.*期限に間に合わない/);
+  assert.match(await cli('status'), /海上輸送 #1 南の港→西海港 粗糖150個/);
+  assert.deepEqual(G.deserialize(await readFile(save, 'utf8')).coastalFreight[0].ships, [m.id]);
+});
+
 test('CLIの定期便の見送りは最新の理由に合う案内だけを付ける', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

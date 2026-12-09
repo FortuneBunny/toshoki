@@ -7,7 +7,7 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { crashDays, rushRipe, igniteKindsText, dietAdvice, dailyDemand, glucoseNeed } from './city.js';
+import { crashDays, rushRipe, rushRipeLine, igniteKindsText, dietAdvice, dailyDemand, glucoseNeed } from './city.js';
 import { GOODS } from '../data/goods.js';
 import { dietLine } from './advice.js';
 
@@ -74,7 +74,7 @@ function festivalStartText(world, x, showRipe = true) {
   const rush = world.scenario.festivals.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
   const start = `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}`;
   if (!showRipe || !B.rushIgnite || !city) return start;
-  const ripe = (world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap;
+  const ripe = rushRipeLine(world, city);
   return start + (rushRipe(world, city)
     ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
     : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${ripe}）。食べ物と甘味を届けて熟させよ`);
@@ -105,7 +105,7 @@ export function updateFestivals(world) {
     if (city && world.day > x.start && world.day <= x.end) {
       x.peakGlu = Math.max(x.peakGlu || 0, city.glucose);
       x.peakSweet = Math.max(x.peakSweet || 0, city.sweetLevel || 0);
-      x.wasRipe = x.wasRipe || rushRipe(world, city);
+      x.wasRipe = x.wasRipe || rushRipe(world, city, world.day - 1);
     }
     if (world.day === x.end && city && (city.festRushCount || 0) === (x.countAtStart ?? 0) && !(city.ignite != null && city.ignite >= x.start)) {
       const visits = x.fireVisits?.map((v) => `${v.name} ${v.day}日目（${v.result || '火入れの分は確認できない'}）`).join('、');
@@ -139,7 +139,7 @@ export function festGluForecast(world, city, x) {
   const t = Math.max(0, x.start - world.day);
   const to = city.glucoseTarget ?? city.glucose;
   const g = to + (city.glucose - to) * Math.pow(1 - B.glucoseFollow, t);
-  const ripe = (world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap;
+  const ripe = rushRipeLine(world, city, x.start);
   return `大祭の初日の糖度の目安は約${Math.round(g)}（今日と同じ食卓が続く場合。${g >= ripe ? `熟す目安${ripe}に届く` : `熟す目安${ripe}に約${ripe - Math.round(g)}届かない。食べ物の種類と量を増やす。食卓 ${dietLine(world, city)}`}）。入荷や品切れで変わる。`;
 }
 
@@ -171,7 +171,7 @@ function missReason(world, city, x) {
   const line = world.scenario.rushLine ?? B.rushLine;
   if (B.rushIgnite) {
     // 火入れ: 熟したか、火を入れたかを分けて知らせる（35回目の Sol: 糖度168・摂取102%でも「甘味不足」と出た）
-    const ripeLine = line - B.rushRipeGap;
+    const ripeLine = rushRipeLine(world, city, x.start);
     const peakR = x.peakGlu != null ? `大祭の間の最高は、糖度 ${Math.round(x.peakGlu)}/${ripeLine}・甘味の摂取 ${Math.round((x.peakSweet || 0) * 100)}%/${Math.round(B.rushRipeSweet * 100)}%。` : '';
     const f = city.igniteFail;
     if (f && f.day >= x.start - 1 && f.day < x.end) return `${peakR}${f.day}日目に火入れを試したが、入らなかった: ${f.why}`;

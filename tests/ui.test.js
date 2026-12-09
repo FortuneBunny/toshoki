@@ -547,6 +547,49 @@ test('s5の画面でも次の寄港が会期を過ぎる便に見送りを勧め
   assert.doesNotMatch(warning, /@pass/);
 });
 
+test('会期中の祭都に熟す目安105が出て、定期便の編集に開幕待ちが出る', async (t) => {
+  const f = browser(t, '#play=s5&seed=99&trial=s5FestRipe,s5PassHold');
+  await import('../src/ui/app.js?q12-festival');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const x = w.festivals[0];
+  const m = w.player.merchants[0];
+  m.city = 'saito';
+  app.state.selCity = m.city;
+  w.day = x.start;
+  app.render();
+  assert.match(app.els.side.textContent, /105 熟す/);
+  w.day = x.start - 5;
+  const stops = [{ city: 'saito', firePass: true, sell: [{ good: 'honey', fire: true }] }, { city: 'post1' }];
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  app.render();
+  assert.match(f.document.body.textContent, /開幕まで5日待つ/);
+  f.document.body.find((e) => e.tag === 'button' && e.textContent === '定期便').click();
+  assert.match(f.document.querySelector('.modal').textContent, /開幕まで5日待つ.*積み待ちを含まない/);
+});
+
+test('海上輸送の画面で船を指定すると、到着見込みと指定が保存される', async (t) => {
+  const f = browser(t, '#play=s8&seed=111&trial=s8CoastalFreight150');
+  await import('../src/ui/app.js?q12-freight');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const x = w.coastalFreight[0];
+  const m = G.addMerchant(w, { name: '一番船', city: x.from, transport: 'dhow' });
+  w.day = x.announce;
+  app.state.selCity = x.from;
+  app.render();
+  app.els.side.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
+  assert.match(app.els.side.textContent, /2便目.*期限に間に合わない/);
+  const saved = G.deserialize(localStorage.getItem('toshoki.save.v1'));
+  assert.deepEqual(saved.coastalFreight[0].ships, [m.id]);
+});
+
 test('s8 seed 107の早送りは再開したら前の停止日を消し、隊商市の開閉と臨時便の切り替えで止まる', async (t) => {
   const f = browser(t, '#play=s8&seed=107');
   let now = 0;
