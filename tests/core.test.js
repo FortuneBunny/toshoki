@@ -181,7 +181,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s5: 'db214ee1a4d93fbc41e1db673bae23746d75ecc8ab598dea134f764805090c7d',
     s6: '8b420a7a8f8f89133acb66ff6d8c379e830c7961ed680d797af44710f40b3c98',
     s7: 'd666fc1f9e450cd0caae4dd7729153ef30eee43ea876d78d7804ff93d4548c00',
-    s8: 'c05088d5aced78060a740e49006cb407172b6c5607eefe509147a760ef4f6045',
+    s8: 'fd1edf5ddbe64add13aa453ca64bf9cbe785b858012ff1b96e09dae042e90d52',
     free: 'a5ff41c0d918cd2a987f6f698adc380f4b08af22ff38ee2bf652644dc43c3ebb',
   }, 77: {
     s1: '3eeeda8df82391e01bbe56d6cbdca13fad4db9fa30bff6cbf8d91cc316978759',
@@ -191,7 +191,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s5: 'c9a481d078d70976187490123f97d8d19e4199bba14a08ad8dbac938e1109473',
     s6: '760ecf7071d796268c4a3eef98f0c0464218652f60ab30d0cc4472956dd1adea',
     s7: '378f88bb9df5b2616922d01d21b9a45b835ba56e5deff6a15e441b5e01dd3f7c',
-    s8: 'b047374573d678d46275f52f143da25c8271bcd1b6189f87e8993a4bff6bbc8a',
+    s8: '9b5bc4540a817e8c4c24992084fd16fd28e7d997faac284ab8e73336a9befe77',
     free: 'd27c616c75c1ffaffe67e32f06ba8acb56385968fe6a692e979be3165315027b',
   } };
   for (const seed of [42, 77]) for (const id of [...G.SCENARIO_ORDER, 'free']) {
@@ -3093,11 +3093,24 @@ test('既定では会期中の祭都だけ115で熟し、緩和で熟した印�
   assert.equal(G.rushRipe(w, c), true);
 });
 
-test('s8CoastalFreight150 は別の乱数で予告し、手動便と臨時の便で分けて完納する', () => {
-  let w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
-  const standard = startScenario('s8', { seed: 111 });
-  assert.equal(w.rngState, standard.rngState);
-  assert.deepEqual(w.markets, standard.markets);
+test('s8 の古いセーブは試しの名前を外し、未予告の海上輸送の日程を作り直す', () => {
+  const w = startScenario('s8', { seed: 111 });
+  const saved = JSON.parse(G.serialize(w));
+  assert.deepEqual(saved.coastalFreight, []);
+  delete saved.coastalFreight;
+  const loaded = G.deserialize(JSON.stringify(saved));
+  assert.equal(loaded.rngState, w.rngState);
+  assert.deepEqual(loaded.coastalFreight, w.coastalFreight);
+
+  saved.trials = ['s8CoastalFreight150'];
+  saved.coastalFreight = w.coastalFreight.map((f) => ({ ...f, announce: f.announce + 1 }));
+  const trialSave = G.deserialize(JSON.stringify(saved));
+  assert.equal(trialSave.trials, undefined);
+  assert.deepEqual(trialSave.coastalFreight, w.coastalFreight);
+});
+
+test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、予告後の進行を引き継ぐ', () => {
+  let w = startScenario('s8', { seed: 111 });
   assert.deepEqual(JSON.parse(G.serialize(w)).coastalFreight, []);
   const [f, second] = w.coastalFreight;
   assert.ok(f.announce >= 180 && f.announce <= 192);
@@ -3132,7 +3145,14 @@ test('s8CoastalFreight150 は別の乱数で予告し、手動便と臨時の便
   assert.equal(G.resumeOrder(w, b.id).ok, true);
   assert.ok(b.order.altOn);
   assert.equal(b.travel.freight.qty, 68);
-  w = G.deserialize(G.serialize(w));
+  const saved = JSON.parse(G.serialize(w));
+  assert.deepEqual(saved.coastalFreight, [f]);
+  saved.trials = ['s8CoastalFreight150'];
+  w = G.deserialize(JSON.stringify(saved));
+  assert.equal(w.trials, undefined);
+  assert.deepEqual(w.coastalFreight, [f, second]);
+  assert.deepEqual(G.getMerchant(w, a.id).travel.freight, a.travel.freight);
+  assert.deepEqual(G.getMerchant(w, b.id).travel.freight, b.travel.freight);
   const silver = w.player.silver;
   for (; w.day < f.start;) {
     w.day++;
@@ -3144,7 +3164,7 @@ test('s8CoastalFreight150 は別の乱数で予告し、手動便と臨時の便
 });
 
 test('海上輸送は別の寄港を積み込みにせず、期限を過ぎる荷は依頼主に返す', () => {
-  const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+  const w = startScenario('s8', { seed: 111 });
   const f = w.coastalFreight[0];
   const m = G.addMerchant(w, { name: 'ダウ船', city: f.to, transport: 'dhow' });
   w.day = f.end - 1;
@@ -3170,7 +3190,7 @@ test('海上輸送は別の寄港を積み込みにせず、期限を過ぎる�
 
 test('1隻1便の完納は早着を保存しても700銀を加算する', () => {
   for (const early of [false, true]) {
-    let w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+    let w = startScenario('s8', { seed: 111 });
     let [f] = w.coastalFreight;
     w.day = f.announce;
     w.player.silver = 10000;
@@ -3202,7 +3222,7 @@ test('1隻1便の完納は早着を保存しても700銀を加算する', () => 
 
 test('海上輸送の期限は未指定と積載不足を知らせる', () => {
   for (const assigned of [false, true]) {
-    const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+    const w = startScenario('s8', { seed: 111 });
     const [f] = w.coastalFreight;
     const m = G.addMerchant(w, { name: 'ダウ船', city: f.from, transport: 'dhow' });
     w.day = f.loadFrom;
@@ -3220,7 +3240,7 @@ test('海上輸送の期限は未指定と積載不足を知らせる', () => {
 });
 
 test('早着の荷は受け渡し開始まで預け、同じ船の2便目も数える', () => {
-  const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+  const w = startScenario('s8', { seed: 111 });
   const f = w.coastalFreight[0];
   const m = G.addMerchant(w, { name: '大型帆船', city: f.from, transport: 'carrack' });
   m.talent = 'sailor';

@@ -1,5 +1,4 @@
 import { GOODS } from '../data/goods.js';
-import { hasTrial } from '../data/trials.js';
 import { cargoCap, cargoUsed, findPath, isShip, remainingTravelDays, tripDays } from './caravan.js';
 import { emit } from './events.js';
 import { hashSeed, randInt } from './rng.js';
@@ -13,7 +12,7 @@ const SINGLE_TRIP_BONUS = 700;
 const MAX_SHIPS = 2;
 
 export function planCoastalFreight(world, saved = []) {
-  if (!hasTrial(world, 's8CoastalFreight150')) return;
+  if (world.scenarioId !== 's8') return;
   const rng = { rngState: hashSeed(`coastal-freight:${world.seed}`) };
   world.coastalFreight = [
     { id: 1, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 180, 192) },
@@ -150,17 +149,16 @@ function deliver(world, f, qty, singleTrip) {
 }
 
 export function updateCoastalFreight(world) {
-  const trial = hasTrial(world, 's8CoastalFreight150');
   for (const f of world.coastalFreight || []) {
     if (world.day === f.announce) {
       emit(world, { type: 'coastalFreight', city: f.from, freight: f.id, big: true, text: `【予告】${coastalFreightText(world, f)}` });
     }
-    if (trial && world.day === f.loadFrom) {
+    if (world.day === f.loadFrom) {
       const assigned = world.player.merchants.some((m) => f.ships.includes(m.id) && isShip(m.transport));
       emit(world, { type: 'coastalFreightLoadDay', city: f.from, freight: f.id, big: true,
         unassigned: !assigned, text: `海上輸送 #${f.id} の積み込みを開始。締切は${f.end - 1}日目${assigned ? '' : `。まだ船を指定していない（${coastalShipsAtPortText(world, f)}）`}` });
     }
-    if (trial && world.day >= f.loadFrom && world.day < f.end && f.reserved > 0) {
+    if (world.day >= f.loadFrom && world.day < f.end && f.reserved > 0) {
       for (const m of world.player.merchants) {
         if (!f.ships.includes(m.id) || !isShip(m.transport) || lastSailDay(world, f, m) !== world.day) continue;
         emit(world, { type: 'coastalFreightLastSail', city: f.from, merchant: m.id,

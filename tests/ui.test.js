@@ -585,7 +585,7 @@ test('会期中の祭都に熟す目安115が出て、定期便の編集に開�
 });
 
 test('海上輸送の画面で船を指定すると、到着見込みと指定が保存される', async (t) => {
-  const f = browser(t, '#play=s8&seed=111&trial=s8CoastalFreight150');
+  const f = browser(t, '#play=s8&seed=111');
   await import('../src/ui/app.js?q12-freight');
   const app = window.__toshoki;
   const w = app.world;
@@ -729,7 +729,7 @@ test('雇用ボタンの町と候補画面と雇った商人の町が一致す�
 });
 
 test('海上輸送の予告から船を選び、積み込み初日と最終出航日で止まる', async (t) => {
-  const f = browser(t, '#play=s8&seed=115&trial=s8CoastalFreight150');
+  const f = browser(t, '#play=s8&seed=115');
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   await import('../src/ui/app.js?screen12-freight');

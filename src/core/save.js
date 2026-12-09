@@ -164,7 +164,8 @@ export function deserialize(json) {
       return x;
     });
   }
-  planCoastalFreight(data, data.coastalFreight ?? []);
+  const announcedFreight = data.coastalFreight?.filter((f) => f.announce <= data.day);
+  planCoastalFreight(data, announcedFreight);
   if (data.gangs && !data.scenario.gangs) {
     // 強盗団を外したシナリオの古いセーブ（34回目の相談で s4 から外した）: 予定と定期便の待つ設定を消す。足止め中の便は、その日まで待って終わる
     delete data.gangs;

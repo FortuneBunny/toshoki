@@ -15,12 +15,12 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-test('CLIで試しの海上輸送に船を指定し、期限と2便目の着く日を確認できる', async (t) => {
+test('CLIで s8 の海上輸送に船を指定し、期限と2便目の着く日を確認できる', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const save = join(dir, 'run.json');
   const cli = async (...args) => (await run(process.execPath, ['cli/toshoki.js', ...args, '--save', save])).stdout;
-  await cli('new', 's8', '--trial', 's8CoastalFreight150', '--seed', '111');
+  await cli('new', 's8', '--seed', '111');
   const w = G.deserialize(await readFile(save, 'utf8'));
   G.chooseFamily(w, G.familyList(w)[0].id);
   const site = G.foundSites(w, 1)[0];
@@ -727,7 +727,10 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(await cli('help', 'rules'), /初回は90〜120日目/);
   assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
   await assert.rejects(cli('new', 's6', '--trial', 's6MarketCap'), { stdout: /試しの決まりは s6Winter173/ });
-  assert.match(await cli('help'), /--trial 名前.*s6Winter173/);
+  const help = await cli('help');
+  assert.match(help, /--trial 名前.*s6Winter173/);
+  assert.match(help, /freight \[list\].*s8 の海上輸送/);
+  assert.doesNotMatch(help, /s8CoastalFreight150/);
   assert.match(await cli('new', 's6', '--trial', 's6Winter173'), /【試しの決まり】s6Winter173/);
   assert.deepEqual(G.deserialize(await readFile(target, 'utf8')).trials, ['s6Winter173']);
   await cli('new', 's6');
