@@ -52,7 +52,7 @@ function compactEvents(events) {
     out.push(`💰 定期便: 売却${autos.length}回、損益合計 ${sum >= 0 ? '+' : ''}${Math.round(sum)} 銀`);
   }
   const notes = events.filter((e) => e.type === 'orderNote');
-  if (notes.length) out.push(`・ 定期便の見送り ${notes.length}件（最新: ${notes.at(-1).text}）${notes.some(buyCapNote) ? '。買値の上限を上げるなら order edit <停泊地の番号> "..." -m <番号>' : ''}`);
+  if (notes.length) out.push(`・ 定期便の見送り ${notes.length}件（最新: ${notes.at(-1).text}）${buyCapNote(notes.at(-1)) ? '。買値の上限を上げるなら order edit <停泊地の番号> "..." -m <番号>' : ''}`);
   const fire = events.filter((e) => e.type === 'orderFireSkip');
   if (fire.length) out.push(`・ 定期便の火入れの見送り ${fire.length}件（最新: ${fire.at(-1).text}）`);
   return out;
@@ -1096,9 +1096,12 @@ function run(world, cmd, pos, opts) {
         const cost = G.transportCosts(world, pm, pos[0]);
         out.push(G.recentOrderLoadText(world, pm));
         out.push(`維持費の差 ${cost.upkeepDiff > 0 ? '+' : ''}${cost.upkeepDiff}銀/日・購入直後の資産${cost.worthLoss}銀減`);
+        if (pm.travel && pm.order) {
+          out.push(`${pm.name}は定期便で移動中。予約すると、${t.name}を買える町に着いたときに買い替える（差額${cost.price}銀）。予約するには: transport ${pos[0]} confirm -m ${pm.id}`);
+          break;
+        }
       }
       if (pm.travel && pm.order) {
-        if (pos[1] !== 'confirm') { out.push(`${pm.name}は定期便で移動中。予約すると、${t.name}を買える町に着いたときに買い替える（${t.cost}銀）。予約するには: transport ${pos[0]} confirm -m ${pm.id}`); break; }
         pm.pendingTransport = pos[0];
         out.push(`予約した: ${pm.name}は${t.name}を買える町に着いたら買い替える`);
         break;

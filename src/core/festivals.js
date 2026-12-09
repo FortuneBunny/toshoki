@@ -68,6 +68,18 @@ export function festRushSuffix(world, cityId, fest) {
 
 export const festivalCountText = (world, cityId) => countText(world, cityId);
 
+function festivalStartText(world, x, showRipe = true) {
+  const c = nm(world, x.city);
+  const city = world.cities[x.city];
+  const rush = world.scenario.festivals.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
+  const start = `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}`;
+  if (!showRipe || !B.rushIgnite || !city) return start;
+  const ripe = (world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap;
+  return start + (rushRipe(world, city)
+    ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
+    : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${ripe}）。食べ物と甘味を届けて熟させよ`);
+}
+
 // 予告・始まり・終わりの知らせ（毎日）
 export function updateFestivals(world) {
   const sc = world.scenario.festivals;
@@ -100,10 +112,19 @@ export function updateFestivals(world) {
       const detail = world.scenarioId === 's5' ? `。会期中に${c}へ寄った火入れの便：${visits || 'なし。火入れの分は確認できない'}` : '';
       emit(world, { type: 'grandFestMissed', city: x.city, text: `${c}の大祭で、ラッシュが起きなかった。${missReason(world, city, x)}${detail}` });
     }
-    const rush = sc.city === 'topPost' ? '' : `。今ラッシュが始まれば、${world.scenario.goals?.some((g) => g.type === 'rushes' && g.festivalWeight) ? '目標に多く数える' : '目標に数える'}`;
-    if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}${B.rushIgnite && city ? (rushRipe(world, city) ? `。${c}は🔥熟している。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ` : `。${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${(world.scenario.rushLine ?? B.rushLine) - B.rushRipeGap}）。食べ物と甘味を届けて熟させよ`) : ''}` });
+    if (world.day === x.start) emit(world, { type: 'grandFestStart', city: x.city, text: festivalStartText(world, x) });
     if (world.day === x.end) emit(world, { type: 'grandFestEnd', city: x.city, text: `${c}の大祭が終わった` });
   }
+}
+
+// 初日の熟しは開幕の行にまとめ、日送りの停止には rushRipe を残す。
+export function mergeFestivalRipeNotice(world, city, text) {
+  const festival = world.festivals?.find((f) => f.city === city.id && f.start === world.day);
+  if (!festival) return false;
+  const start = world.events.find((e) => e.type === 'grandFestStart' && e.city === city.id && e.day === world.day);
+  if (!start) return false;
+  start.text = `${festivalStartText(world, festival, false)}。${text}`;
+  return true;
 }
 
 export function festNoticeText(world, x) {

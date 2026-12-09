@@ -388,7 +388,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       // 大祭の始まり・逃した知らせ・救いの日も止める（画面だけのテスト7回目の Opus: ▶▶▶ で大祭を2回素通りし、逃したわけはログに流れた）
       case 'orderFireWarn': case 'gang': case 'gangSoon': case 'portMarket': case 'portMarketSail': case 'grandFest': case 'grandFestStart': case 'grandFestMissed': case 'goalRelax': case 'blight': case 'gangHeld': {
         const title = { orderFireWarn: '🎆 会期の外で火入れの見込み', gang: '🗡 強盗団の予告', portMarket: '⚓ 港の市の予告', portMarketSail: '⚓ 出航の目安', gangSoon: '🗡 強盗団が5日後から', grandFest: '🎆 大祭の予告', grandFestStart: '🎆 大祭が始まった', grandFestMissed: '🎆 大祭を逃した', goalRelax: '🎯 目標が変わった', blight: '🌾 不作の予告', gangHeld: '🗡 強盗団に捕まった' }[e.type];
-        if (e.minor) { fx.toast(e.text.length > 90 ? `${e.text.slice(0, 90)}…` : e.text, { icon: 'ui/festival' }); break; }
+        if (e.minor) { fx.toast(e.type !== 'portMarketSail' && e.text.length > 90 ? `${e.text.slice(0, 90)}…` : e.text, { icon: 'ui/festival' }); break; }
         if (e.type === 'gangHeld') sfx.bad(); else sfx.rare();
         // 「分かった」で、止める前の速さに戻す（5回目の Opus: 押したあと止まったままで、押し直していた）
         if (!app.state.modals) { const was = app.state.speed; setSpeed(0); app.state.modals++; modal(app, title, noticeBody(e), (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, '止めたまま'), h('button', { class: 'btn primary', onclick: () => { close(); if (was) setTimeout(() => { if (!app.state.modals && !app.state.hold) setSpeed(was); }, 0); } }, '分かった')]); }

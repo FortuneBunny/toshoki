@@ -50,6 +50,22 @@ test('s6の市が風の切り替わり後なら出航の目安に知らせ、切
   }
 });
 
+test('s6の白檀港が着くまでに都市に戻る見込みなら出航を知らせる', () => {
+  const w = startScenario('s6', { seed: 77 });
+  const city = w.cities.byakudan;
+  w.day = 173;
+  w.markets = [{ id: 3, city: city.id, good: 'spice', announce: 160, start: 190, end: 196 }];
+  Object.assign(city, { pop: 2950, glucose: 150, steady: false, district: null });
+  G.drainEvents(w);
+  const adv = G.advance(w, 2);
+  const notes = adv.events.filter((e) => e.type === 'portMarketSail');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].day, 174);
+  assert.match(notes[0].text, /出航の目安.*着くまでに都市に戻る見込み/);
+  assert.equal(adv.day, 175);
+  assert.equal(G.portWants(w, city, 'spice'), false);
+});
+
 test('s7の早耳で予約した市の品も、臨時の便が始まるまでは売れる', () => {
   const w = startScenario('s7', { seed: 77, heirloom: 'hayamimi' });
   const m = w.player.merchants[0];
@@ -259,7 +275,7 @@ test('s6の第1市は予告と売りで枠を共有し、第1市の途中で都�
   updateMarkets(w);
   assert.match(G.drainEvents(w).find((e) => e.type === 'portMarket').card.what, /上限15袋・残り15袋/);
   assert.match(G.marketCapacityText(w, x), /町15／都市60・売った数0袋/);
-  assert.equal(G.marketCapacityText(w, w.markets[1]), '港が都市になってから');
+  assert.equal(G.marketCapacityText(w, w.markets[1]), '都市に戻れば上限120袋');
   c.produces.spice = 1; // 町で作っていても、市の枠は町の15袋。
   w.day = x.start;
   updateMarkets(w);
@@ -3109,9 +3125,9 @@ test('船の購入前に定期便の直近3便の積載と、実際の資産減�
 test('s5の見送りは既存便へ到着前に知らせ、会期中の補給品と数も知らせる', () => {
   const w = startScenario('s5', { seed: 99 });
   const fest = w.festivals[4];
-  w.day = fest.start - 20;
+  w.day = fest.start - 15;
   const { c, m, need, stops } = festivalFireOrder(w);
-  m.city = 'post1';
+  m.city = stops[1].city = 'ine';
   assert.ok(G.setOrder(w, m.id, { stops }).ok);
   const arrival = G.drainEvents(w).find((e) => e.type === 'orderFireWarn');
   assert.match(arrival.text, new RegExp(`日目に会期の外で火が入る見込み。大祭は${fest.start}日目から`));
@@ -3126,6 +3142,42 @@ test('s5の見送りは既存便へ到着前に知らせ、会期中の補給品
   assert.ok(G.setOrder(w, m.id, { stops }).ok);
   const shortage = G.drainEvents(w).find((e) => e.type === 'orderFireShortage');
   assert.match(shortage.text, /蜂蜜あと2個.*粗糖.*各1個/);
+});
+
+test('s5の火入れの警告は次の寄港が会期に間に合うときだけ見送りを案内する', () => {
+  for (const [early, fits] of [[2, false], [9, true]]) {
+    const w = startScenario('s5', { seed: 99 });
+    const fest = w.festivals[4];
+    const { c, m, stops } = festivalFireOrder(w);
+    Object.assign(c, { glucose: 120, glucoseTarget: 0 });
+    m.city = stops[1].city = 'ine';
+    const days = G.findPath(w, m.city, c.id, m.transport).days;
+    w.day = fest.start - early - days;
+    assert.ok(G.setOrder(w, m.id, { stops }).ok);
+    const warn = G.drainEvents(w).find((e) => e.type === 'orderFireWarn');
+    assert.ok(warn);
+    if (fits) assert.match(warn.text, /fire:品@pass/);
+    else {
+      const next = fest.start - early + days + G.findPath(w, c.id, 'ine', m.transport).days;
+      assert.match(warn.text, new RegExp(`見送ると次の寄港は${next}日目.*今回の大祭に間に合わない.*order pause.*--hold.*--fire`));
+      assert.doesNotMatch(warn.text, /@pass/);
+    }
+  }
+});
+
+test('s5の大祭初日に熟した町の案内は更新後の糖度に合う', () => {
+  const w = startScenario('s5', { seed: 111 });
+  const fest = w.festivals[0], city = w.cities.saito;
+  w.day = fest.start - 1;
+  Object.assign(city, { glucose: 119.99, sweetHist: [1, 1, 1], sweetLevel: 1, ripeNoted: false });
+  for (const g of w.scenario.goods) city.stock[g] = 500;
+  const { day, events } = G.advance(w, 5);
+  assert.equal(day, fest.start);
+  assert.ok(events.some((e) => e.type === 'rushRipe' && e.city === city.id && e.quiet));
+  const notices = w.log.filter((e) => e.day === day && ['grandFestStart', 'rushRipe'].includes(e.type));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /大祭が始まった.*祭都が熟した/);
+  assert.doesNotMatch(notices[0].text, /まだ熟していない/);
 });
 
 test('s5の定期便は大祭を待つ間に白糖を1個残し、粗糖と一緒に売って火を入れる', () => {

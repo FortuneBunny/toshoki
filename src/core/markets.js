@@ -142,7 +142,7 @@ const marketLeft = (world, x) => marketTerms(world, world.cities[x.city], x.good
 
 export function marketCapacityText(world, x) {
   const { open, limit, left, firstCityLimit } = marketTerms(world, world.cities[x.city], x.good, null, x);
-  if (!open) return '港が都市になってから';
+  if (!open) return limit == null ? '港が都市になってから' : `都市に戻れば上限${limit}袋`;
   if (limit == null) return '上限なし';
   const town = world.scenario.portMarket.trial;
   const sold = Math.floor(x.sold || 0);
@@ -159,15 +159,17 @@ export function portMarketCapacityText(world, city, good) {
 export function portQuoteLines(world, m, city, good, qty) {
   if (!limited(world, city, good)) return [];
   const sc = world.scenario.portMarket;
-  const { x, eligible, carried, here, normal, normalRoom, marketOnly, firstCityLimit } = marketTerms(world, city, good, m);
+  const { x, eligible, carried, here, normal, normalRoom, marketOnly, firstCityLimit, room, left } = marketTerms(world, city, good, m);
   const inMarket = eligible && (marketOnly || carried > 0);
+  const usesNormal = (!marketOnly || firstCityLimit) && here > 0 && normal && qty > Math.min(left, carried);
   const current = inMarket
-    ? `市の枠 ${marketCapacityText(world, x)}${(!marketOnly || firstCityLimit) && here > 0 && normal ? `・倉庫から積んだ分はふつうの枠${normalRoom}袋` : ''}`
+    ? `市の枠 ${marketCapacityText(world, x)}${usesNormal ? `・倉庫から積んだ分はふつうの枠${normalRoom}袋` : ''}`
     : `ふつうの枠 ${normalRoom}袋`;
   const lines = [`今の売りに使う枠　${current}`];
-  if (marketOnly) lines.push(`${firstCityLimit && here > 0 && normal ? '港の外から運んだ分を' : 'この船が'}ふつうの枠で売れるのは、市が閉じる${x.end}日目から${normal ? '' : '（港が都市になっていれば）'}`);
+  const afterMarket = marketOnly && qty > room;
+  if (afterMarket) lines.push(`${firstCityLimit && here > 0 && normal ? '港の外から運んだ分を' : 'この船が'}ふつうの枠で売れるのは、市が閉じる${x.end}日目から${normal ? '' : '（港が都市になっていれば）'}`);
   const target = Math.min(sc.max, qty);
-  if (normal && target > 0 && (target > normalRoom || marketOnly)) {
+  if (normal && target > 0 && (afterMarket || (!marketOnly && target > normalRoom))) {
     const days = Math.max(0, Math.ceil((target - (world.portRoom ?? sc.max)) / sc.rate));
     const date = Math.max(world.day + days, marketOnly ? x.end : world.day);
     if (Number.isFinite(date)) lines.push(`ふつうの枠で${target}袋売れる見込みは${date}日目（ほかの売りがない場合）`);
@@ -344,17 +346,26 @@ function endText(world, sc) {
 
 // 出航の目安の日: 今日仕入れ先を出ると、ダウ船で市の間に着く最初の日に知らせる（画面だけのテスト4回目の Sol: 市の始まりで止まっても、出航には遅い）
 function sailNote(world, x, sc) {
-  if (!sc.from || x.sailNoted || world.day <= x.announce || world.day >= x.end || !marketOpenFor(world, x)) return;
+  if (!sc.from || x.sailNoted || world.day <= x.announce || world.day >= x.end) return;
+  const open = marketOpenFor(world, x);
+  if (!open && x.sailForecastNoted) return;
   const at = sailArrival(world, sc, dhow);
   if (at < x.start || at >= x.end) return;
-  x.sailNoted = true;
+  if (open) x.sailNoted = true;
+  else {
+    const target = B.tierPops[3];
+    const plan = growthPlan(world, world.cities[sc.city], target);
+    if (!plan || plan.cap < target || !(world.day + plan.daysNow <= at)) return;
+    // 都市に戻る見込みは案内だけに使い、売れる市で止まる条件は保つ。
+    x.sailForecastNoted = true;
+  }
   const sailorAt = sailArrival(world, sc, { ...dhow, talent: 'sailor' });
   const left = x.end - 1 - at;
   const nextWind = nextSeasonDay(world);
   const window = x.end - 1 >= nextWind ? `。${nextWind}日目に風向きが変わるので、出航日が変わるときは日数を確かめよう`
     : left > 0 ? `。あと${left}日のうちに出せば間に合う` : '';
   const nm = (id) => world.cities[id]?.name || id;
-  emit(world, { type: 'portMarketSail', big: true, city: sc.from, market: x.id, text: `⚓ 出航の目安: 今日${nm(sc.from)}を出たダウ船は、${at}日目ごろ${nm(sc.city)}に着く（市は${x.start}〜${x.end - 1}日目）。【船乗り】なら${sailorAt}日目ごろ${window}` });
+  emit(world, { type: 'portMarketSail', big: true, city: sc.from, market: x.id, ...(!open && { minor: true }), text: `⚓ 出航の目安: 今日${nm(sc.from)}を出たダウ船は、${at}日目ごろ${nm(sc.city)}に着く（市は${x.start}〜${x.end - 1}日目）。${open ? '' : `${nm(sc.city)}は今の成長が続けば着くまでに都市に戻る見込み。`}【船乗り】なら${sailorAt}日目ごろ${window}` });
 }
 
 // 町の「これから」に出す行

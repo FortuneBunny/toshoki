@@ -15,6 +15,23 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+test('CLIの定期便の見送りは最新の理由に合う案内だけを付ける', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const save = join(dir, 'run.json');
+  const w = G.createWorld('s5', { v3: true });
+  const cap = { type: 'orderNote', text: 'ハサン（定期便）: 米の買値 8.0 が上限 7.7 を超えた' };
+  const festival = { type: 'orderNote', text: 'ハサン（定期便）: 祭都で大祭を待つ（火入れの分を残している）' };
+  for (const [notes, guide] of [[[cap, festival], false], [[festival, cap], true]]) {
+    w.events = notes;
+    await writeFile(save, G.serialize(w));
+    const { stdout } = await run(process.execPath, ['cli/toshoki.js', 'wait', '1', '--save', save]);
+    const line = stdout.split('\n').find((s) => s.includes('定期便の見送り 2件'));
+    assert.ok(line?.includes(notes.at(-1).text));
+    assert.equal(line.includes('買値の上限を上げるなら'), guide);
+  }
+});
+
 test('CLIで祭都の停泊地の fire:品@pass を設定と編集で切り替える', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -57,6 +74,37 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     w.player.silver = 50000;
     return w;
   };
+
+  await t.test('seed 111のs8で運河に切られた初期街道を同じ番号・道枠で復旧する', async () => {
+    const w = G.createWorld('s8', { seed: 111 });
+    G.chooseFamily(w, 'budou');
+    w.player.silver = 50000;
+    assert.ok(G.foundPost(w, 44, 18).ok);
+    w.day = 268;
+    assert.ok(G.upgradeRoad(w, 1).ok);
+    assert.ok(G.foundPost(w, 35, 73).ok);
+    await put(w);
+    await cli('path', 'post2', 'post1', 'canal', 'confirm');
+    const cut = await load();
+    assert.ok(G.landPathCut(cut, cut.edges.find((e) => e.id === 1)));
+    const plan = G.planPath(cut, 'kohaku', 'seikai', 'road');
+    cut.scenario = { ...cut.scenario, maxPaths: G.pathsBuilt(cut) };
+    assert.equal(G.pathCheck(cut, 'road', 'kohaku', 'seikai'), null);
+    await cli('path', 'kohaku', 'seikai', 'road', 'confirm');
+    const repaired = await load();
+    assert.equal(G.pathsBuilt(repaired), G.pathsBuilt(cut));
+    assert.equal(repaired.player.silver, cut.player.silver - plan.cost);
+    assert.deepEqual(repaired.grid.edgeTiles[1], plan.tiles);
+    assert.ok(G.findPath(repaired, 'kohaku', 'seikai', 'cart'));
+    assert.equal((await cli('map')).match(/琥珀京 ⇔ 西海港/g)?.length, 1);
+    const legacy = JSON.parse(G.serialize(repaired));
+    const road = legacy.edges.find((e) => e.id === 1);
+    legacy.edges.push({ ...road, id: Math.max(...legacy.edges.map((e) => e.id)) + 1, built: true });
+    delete road.tiles;
+    const migrated = G.deserialize(JSON.stringify(legacy));
+    assert.deepEqual(migrated.edges, repaired.edges);
+    assert.deepEqual(migrated.grid.path, repaired.grid.path);
+  });
 
   await t.test('seed 99の開市前は荷がなくても市の日付を出し、売れない理由は通常枠に従う', async (t) => {
     const w = setup('s6', { seed: 99 });
@@ -167,6 +215,17 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     await put(w);
     assert.match(await cli('quote', 'sell', 'spice', 'all'), /売 香辛料\(spice\) ×10 /);
     assert.match(await cli('status'), /香辛料を .*上限120袋・残り10袋/);
+    second.sold = 0;
+    await put(w);
+    assert.doesNotMatch(await cli('quote', 'sell', 'spice', '5'), /ふつうの枠/);
+    w.cities.byakudan.pop = 2000;
+    w.day = second.announce;
+    updateMarkets(w);
+    assert.match(G.drainEvents(w).find((e) => e.type === 'portMarket' && e.market === 2)?.text, /都市に戻れば上限120袋/);
+    await put(w);
+    assert.match(await cli('market'), /都市に戻れば上限120袋/);
+    w.cities.byakudan.pop = 4000;
+    second.sold = 110;
     w.day = second.start - 2;
     w.portRoom = 3.5;
     m.cost.spice = 1000;
@@ -270,7 +329,7 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.match(await cli('ships'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('order', 'list'), /直近の便.*荷90個・積載90\/90/);
     assert.match(await cli('transport', 'carrack', ...mid), /直近の便.*荷90個・積載90\/90/);
-    assert.match(await cli('transport', 'carrack', ...mid), /積載実績（直近1便、出発時）.*積載90\/90[\s\S]*維持費の差 \+3銀\/日・購入直後の資産1100銀減/);
+    assert.match(await cli('transport', 'carrack', ...mid), /積載実績（直近1便、出発時）.*積載90\/90[\s\S]*維持費の差 \+3銀\/日・購入直後の資産1100銀減[\s\S]*買い替える（差額1750銀）/);
     const enRoute = await load();
     for (const hold of [true, false]) {
       await put(enRoute);
@@ -295,13 +354,15 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.ok(G.expandMarket(w, c.id).ok);
     assert.ok(G.buyTech(w, 'sugarcraft').ok);
     assert.ok(G.build(w, c.id, 'confectionery').ok);
+    assert.ok(G.build(w, c.id, 'mill').ok);
     w.player.warehouses[c.id].stock.whitesugar = 1;
     c.stock.honey = 2;
     await put(w);
     const info = await cli('workshops');
-    assert.match(info, /砂糖細工.*倉庫の不足 白糖1個.*蜂蜜1個（買える町 風見の辻.*1回あたりの見込み [+-]\d/);
-    assert.match(info, /香辛糖.*1回あたりの見込み/);
-    assert.match(info, /茶菓子.*1回あたりの見込み/);
+    assert.match(info, /砂糖細工.*倉庫の不足 白糖1個（同じ町の製糖所.*蜂蜜1個（買える町 風見の辻.*1回あたりの見込み [+-]\d/);
+    assert.match(info, /香辛糖.*需要がまだない（香辛糖の秘伝の後）/);
+    assert.match(info, /茶菓子.*需要がまだない（茶の湯の作法の後）/);
+    assert.doesNotMatch(info, /需要がまだない.*銀/);
 
     const opened = await cli('wait', '2');
     assert.match(opened, /隊商市が立った/);

@@ -26,9 +26,13 @@ function builtLandPath(world, from, to, kind) {
     ((e.a === from && (!to || e.b === to)) || (e.b === from && (!to || e.a === to))));
 }
 
+const sameEndpoints = (e, from, to) => (e.a === from && e.b === to) || (e.b === from && e.a === to);
+const existingRoad = (world, from, to) => builtLandPath(world, from, to, 'road') || world.edges.find((e) =>
+  e.kind === 'road' && sameEndpoints(e, from, to) && (e.tiles || landPathCut(world, e)));
+
 // 町を指定した街道コマンドでは、すでにある小道の格上げを優先する。
 export function roadUpgradeBetween(world, from, to) {
-  if (builtLandPath(world, from, to, 'road')) return null;
+  if (existingRoad(world, from, to)) return null;
   const built = builtLandPath(world, from, to, 'trail');
   if (built && !landPathCut(world, built)) return built;
   return world.edges.find((e) => e.kind === 'trail' && !landPathCut(world, e) &&
@@ -40,7 +44,7 @@ export function pathCheck(world, kind, from, to) {
   if (!PATH_KINDS[kind]) return '道の種類は trail（小道）・road（街道）・canal（運河）';
   if (kind === 'canal' && !world.allowedTransports.some((t) => ['dhow', 'carrack'].includes(t))) return 'このシナリオでは運河は掘れない（船がない）';
   if (kind === 'road' && !world.allowedTransports.includes('cart')) return 'このシナリオでは街道を敷けない（荷車がない。小道で足りる）';
-  const road = kind !== 'canal' && from && to && builtLandPath(world, from, to, 'road');
+  const road = from && to && (kind === 'road' ? existingRoad(world, from, to) : kind === 'trail' && builtLandPath(world, from, to, 'road'));
   if (road && !landPathCut(world, road)) return 'すでに街道がある';
   if (road && kind === 'road') return null;
   const allowed = pathsAllowed(world);
@@ -123,8 +127,7 @@ export function buildPath(world, from, to, kind) {
   const fail = (error) => ({ ok: false, error });
   const why = pathCheck(world, kind, from, to);
   if (why) return fail(why);
-  const road = kind === 'road' ? builtLandPath(world, from, to, 'road') : null;
-  const existing = kind === 'road' ? road || builtLandPath(world, from, to, 'trail') : null;
+  const existing = kind === 'road' ? existingRoad(world, from, to) || builtLandPath(world, from, to, 'trail') : null;
   const plan = planPath(world, from, to, kind);
   if (!plan) return fail('その2つの町は結べない（山や海を越えられない）');
   if (!plan.newTiles && !existing) return fail('すでにその格以上の道でつながっている（ほかの町を通る道でも。route で日数を確かめられる）');
@@ -159,4 +162,29 @@ export function buildPath(world, from, to, kind) {
   if (kind === 'canal') for (const c of [a, b]) if (!c.tags.includes('port')) c.tags.push('port');
   emit(world, { type: 'path', big: true, text: `${a.name}〜${b.name}に${PATH_KINDS[kind].name}を敷いた！（${plan.newTiles}マス、${plan.cost}銀）` });
   return { ok: true, cost: plan.cost, tiles: plan.newTiles };
+}
+
+// 旧版で運河の後に追加された街道を、切れた初期街道へ戻す。
+export function restoreInitialRoads(world) {
+  const { grid } = world;
+  const canals = world.edges.filter((e) => e.built && e.kind === 'sea');
+  if (!canals.length) return;
+  const duplicates = new Set();
+  for (const road of world.edges) {
+    if (road.built || road.tiles || road.kind !== 'road' || !landPathCut(world, road)) continue;
+    const route = new Set(grid.edgeTiles[road.id].map(([x, y]) => gridKey(x, y)));
+    const cut = canals.find((e) => grid.edgeTiles[e.id].some(([x, y]) => {
+      const i = gridKey(x, y);
+      return route.has(i) && !grid.cityAt.has(i) && grid.terrain[i] === T.WATER;
+    }));
+    if (!cut) continue;
+    for (const e of world.edges) {
+      if (e.id <= cut.id || !e.built || e.kind !== 'road' || !e.tiles?.length || !sameEndpoints(e, road.a, road.b)) continue;
+      road.tiles = road.a === e.a ? e.tiles : [...e.tiles].reverse();
+      grid.edgeTiles[road.id] = road.tiles;
+      delete grid.edgeTiles[e.id];
+      duplicates.add(e.id);
+    }
+  }
+  if (duplicates.size) world.edges = world.edges.filter((e) => !duplicates.has(e.id));
 }

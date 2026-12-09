@@ -155,9 +155,13 @@ export function warnFirePass(world, m) {
   t.firePassWarned = true;
   const cli = o.altOn ? 'order alt で臨時の便を組み直し' : `order edit ${o.next + 1} で祭都の停泊地を書き直し`;
   const tab = o.altOn ? 'の「臨時の便」' : '';
-  const how = days > FIRE_PASS_DAYS
-    ? `「大祭前は見送る」（CLI: fire:品@pass）は開幕${FIRE_PASS_DAYS}日前から。今回止めるには「定期便」${tab}で火入れを外す（CLI: ${cli}、fire:品 を sell:品 に変える）。`
-    : `画面では「定期便」${tab}で祭都の「大祭前は見送る」を選ぶ。CLIでは ${cli}、fire:品 を fire:品@pass に変える（-m ${m.id}）。`;
+  const next = day + cycleDays(world, m, o.stops, o.next, true);
+  const hold = `停泊地で荷を積んだまま止めて出発日をずらす（CLI: order pause ${city.id} --hold -m ${m.id}）か、会期中に手で「🔥火を入れて売る」（CLI: trade sell 品 数 --fire）。`;
+  const how = next >= fest.end
+    ? `${Number.isFinite(next) ? `見送ると次の寄港は${next}日目ごろで、今回の大祭に間に合わない` : '見送ると会期中の寄港は見込めない'}。${hold}`
+    : days > FIRE_PASS_DAYS || next < fest.start
+      ? `${days > FIRE_PASS_DAYS ? `大祭前の見送りが効くのは開幕${FIRE_PASS_DAYS}日前から。` : `次の寄港も${next}日目ごろで、開幕より早い。`}${hold}`
+      : `見送ると次の寄港は${next}日目ごろで、会期中に間に合う見込み。画面では「定期便」${tab}で祭都の「大祭前は見送る」を選ぶ。CLIでは ${cli}、fire:品 を fire:品@pass に変える（-m ${m.id}）。`;
   emit(world, { type: 'orderFireWarn', merchant: m.id, city: city.id, big: true, text: `${m.name}の便は${day}日目に会期の外で火が入る見込み。大祭は${fest.start}日目から。${how}` });
 }
 

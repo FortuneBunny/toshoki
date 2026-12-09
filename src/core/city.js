@@ -10,7 +10,7 @@ import { dwellingDemand, updateDwellingSat, dwellingStatus, assignDwelling } fro
 import { gainRep } from './trade.js';
 import { shiftNotes } from './shifts.js';
 import { blightActive, blightNotes, knownBlights } from './blights.js';
-import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix } from './festivals.js';
+import { festivalNotes, festivalOn, festivalOnDay, festRushSuffix, mergeFestivalRipeNotice } from './festivals.js';
 import { gangNotes } from './gangs.js';
 import { marketNotes, firstMarketUpgradeText } from './markets.js';
 
@@ -277,7 +277,11 @@ function rushCycle(world, city) {
   // 熟したら一度だけ知らせる（自分の交易所と目標の町）
   if (B.rushIgnite) {
     const ripe = rushRipe(world, city);
-    if (ripe && !city.ripeNoted && isMine(world, city)) emit(world, { type: 'rushRipe', city: city.id, mine: true, text: `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world)}` });
+    if (ripe && !city.ripeNoted && isMine(world, city)) {
+      const text = `🔥${city.name}が熟した（糖度${Math.round(city.glucose)}）。取引の画面の「🔥火を入れて売る」で甘味をまとめて売ると、翌日シュガーラッシュが始まる。ふつうに売っても起きない。${igniteNeedText(world, city)}${firestarterNotice(world)}`;
+      const merged = mergeFestivalRipeNotice(world, city, text);
+      emit(world, { type: 'rushRipe', city: city.id, mine: true, text, ...(merged && { quiet: true }) });
+    }
     city.ripeNoted = ripe;
   }
   const crossed = city.glucose >= rushLineOf(world) && (city.sweetLevel || 0) >= B.rushSweetLine;

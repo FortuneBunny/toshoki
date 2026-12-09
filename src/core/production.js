@@ -4,7 +4,7 @@ import { GOODS } from '../data/goods.js';
 import { quote, cityWants } from './market.js';
 import { cityTier, sourceText } from './city.js';
 import { emit } from './events.js';
-import { recipeUsable, neededTech } from './techs.js';
+import { goodLocked, recipeUsable, neededTech } from './techs.js';
 import { BALANCE as B } from '../data/balance.js';
 
 function recipesFor(world, type) {
@@ -49,18 +49,23 @@ export function workshopRecipeText(world, b, r) {
     if (lack <= 0) return [];
     const shops = Object.values(world.cities).filter((c) =>
       (c.id === city.id ? c.stock : world.player.knowledge[c.id]?.stock)?.[g] >= lack).slice(0, 3);
-    const where = shops.length ? `買える町 ${shops.map((c) => c.name).join('・')}（把握している在庫）`
+    const mill = g === 'whitesugar' && world.player.buildings.find((x) => x.city === b.city && x.type === 'mill' && x.id !== b.id);
+    const where = mill ? `同じ町の製糖所 #${mill.id}（できた白糖は倉庫に入る）`
+      : shops.length ? `買える町 ${shops.map((c) => c.name).join('・')}（把握している在庫）`
       : sourceText(world, g) || '仕入れ先の情報なし';
     return [`${GOODS[g].name}${lack}個（${where}）`];
   });
   const output = Object.entries(r.out);
+  const materials = `${r.name} ${recipeLine(r)}。倉庫の不足 ${missing.join('・') || 'なし'}`;
+  const locked = output.filter(([g]) => goodLocked(world, g));
+  if (locked.length) return `${materials}。${locked.map(([g]) => `${GOODS[g].name}は需要がまだない（${neededTech(world, 'goods', g)}の後）`).join('、')}`;
   const revenue = output.reduce((sum, [g, n]) => sum + (cityWants(city, g) ? quote(world, city, g, -n) : 0), 0);
   const inputs = Object.entries(r.in).reduce((sum, [g, n]) => sum + quote(world, city, g, n), 0);
   const profit = revenue - inputs;
   const unsold = output.filter(([g]) => !cityWants(city, g)).map(([g]) => GOODS[g].name);
   const sign = profit >= 0 ? '+' : '';
   const perSugar = r.in.whitesugar ? `／白糖1個あたり ${sign}${(profit / r.in.whitesugar).toFixed(1)}銀` : '';
-  return `${r.name} ${recipeLine(r)}。倉庫の不足 ${missing.join('・') || 'なし'}。1回あたりの見込み ${sign}${profit.toFixed(1)}銀${perSugar}（この町の相場、維持費別${unsold.length ? `、${unsold.join('・')}はこの町で買取なし` : ''}）`;
+  return `${materials}。1回あたりの見込み ${sign}${profit.toFixed(1)}銀${perSugar}（この町の相場、維持費別${unsold.length ? `、${unsold.join('・')}はこの町で買取なし` : ''}）`;
 }
 
 function usableRecipes(world, b) {

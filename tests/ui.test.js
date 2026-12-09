@@ -469,7 +469,7 @@ test('s6の187日の買えない市は早送りの結果に残り、211日の大
   assert.equal(w.day, 211);
   assert.equal(app.state.speed, 0);
   assert.match(f.document.body.textContent, /211日目で止めた.*大口注文の期限切れ.*港の市の予告あり/);
-  assert.match(f.document.querySelector('.goalhint').textContent, /港が都市になってから/);
+  assert.match(f.document.querySelector('.goalhint').textContent, /都市に戻れば上限120袋/);
 });
 
 test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車・便の変更で寄港見込みを知らせる', async (t) => {
@@ -523,6 +523,28 @@ test('s5の予告の窓と町欄で同じ日の糖度を出し、街道・荷車
   assert.equal(m.order.stops[0].city, 'satou');
   assert.equal(G.fireOrderOutlook(w, m), '');
   assert.match(f.document.body.textContent, /寄港見込みが変わった。火入れの便はなし/);
+});
+
+test('s5の画面でも次の寄港が会期を過ぎる便に見送りを勧めない', async (t) => {
+  const f = browser(t, '#play=s5&seed=99');
+  await import('../src/ui/app.js?fire-warning');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const city = w.cities.saito, m = w.player.merchants[0], fest = w.festivals[4];
+  Object.assign(city, { glucose: 120, glucoseTarget: 0, ripeNoted: true });
+  m.city = 'ine';
+  m.cargo = { honey: G.igniteNeed(city, 'honey', m) + 4, rawsugar: 1 };
+  w.day = fest.start - 2 - G.findPath(w, m.city, city.id, m.transport).days;
+  G.drainEvents(w);
+  const sell = ['honey', 'rawsugar'].map((good) => ({ good, fire: true }));
+  const stops = [{ city: city.id, sell }, { city: m.city }];
+  assert.ok(app.run(() => G.setOrder(w, m.id, { stops })).ok);
+  const warning = f.document.body.textContent;
+  assert.match(warning, /次の寄港は\d+日目.*今回の大祭に間に合わない.*--hold.*火を入れて売る/);
+  assert.doesNotMatch(warning, /@pass/);
 });
 
 test('s8 seed 107の早送りは再開したら前の停止日を消し、隊商市の開閉と臨時便の切り替えで止まる', async (t) => {

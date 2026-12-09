@@ -8,6 +8,7 @@ import { SCENARIOS } from '../data/scenarios.js';
 import { SAVE_VERSION, resolveScenario, savedAsV3 } from './world.js';
 import { generateDistrict, districtProduction, updateHousing } from './district.js';
 import { buildGrid, GRID_W, GRID_H } from './grid.js';
+import { restoreInitialRoads } from './paths.js';
 import { linkPostHops } from './posts.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
 import { TALENTS } from '../data/talents.js';
@@ -123,6 +124,7 @@ export function deserialize(json) {
     Number.isInteger(m.x) && m.x >= 0 && m.x < GRID_W && Number.isInteger(m.y) && m.y >= 0 && m.y < GRID_H);
   data.storms = data.storms || [];
   Object.defineProperty(data, 'grid', { value: buildGrid(data), enumerable: false, writable: true });
+  restoreInitialRoads(data);
   Object.defineProperty(data, 'routeCache', { value: new Map(), enumerable: false, writable: true });
   for (const c of Object.values(data.cities)) if (c.grade !== undefined || c.founded) linkPostHops(data, c.id);
   if (data.shifts) {

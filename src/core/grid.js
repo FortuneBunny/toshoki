@@ -141,7 +141,7 @@ export function buildGrid(world) {
       if (e.kind === 'desert' && grid.terrain[k] !== T.WATER) grid.terrain[k] = T.SAND;
       if (grid.terrain[k] === T.MOUNTAIN) grid.terrain[k] = T.HILL;
     }
-    grid.edgeTiles[e.id] = tiles;
+    grid.edgeTiles[e.id] = e.tiles || tiles;
   }
   // 後から敷いた道（セーブに残っている変化）
   for (const m of world.gridMods || []) {
