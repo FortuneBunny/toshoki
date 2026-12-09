@@ -26,6 +26,7 @@ test('CLIで試しの海上輸送に船を指定し、期限と2便目の着く�
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
   const f = w.coastalFreight[0];
+  assert.match(await cli('help'), /1隻1便で150個を完納.*700銀.*3,850銀/);
   w.day = f.announce;
   const m = G.addMerchant(w, { name: 'ダウ船', city: f.from, transport: 'dhow' });
   await writeFile(save, G.serialize(w));
@@ -36,11 +37,13 @@ test('CLIで試しの海上輸送に船を指定し、期限と2便目の着く�
   w.shifts = [];
   w.blights = [];
   w.day = f.loadFrom - 1;
+  for (const args of [[], ['-m', String(m.id)]]) {
+    await writeFile(save, G.serialize(w));
+    const loading = await cli('wait', '2', ...args);
+    assert.match(loading, /積み込みを開始.*まだ船を指定していない（今南の港にいる船: ダウ船）/);
+    assert.ok(loading.includes(`（${f.loadFrom}日目`));
+  }
   f.ships = [m.id];
-  await writeFile(save, G.serialize(w));
-  const loading = await cli('wait', '2');
-  assert.match(loading, /積み込みを開始/);
-  assert.ok(loading.includes(`（${f.loadFrom}日目`));
   w.day = f.end - 2 - G.routeInfo(w, m.id, f.to).days;
   await writeFile(save, G.serialize(w));
   assert.match(await cli('wait', '2', '-m', String(m.id)), /最終出航日/);

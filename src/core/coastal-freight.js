@@ -9,6 +9,7 @@ import { transportDef } from '../data/transports.js';
 const QUANTITY = 150;
 const RATE = 18;
 const BONUS = 450;
+const SINGLE_TRIP_BONUS = 700;
 const MAX_SHIPS = 2;
 
 export function planCoastalFreight(world, saved = []) {
@@ -29,7 +30,12 @@ export function activeCoastalFreight(world) {
 }
 
 export function coastalFreightText(world, f) {
-  return `海上輸送 #${f.id} ${world.cities[f.from].name}→${world.cities[f.to].name} ${GOODS[f.good].name}${QUANTITY}個。積み込みは${f.loadFrom}日目から、受け渡しは${f.start}〜${f.end - 1}日目。1個${RATE}銀、完納で+${BONUS}銀（最大${QUANTITY * RATE + BONUS}銀）。残り${QUANTITY - f.delivered}個（積み込み可能 ${f.reserved}個${f.waiting ? `、受け渡し待ち${f.waiting}個` : ''}）`;
+  return `海上輸送 #${f.id} ${world.cities[f.from].name}→${world.cities[f.to].name} ${GOODS[f.good].name}${QUANTITY}個。積み込みは${f.loadFrom}日目から、受け渡しは${f.start}〜${f.end - 1}日目。1個${RATE}銀、完納で+${BONUS}銀（${QUANTITY * RATE + BONUS}銀）。1隻1便で完納ならさらに+${SINGLE_TRIP_BONUS}銀（${QUANTITY * RATE + BONUS + SINGLE_TRIP_BONUS}銀）。残り${QUANTITY - f.delivered}個（積み込み可能 ${f.reserved}個${f.waiting ? `、受け渡し待ち${f.waiting}個` : ''}）`;
+}
+
+export function coastalShipsAtPortText(world, f) {
+  const ships = world.player.merchants.filter((m) => !m.travel && m.city === f.from && isShip(m.transport));
+  return `今${world.cities[f.from].name}にいる船: ${ships.map((m) => m.name).join('、') || 'なし'}`;
 }
 
 export function assignCoastalFreight(world, id, ships) {
@@ -62,6 +68,19 @@ function arrivalAfter(world, m, from, to, day) {
   if (!Number.isFinite(day)) return Infinity;
   const departure = day === world.day ? world : Object.assign(Object.create(world), { day });
   return day + daysTo(departure, m, from, to);
+}
+
+export function coastalShipSchedule(world, f, m, here, there, aboard = 0) {
+  const atPort = arrivalAfter(world, m, here, f.from, there);
+  const first = aboard ? there : arrivalAfter(world, m, f.from, f.to, Math.max(f.loadFrom, atPort));
+  const back = arrivalAfter(world, m, f.to, f.from, first);
+  const second = arrivalAfter(world, m, f.from, f.to, back);
+  return { atPort, first, back, second };
+}
+
+export function coastalArrivalText(f, day) {
+  if (!Number.isFinite(day)) return '到着見込みなし';
+  return `${day}日目着${day >= f.end ? '（窓の外・期限に間に合わない）' : day < f.start ? `（窓の外・受け渡しは${f.start}日目）` : ''}`;
 }
 
 function lastSailDay(world, f, m) {
@@ -97,26 +116,20 @@ export function coastalShipText(world, f, m) {
   const there = world.day + (t ? remainingTravelDays(m) : 0);
   const out = [`#${m.id} ${m.name}（${t ? `航行中の便：依頼の積荷${aboard}個・空き${currentSpace}個。帰港後の空き約${space}個` : `積載の空き約${space}個`}）`];
   if (!isShip(m.transport)) return `${out[0]}：船への買い替えが必要`;
-  const atPort = arrivalAfter(world, m, here, f.from, there);
-  const first = aboard ? there : arrivalAfter(world, m, f.from, f.to, Math.max(f.loadFrom, atPort));
-  if (!Number.isFinite(first)) return `${out[0]}：港間の着く日は見込めない`;
-  const date = (day) => `${day}日目着${day >= f.end ? '（窓の外・期限に間に合わない）' : day < f.start ? `（窓の外・受け渡しは${f.start}日目）` : ''}`;
+  const { atPort, first, back, second } = coastalShipSchedule(world, f, m, here, there, aboard);
   // 他の船や寄港時の売買を含めず、今の空きでこの船が往復する場合。
   const qty = aboard || Math.min(space, f.reserved);
   const trip = (f.trips?.[m.id] || 0) + (aboard ? 0 : 1);
-  if (atPort > there && !aboard) out.push(`出発港への回送：約${atPort - there}日`);
-  out.push(`${aboard ? '航行中' : '今から手配'}の${trip}便目 約${qty}個・${date(first)}`);
-  const initial = arrivalAfter(world, m, f.from, f.to, f.loadFrom);
-  const back = arrivalAfter(world, m, f.to, f.from, initial);
-  const second = arrivalAfter(world, m, f.from, f.to, back);
+  if (!aboard) out.push(Number.isFinite(atPort) ? `出発港への回送：約${atPort - there}日` : '出発港へ回送できない');
+  out.push(`${aboard ? '航行中' : '今から手配'}の${trip}便目（${trip === 1 ? '初便・' : ''}約${qty}個）：${coastalArrivalText(f, first)}`);
   if (Number.isFinite(second)) {
-    out.push(`積み込み初日に出航：初便 ${date(initial)} → 出発港へ${back}日目に戻る → 2便目 ${date(second)}`);
+    out.push(`出発港へ${back}日目に戻る → ${trip + 1}便目 ${coastalArrivalText(f, second)}`);
   }
   const last = lastSailDay(world, f, m);
   if (last != null) out.push(`最終出航日 ${last}日目${atPort > last && !aboard ? '（出発港への回送が間に合わない）' : ''}`);
   if (m.order) {
     const days = world.day - (m.order.since ?? world.day);
-    const upkeep = B.merchantWage + transportDef(world, m.transport).upkeep + (m.order.guards || 0) * B.guardWage;
+    const upkeep = (B.merchantWage + transportDef(world, m.transport).upkeep) * (world.player.mods?.upkeep ?? 1) + (m.order.guards || 0) * B.guardWage;
     const net = days > 0 ? (m.order.profit || 0) / days - upkeep : null;
     const pause = Math.max(0, f.end - world.day);
     out.push(net == null ? '定期便の純益：集計前' :
@@ -125,14 +138,15 @@ export function coastalShipText(world, f, m) {
   return out.join('／');
 }
 
-function deliver(world, f, qty) {
+function deliver(world, f, qty, singleTrip) {
   if (!qty) return;
   f.delivered += qty;
   const done = f.delivered === QUANTITY;
-  const reward = qty * RATE + (done ? BONUS : 0);
+  const extra = done && singleTrip ? SINGLE_TRIP_BONUS : 0;
+  const reward = qty * RATE + (done ? BONUS : 0) + extra;
   world.player.silver += reward;
   emit(world, { type: 'coastalFreightDelivered', city: f.to, big: true,
-    text: `海上輸送 #${f.id} ${GOODS[f.good].name}${qty}個を受け渡した。報酬+${reward}銀。${done ? '完納' : `残り${QUANTITY - f.delivered}個、期限は${f.end - 1}日目`}` });
+    text: `海上輸送 #${f.id} ${GOODS[f.good].name}${qty}個を受け渡した。報酬+${reward}銀。${done ? `完納${extra ? `（1隻1便の加算+${extra}銀）` : ''}` : `残り${QUANTITY - f.delivered}個、期限は${f.end - 1}日目`}` });
 }
 
 export function updateCoastalFreight(world) {
@@ -142,7 +156,9 @@ export function updateCoastalFreight(world) {
       emit(world, { type: 'coastalFreight', city: f.from, freight: f.id, big: true, text: `【予告】${coastalFreightText(world, f)}` });
     }
     if (trial && world.day === f.loadFrom) {
-      emit(world, { type: 'coastalFreightLoadDay', city: f.from, text: `海上輸送 #${f.id} の積み込みを開始。締切は${f.end - 1}日目` });
+      const assigned = world.player.merchants.some((m) => f.ships.includes(m.id) && isShip(m.transport));
+      emit(world, { type: 'coastalFreightLoadDay', city: f.from, freight: f.id, big: true,
+        unassigned: !assigned, text: `海上輸送 #${f.id} の積み込みを開始。締切は${f.end - 1}日目${assigned ? '' : `。まだ船を指定していない（${coastalShipsAtPortText(world, f)}）`}` });
     }
     if (trial && world.day >= f.loadFrom && world.day < f.end && f.reserved > 0) {
       for (const m of world.player.merchants) {
@@ -152,17 +168,24 @@ export function updateCoastalFreight(world) {
       }
     }
     if (world.day === f.start) {
-      deliver(world, f, f.waiting);
+      // 早着の150個が一便分かは、積み込み時から保存されている便数で判定する。
+      const trips = Object.values(f.trips || {}).reduce((sum, n) => sum + n, 0);
+      deliver(world, f, f.waiting, f.waiting === QUANTITY && trips === 1);
       f.waiting = 0;
     }
     if (world.day !== f.end || f.delivered === QUANTITY) continue;
+    const ships = world.player.merchants.filter((m) => f.ships.includes(m.id) && isShip(m.transport));
+    const stillAtSea = ships.some((m) => m.travel?.freight?.id === f.id);
+    const fullAtPort = ships.some((m) => !m.travel && m.city === f.from && !spaceFor(m, f));
+    const reason = !ships.length ? '指定なし' : stillAtSea ? '間に合わない' :
+      f.delivered > 0 || fullAtPort ? '積載が足りない' : '間に合わない';
     for (const m of world.player.merchants) {
       if (m.travel?.freight?.id === f.id) delete m.travel.freight;
     }
     f.returned = QUANTITY - f.delivered;
     f.reserved = 0;
     emit(world, { type: 'coastalFreightExpired', city: f.from, bad: true, big: true,
-      text: `海上輸送 #${f.id} の期限。${GOODS[f.good].name}の残り${f.returned}個を依頼主に返した` });
+      text: `海上輸送 #${f.id} の期限。${GOODS[f.good].name}の残り${f.returned}個を依頼主に返した（${reason}）` });
   }
 }
 
@@ -198,5 +221,5 @@ export function unloadCoastalFreight(world, t) {
     f.waiting += t.freight.qty;
     emit(world, { type: 'coastalFreightUnloaded', city: f.to,
       text: `海上輸送 #${f.id} ${GOODS[f.good].name}${t.freight.qty}個が着いた。${f.start}日目まで受け渡し待ち` });
-  } else deliver(world, f, t.freight.qty);
+  } else deliver(world, f, t.freight.qty, t.freight.qty === QUANTITY);
 }

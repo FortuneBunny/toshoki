@@ -114,6 +114,7 @@ function cityPanel(app, id) {
   const box = h('div', {});
   add(box, h('div', { class: 'panel-title' }, icon(`cities/tier${G.cityTier(c)}`, 'icon-lg'), h('div', {}, c.name, h('div', { class: 'dim', style: { fontSize: '12px', fontWeight: 500 } }, `${G.tierName(G.cityTier(c))}${c.founded && c.grade !== undefined ? `・自分の${G.gradeName(c.grade)}` : ''}${c.rivalPost ? `・${c.rivalPost}の${G.gradeName(c.grade)}` : ''}${c.tags.includes('desert') ? '・砂漠' : ''}${c.tags.includes('port') ? '・港' : ''}${world.player.branches?.includes(id) ? '・自分の商館' : ''}`)),
     h('button', { class: 'btn ghost small', style: { marginLeft: 'auto' }, onclick: () => { app.state.selCity = null; app.render(); } }, '✕')));
+  add(box, G.activeCoastalFreight(world).filter((f) => f.from === id || f.to === id).map((f) => coastalFreightButton(app, f)));
   if (c.founded && c.grade !== undefined && !c.rivalPost) add(box, upgradeBlock(app, c));
   if (here.length || c.founded || G.isVisited(world, id)) { // 一度訪れた町と自分の交易所は、いつでも今の様子が分かる
     const tier = G.cityTier(c);
@@ -256,7 +257,8 @@ function cityPanel(app, id) {
     for (const b of bs) {
       add(box, h('div', { class: 'contract' }, icon(`cities/${b.type}`, 'icon'), h('div', { style: { flex: 1 } }, h('b', {}, BUILDINGS[b.type].name), h('div', { class: 'faint' }, recipeText(BUILDINGS[b.type], world))),
         h('button', { class: 'btn tiny', onclick: () => app.run(() => G.setBuilding(world, b.id, { active: !b.active })) }, b.active ? '稼働中' : '停止中'),
-        h('button', { class: 'btn tiny', title: '足りない材料を市場から買う', onclick: () => app.run(() => G.setBuilding(world, b.id, { autoBuy: !b.autoBuy })) }, b.autoBuy ? '自動購入あり' : '自動購入なし')));
+        h('button', { class: 'btn tiny', title: '足りない材料を市場から買う', onclick: () => app.run(() => G.setBuilding(world, b.id, { autoBuy: !b.autoBuy })) }, b.autoBuy ? '自動購入あり' : '自動購入なし'),
+        h('button', { class: 'btn tiny', onclick: () => app.openWorkshopCap(b.id) }, '仕入れの上限')));
       if (b.type === 'confectionery') add(box, G.recipeList(world, b.type).map((r) =>
         h('div', { class: 'dim', style: { fontSize: '12px' } }, G.workshopRecipeText(world, b, r))));
     }
@@ -265,7 +267,7 @@ function cityPanel(app, id) {
     add(box, h('div', { class: 'chips' }, items.length ? items.map(([g, q]) => h('span', { class: 'chip' }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${Math.floor(q)}`)) : h('span', { class: 'faint' }, '倉庫は空')));
   }
   const cs = world.contracts.filter((x) => x.city === id && !x.done && !x.failed);
-  appendContracts(app, box, cs, G.activeCoastalFreight(world).filter((f) => f.from === id || f.to === id));
+  appendContracts(world, box, cs);
   // 道
   add(box, h('div', { class: 'section' }, '道'));
   for (const e of world.edges.filter((x) => x.a === id || x.b === id)) {
@@ -307,20 +309,64 @@ function contractEl(world, c) {
     h('div', { style: { flex: 1 } }, `${world.cities[c.city].name}: ${GOODS[c.good].name} ${c.delivered}/${c.qty}`, h('div', { class: left < 10 ? 'bad' : 'faint' }, `残り${left}日・報酬 ${c.reward}銀`)));
 }
 
-function appendContracts(app, box, orders, freight) {
-  const world = app.world;
-  if (!orders.length && !freight.length) return;
+function appendContracts(world, box, orders) {
   if (orders.length) add(box, h('div', { class: 'section' }, '大口注文'), orders.map((c) => contractEl(world, c)));
-  for (const f of freight) add(box, coastalFreightPanel(app, f));
 }
 
-export function coastalFreightPanel(app, f) {
+function coastalFreightButton(app, f) {
+  return h('button', { class: 'btn small', onclick: () => app.openCoastalFreight(f.id) }, `海上輸送 #${f.id}・船の指定`);
+}
+
+export function workshopCapDialog(app, b) {
+  const world = app.world;
+  const input = h('input', { type: 'number', min: 1, max: 5, step: 'any', value: b.priceCap ?? 1.5, 'aria-label': '仕入れの上限倍率' });
+  const reason = G.productionBlocker(world, b);
+  return modal(app, `${world.cities[b.city].name}の${BUILDINGS[b.type].name}・仕入れの上限`,
+    h('div', {}, reason ? h('p', {}, reason.replace(/。上げるには workshop \d+ maxprice <倍率>/g, '')) : null,
+      h('label', {}, '材料の基準価格の ', input, ' 倍まで自動で仕入れる（1〜5倍）')),
+    (close) => [h('button', { class: 'btn ghost', onclick: close }, 'やめる'),
+      h('button', { class: 'btn primary', onclick: () => {
+        const priceCap = Number(input.value);
+        if (!(priceCap >= 1 && priceCap <= 5)) return app.error('仕入れの上限は1〜5倍で指定する');
+        if (app.run(() => G.setBuilding(world, b.id, { priceCap })).ok) close();
+      } }, '上限を保存')]);
+}
+
+function coastalUpgradeText(world, f, m) {
+  if (m.transport === 'carrack') return null;
+  const tech = G.techList(world).find((t) => t.id === 'carrack');
+  const needsTech = !world.allowedTransports.includes('carrack');
+  if (needsTech && !tech) return null;
+  const enabled = needsTech ? Object.assign(Object.create(world), { allowedTransports: [...world.allowedTransports, 'carrack'] }) : world;
+  const here = m.travel?.to || m.city;
+  const there = world.day + (m.travel ? G.remainingTravelDays(m) : 0);
+  const cost = G.transportCosts(world, m, 'carrack');
+  const techPrice = needsTech ? tech.price : 0;
+  const ship = { ...m, transport: 'carrack' };
+  const space = Math.max(0, Math.floor((G.cargoCap(ship) - G.cargoUsed({ ...m, travel: null })) / GOODS[f.good].weight));
+  const onArrival = Object.assign(Object.create(world), { day: there });
+  let plan;
+  for (const port of Object.values(world.cities)) {
+    if (!G.canBuyTransportAt(enabled, port, 'carrack')) continue;
+    const route = port.id === here ? null : G.findPath(onArrival, here, port.id, m.transport);
+    if (port.id !== here && !route) continue;
+    const ready = Math.max(there + (route ? G.tripDays(route, m) : 0), needsTech ? tech.from : 0);
+    const { first } = G.coastalShipSchedule(world, f, ship, port.id, ready);
+    if (Number.isFinite(first) && (!plan || first < plan.first || (first === plan.first && ready < plan.ready))) {
+      plan = { port, first, ready };
+    }
+  }
+  return `大型帆船に買い替えたら：現金 ${fmt(cost.price + techPrice)}銀（下取り ${fmt(cost.refund)}銀・船の差額 ${fmt(cost.price)}銀${needsTech ? `・造船術 ${fmt(techPrice)}銀` : ''}）。${plan ? `${plan.port.name}で購入・空き約${space}個・${G.coastalArrivalText(f, plan.first)}` : '買い替えられる港への到着見込みなし'}`;
+}
+
+export function coastalFreightPanel(app, f, onAssign) {
   const world = app.world;
   const box = h('div', { class: 'contract' });
   const draw = () => {
     clear(box);
     add(box, h('div', {},
       h('div', {}, G.coastalFreightText(world, f)),
+      h('div', { class: 'faint' }, G.coastalShipsAtPortText(world, f)),
       h('div', { class: 'faint' }, '船を2隻まで指定。積み込み開始後に出発港から直航する便に積む。'),
       world.player.merchants.map((m) => {
         const on = f.ships.includes(m.id);
@@ -328,15 +374,23 @@ export function coastalFreightPanel(app, f) {
         return h('div', { class: 'freight-ship' },
           h('button', { class: `btn small ${on ? 'primary' : ''}`, 'aria-pressed': String(on), disabled: !!reason || undefined,
             onclick: () => {
-              app.run(() => G.assignCoastalFreight(world, f.id, on ? f.ships.filter((id) => id !== m.id) : [...f.ships, m.id]));
-              draw();
+              if (app.run(() => G.assignCoastalFreight(world, f.id, on ? f.ships.filter((id) => id !== m.id) : [...f.ships, m.id])).ok) {
+                draw();
+                onAssign?.();
+              }
             } }, `${m.name} ${on ? '指定済み' : 'を指定'}`),
           reason ? h('div', { class: 'amber' }, reason) : null,
-          G.isShip(m.transport) ? h('div', { class: 'dim' }, G.coastalShipText(world, f, m)) : null);
+          G.isShip(m.transport) ? h('div', { class: 'dim' }, G.coastalShipText(world, f, m)) : null,
+          h('div', { class: 'dim' }, coastalUpgradeText(world, f, m)));
       })));
   };
   draw();
   return box;
+}
+
+export function coastalFreightDetails(app, f, onAssign) {
+  return h('details', {}, h('summary', { class: 'btn small' }, `海上輸送 #${f.id}・船の指定`),
+    coastalFreightPanel(app, f, onAssign));
 }
 
 function overview(app) {
@@ -347,7 +401,8 @@ function overview(app) {
   add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, sc.intro), ...activeTrialText(world).map((line) => h('div', { class: 'dim' }, line)));
   add(box, h('div', { class: 'faint', style: { fontSize: '11px', marginTop: '4px' } }, `ランク: S=${Math.floor(sc.deadline * (sc.rankS ?? 0.55))}日以内 / A=${Math.floor(sc.deadline * 0.75)}日以内 / B=期限内`));
   const active = world.contracts.filter((c) => !c.done && !c.failed);
-  appendContracts(app, box, active, G.activeCoastalFreight(world));
+  appendContracts(world, box, active);
+  add(box, G.activeCoastalFreight(world).map((f) => coastalFreightButton(app, f)));
   // 次の一手の例: 選んでいる商人（町にいて、定期便がない）
   const am = world.player.merchants.find((m) => m.id === app.state.selMerchant) || world.player.merchants[0];
   if (am && !am.travel && !am.order) add(box, h('div', { class: 'section' }, `💡 ${am.name}の次の一手の例`), h('ul', { class: 'advice' }, G.adviceText(world, am.id).map((l) => h('li', {}, l))));
@@ -416,10 +471,13 @@ export function departDialog(app, mid, to, speed) {
   const k = world.player.knowledge[to];
   const seen = G.isVisited(world, to);
   const md = G.marketDepart(world, m, to, route.days);
-  const freight = G.coastalDepartPlan(world, m, to, route.days);
-  let takeFreight = freight && freight.qty > 0 ? !freight.late : undefined;
+  let freight;
+  let takeFreight;
   const marketWorld = md ? { ...world, scenario: world.scenario, day: md.at } : world;
   const seller = { ...m, city: to, lastFrom: m.city, arriveDay: world.day + route.days, whLoaded: null };
+  const onArrival = { ...world, day: seller.arriveDay };
+  const fairs = G.knownShifts(world).filter((x) => x.fair === to && G.fairActive(onArrival, x));
+  const normalDest = dest.fairDemand ? { ...dest, fairDemand: null } : dest;
   const body = h('div', {});
   let dlg;
   const draw = () => {
@@ -445,18 +503,31 @@ export function departDialog(app, mid, to, speed) {
       // 噂だけで、相場を見たことのない町は「まだ知らない」（「null日前の情報」と出ていた）
       // 着く頃の町を読む材料（版4: 相場はいつも最新。変わるのは、着くまでの町の糖度の流れ）
       seen ? h('div', { class: 'dim', style: { marginTop: '6px' } }, `${dest.name}の今の様子（着くのは約${route.days}日後）`, h('div', { class: 'outlook' }, G.cityOutlook(world, dest, m).map((o) => h('div', { class: `ol ${o.kind}` }, o.text)))) : h('div', { class: 'dim' }, `${dest.name}の相場はまだ知らない。着いてから確かめる。`),
-      Object.keys(m.cargo).length && (k || md) ? h('div', { class: 'chips' }, Object.entries(m.cargo).map(([g, q]) => {
+      Object.keys(m.cargo).length && (k || md || fairs.length) ? h('div', { class: 'chips' }, Object.entries(m.cargo).map(([g, q]) => {
         // 港の市の品は、着く日の市の扱いで言う（試しの市で売れるのに「買取なし?」と出た）
         const market = md && world.scenario.portMarket.good === g;
-        const n = market ? md.sell : seen && G.portWants(world, dest, g) ? Math.min(q, G.portRoom(world, seller, dest, g), G.fairRoom(world, dest, g)) : 0;
-        const average = n > 0 ? `（${n}個の平均売値 約${fmt(G.sellValue(market ? marketWorld : world, seller, dest, g, n) / n, 1)}銀）` : '';
-        const unknown = !seen && k?.prices?.[g] != null && k?.wants?.[g] !== false ? `噂の単価 約${fmt(k.prices[g], 1)}銀` : '買取なし?';
-        const sale = market ? `市で売れる見込み${n}袋${n < q ? `・持ち越し${q - n}袋` : ''}` : n > 0 ? (n < q ? `${n}個売る・${q - n}個持ち越し` : '全量') : unknown;
-        return h('span', { class: 'chip' }, goodIcon(g, 'icon-sm'), `${GOODS[g].name}×${q} ${sale}${average}`);
+        const fair = fairs.find((x) => x.good === g);
+        const normal = seen ? (G.portWants(world, normalDest, g) ? '買取あり' : noBuyWhy(world, normalDest, g)) :
+          k?.prices?.[g] != null && k.wants?.[g] !== false ? `噂の単価 約${fmt(k.prices[g], 1)}銀` : '買取不明';
+        const n = market ? md.sell : fair ? Math.min(q, G.fairRoom(onArrival, dest, g)) :
+          seen && G.portWants(world, normalDest, g) ? Math.min(q, G.portRoom(world, seller, dest, g)) : 0;
+        const value = fair && !market ? G.fairQuote(world, fair, n) : G.sellValue(market ? marketWorld : world, seller, dest, g, n);
+        const average = n > 0 ? `（${n}個の平均売値 約${fmt(value / n, 1)}銀）` : '';
+        const sale = market ? `市で売れる見込み${n}袋${n < q ? `・持ち越し${q - n}袋` : ''}` :
+          fair ? `${seller.arriveDay}日目の隊商市で最大${n}個${n < q ? `・持ち越し${q - n}個` : ''}` : n > 0 ? '全量' : normal;
+        return h('span', { class: 'chip' }, goodIcon(g, 'icon-sm'), `${GOODS[g].name}×${q} ${sale}${average}${fair && !market ? `／通常：${normal}` : ''}`);
       })) : null);
   };
-  draw();
-  dlg = modal(app, `${m.name} → ${dest.name}`, body, (close) => [
+  const refreshFreight = () => {
+    freight = G.coastalDepartPlan(world, m, to, route.days);
+    takeFreight = freight && freight.qty > 0 ? !freight.late : undefined;
+    draw();
+  };
+  refreshFreight();
+  const freightEntries = G.isShip(m.transport) ? G.activeCoastalFreight(world)
+    .filter((f) => f.from === m.city || f.to === m.city)
+    .map((f) => coastalFreightDetails(app, f, refreshFreight)) : [];
+  dlg = modal(app, `${m.name} → ${dest.name}`, h('div', {}, freightEntries, body), (close) => [
     h('button', { class: 'btn ghost', onclick: close }, 'やめる'),
     h('span', { style: { flex: 1 } }),
     // 砂漠の食料が足りないまま出るときは確かめる（食料を積み忘れて飢えたのが、いちばん冷めた。画面だけのテスト4回目の Opus）
@@ -524,14 +595,17 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
   let altStops = null;
   let altFrom;
   let altUntil;
+  let altShift;
   let tab = startAlt && m.order ? 'alt' : 'base';
   const shifts = G.knownShifts(world);
   const win0 = (x) => G.fairEnd(x) - 1;
   const fit = (x) => {
-    // その予告にかかる予約があれば、それを書き直す。なければ下書きから
-    const have = G.altCovering(m, x);
-    if (have) { altStops = clone(have.stops); altFrom = have.from; altUntil = have.until; return; }
-    altStops = G.altDraftFor(world, m, x) || clone(baseStops);
+    altShift = x.id;
+    const qty = Math.min(20, Math.floor(G.cargoCap(m) / GOODS[x.good].weight));
+    altStops = G.altDraftFor(world, m, x) || [
+      { city: x.low, buy: [{ good: x.good, qty, max: maxFor(x.low, x.good, qty, x.fair) }], sell: [] },
+      { city: x.fair, buy: [], sell: [{ good: x.good, min: 0 }] },
+    ];
     const win = G.altWindowFor(world, m, x, altStops);
     altFrom = win.from;
     altUntil = win.until;
@@ -539,11 +613,19 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
   const openAlt = () => {
     if (!altStops) {
       const x = shifts.find((s) => s.id === shift) || shifts[0];
-      if (x) fit(x);
-      else if (m.order.alts?.length) { const a = m.order.alts[0]; altStops = clone(a.stops); altFrom = a.from; altUntil = a.until; }
+      const booked = x && G.altCovering(m, x);
+      if (booked) openBooking(booked);
+      else if (x) fit(x);
+      else if (m.order.alts?.length) openBooking(m.order.alts[0]);
       else { altStops = clone(baseStops); altFrom = world.day + 10; altUntil = world.day + 40; }
     }
     tab = 'alt';
+  };
+  const openBooking = (a) => {
+    altStops = clone(a.stops);
+    altFrom = a.from;
+    altUntil = a.until;
+    altShift = a.shift;
   };
   if (tab === 'alt') openAlt();
   const body = h('div', {});
@@ -586,7 +668,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
     }
     if (tab === 'alt') {
       add(body, h('div', { class: 'dim', style: { marginBottom: '8px', fontSize: '12px' } }, `決めた期間のあいだだけ、下の停泊地を回る。期間に入ってから町に着いたとき（または町を出るとき）切り替わり（積荷と旅程はそのまま）、期間が過ぎたら いつもの便に戻る。予約はいくつでも持てる（期間が重なる予約は置き換わる）。今は${world.day}日目。`));
-      for (const a of m.order.alts || []) add(body, h('div', { class: 'row', style: { fontSize: '12px' } }, `予約: ${a.from}〜${a.until}日目 ${a.stops.map((x) => world.cities[x.city].name).join('→')}${m.order.altOn === a.id ? '（今はこちらを回っている）' : ''}`, h('button', { class: 'btn tiny ghost', onclick: () => { altStops = clone(a.stops); altFrom = a.from; altUntil = a.until; draw(); } }, '開く'), h('button', { class: 'btn tiny ghost', onclick: () => { G.clearOrderAlt(world, mid, a.id); app.toast('臨時の便の予約を消した'); draw(); } }, '消す')));
+      for (const a of m.order.alts || []) add(body, h('div', { class: 'row', style: { fontSize: '12px' } }, `予約: ${a.from}〜${a.until}日目 ${a.stops.map((x) => world.cities[x.city].name).join('→')}${m.order.altOn === a.id ? '（今はこちらを回っている）' : ''}`, h('button', { class: 'btn tiny ghost', onclick: () => { openBooking(a); draw(); } }, '開く'), h('button', { class: 'btn tiny ghost', onclick: () => { G.clearOrderAlt(world, mid, a.id); app.toast('臨時の便の予約を消した'); draw(); } }, '消す')));
       add(body, h('div', { class: 'row' }, '期間', h('input', { type: 'number', value: altFrom, onchange: (e) => {
         altFrom = Number(e.target.value);
         if (world.scenarioId === 's5') draw();
@@ -594,7 +676,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
       // 予告に合わせる: 隊商市に着く日が期間に入るよう、行く日数だけ前へずらす
       if (shifts.length) add(body, h('div', { class: 'row chips' }, h('span', { class: 'dim' }, '予告に合わせる:'), shifts.map((x) => h('button', { class: 'btn tiny', onclick: () => { fit(x); draw(); } }, `${world.cities[x.low].name}が安い→${world.cities[x.fair].name}の隊商市（${x.start}〜${win0(x)}日目に売れる）`))));
       add(body, h('div', { class: 'row', style: { margin: '6px 0' } },
-        h('button', { class: 'btn primary small', onclick: () => confirmOrderCargo(app, m, altStops, () => { const r = G.setOrderAlt(world, mid, { stops: altStops, from: altFrom, until: altUntil }); if (!r.ok) return app.error(r.error); app.toast(`臨時の便を予約した（${altFrom}〜${altUntil}日目）`); flushOut(); showWarning(r.warning); }) }, '臨時の便を予約する'),
+        h('button', { class: 'btn primary small', onclick: () => confirmOrderCargo(app, m, altStops, () => { const r = G.setOrderAlt(world, mid, { stops: altStops, from: altFrom, until: altUntil, shift: altShift }); if (!r.ok) return app.error(r.error); app.toast(`臨時の便を予約した（${altFrom}〜${altUntil}日目）`); flushOut(); showWarning(r.warning); }) }, '臨時の便を予約する'),
         null));
     }
     if (tab === 'base') add(body, guardRow(), gangRow());
@@ -629,9 +711,9 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
           const qty = h('input', { type: 'number', min: 1, value: x.qty, 'aria-label': `${GOODS[x.good].name}を買う上限数`, onchange: (e) => { x.qty = Number(e.target.value); } });
           const setQty = (n) => { x.qty = Math.max(1, n); qty.value = String(x.qty); };
           add(rules, h('div', { class: 'row' }, '買う', h('select', { onchange: (e) => { x.good = e.target.value; x.max = maxFor(st.city, x.good, x.qty, sellerOf(x.good, i)); draw(); } }, goodOpts(x.good)),
-            h('button', { class: 'btn tiny', title: '積載の上限まで', onclick: () => setQty(Math.floor(G.cargoCap(m) / GOODS[x.good].weight)) }, '«'),
-            h('button', { class: 'btn tiny', title: '1個増やす', onclick: () => setQty(x.qty + 1) }, '‹'), qty,
-            h('button', { class: 'btn tiny', title: '1個減らす', onclick: () => setQty(x.qty - 1) }, '›'),
+            h('button', { class: 'btn tiny', title: '1個減らす', onclick: () => setQty(x.qty - 1) }, '−1'), qty,
+            h('button', { class: 'btn tiny', title: '1個増やす', onclick: () => setQty(x.qty + 1) }, '＋1'),
+            h('button', { class: 'btn tiny', title: '積載の上限まで', onclick: () => setQty(Math.floor(G.cargoCap(m) / GOODS[x.good].weight)) }, '最大'),
             '個まで、上限', h('input', { type: 'number', step: '0.1', value: x.max === Infinity ? '' : x.max, onchange: (e) => { x.max = e.target.value === '' ? Infinity : Number(e.target.value); } }), '銀',
             h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.buy.splice(j, 1); draw(); } }, '✕')));
         });
@@ -673,7 +755,9 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
           } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(price(g), 1)}`);
           return button;
         })) : null;
-      add(box, chips('buy', goods.filter((g) => (c.stock[g] || 0) >= 1), (g) => avgBuy(st.city, g, 1), (g) => ({ good: g, qty: 20, max: maxFor(st.city, g, 20, sellerOf(g, i)) })));
+      add(box, chips('buy', goods.filter((g) => (c.stock[g] || 0) >= 1 ||
+        (tab === 'alt' && shifts.some((x) => x.low === st.city && x.good === g))),
+      (g) => avgBuy(st.city, g, 1), (g) => ({ good: g, qty: 20, max: maxFor(st.city, g, 20, sellerOf(g, i)) })));
       // 次の停泊地へ、今の乗り物で行けるか（画面だけのテスト7回目の Opus: 荷車で行けないことが、便が止まってから分かった）
       const nx = stops[(i + 1) % stops.length]?.city;
       if (nx && nx !== st.city && !G.findPath(world, st.city, nx, m.transport)) add(box, h('div', { class: 'bad', style: { fontSize: '12px' } }, `⚠ ${G.TRANSPORTS[m.transport]?.name || '今の乗り物'}では、次の${world.cities[nx]?.name}へ行けない（通れる道がない）。道を敷くか、乗り物を替える`));
@@ -927,7 +1011,7 @@ export function hireDialog(app, cityId, cost, max) {
     h('div', { class: 'talent' }, G.TALENTS[c.talent]?.name || '才能なし'),
     h('div', { class: 'muted' }, G.TALENTS[c.talent]?.text || ''),
     h('button', { class: 'btn primary small', onclick: () => { md.close(); app.run(() => G.hireMerchant(world, cityId, i), 'hire'); } }, 'この人を雇う')));
-  const md = modal(app, `商人を雇う（${cost}銀・給金 1日${G.BALANCE.merchantWage}銀・最大${max}人）`, h('div', { class: 'hire-cards' }, cards), (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, 'やめる')]);
+  const md = modal(app, `${world.cities[cityId].name}で商人を雇う（${cost}銀・給金 1日${G.BALANCE.merchantWage}銀・最大${max}人）`, h('div', { class: 'hire-cards' }, cards), (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, 'やめる')]);
 }
 
 // 技術: 買う・使用料を払う

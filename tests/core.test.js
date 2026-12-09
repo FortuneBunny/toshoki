@@ -3165,6 +3165,58 @@ test('海上輸送は別の寄港を積み込みにせず、期限を過ぎる�
   assert.equal(m.travel.freight, undefined);
   assert.equal(f.returned, 150);
   assert.equal(w.player.silver, silver);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'coastalFreightExpired').text, /間に合わない/);
+});
+
+test('1隻1便の完納は早着を保存しても700銀を加算する', () => {
+  for (const early of [false, true]) {
+    let w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+    let [f] = w.coastalFreight;
+    w.day = f.announce;
+    w.player.silver = 10000;
+    assert.ok(G.buyTech(w, 'carrack').ok);
+    const m = G.addMerchant(w, { name: '大型帆船', city: f.from, transport: 'carrack' });
+    m.talent = 'sailor';
+    w.day = early ? f.loadFrom : f.start;
+    assert.ok(G.assignCoastalFreight(w, f.id, [m.id]).ok);
+    assert.ok(G.travel(w, m.id, f.to).ok);
+    const silver = w.player.silver;
+    while (m.travel) {
+      w.day++;
+      updateCoastalFreight(w);
+      stepTravel(w, m);
+    }
+    if (early) {
+      assert.equal(f.waiting, 150);
+      assert.equal(w.player.silver, silver);
+      w = G.deserialize(G.serialize(w));
+      [f] = w.coastalFreight;
+      w.day = f.start;
+      updateCoastalFreight(w);
+    }
+    assert.equal(f.delivered, 150);
+    assert.equal(w.player.silver - silver, 3850);
+    assert.match(G.drainEvents(w).find((e) => e.type === 'coastalFreightDelivered').text, /1隻1便の加算\+700銀/);
+  }
+});
+
+test('海上輸送の期限は未指定と積載不足を知らせる', () => {
+  for (const assigned of [false, true]) {
+    const w = startScenario('s8', { seed: 111, trial: 's8CoastalFreight150' });
+    const [f] = w.coastalFreight;
+    const m = G.addMerchant(w, { name: 'ダウ船', city: f.from, transport: 'dhow' });
+    w.day = f.loadFrom;
+    if (assigned) {
+      assert.ok(G.assignCoastalFreight(w, f.id, [m.id]).ok);
+      assert.ok(G.travel(w, m.id, f.to).ok);
+      while (m.travel) { w.day++; updateCoastalFreight(w); stepTravel(w, m); }
+      assert.equal(f.delivered, 90);
+    }
+    w.day = f.end;
+    updateCoastalFreight(w);
+    const notice = G.drainEvents(w).find((e) => e.type === 'coastalFreightExpired');
+    assert.match(notice.text, assigned ? /残り60個.*積載が足りない/ : /残り150個.*指定なし/);
+  }
 });
 
 test('早着の荷は受け渡し開始まで預け、同じ船の2便目も数える', () => {

@@ -6,6 +6,7 @@ import { h, add, clear, goodIcon, icon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
 import * as G from '../core/index.js';
 import { outsideFeeText, sellHeirloomText } from './heirloomText.js';
+import { coastalFreightDetails } from './panels.js';
 
 const { GOODS, CATEGORIES } = G;
 
@@ -302,7 +303,9 @@ export function openTrade(app, merchantId) {
       // 火入れ（35回目の相談）: 熟した町でだけ出す。ふつうの確定では火は入らない
       G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !pv.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
 
-    add(modal, header, h('div', { class: 'body' }, h('div', { class: 'trade' }, h('div', { class: 'trade-main' }, head, tools, table, whBox), summary)), brief, fireNote, footer);
+    const freight = G.isShip(m.transport) ? G.activeCoastalFreight(world)
+      .filter((f) => f.from === city.id || f.to === city.id).map((f) => coastalFreightDetails(app, f)) : [];
+    add(modal, header, h('div', { class: 'body' }, freight, h('div', { class: 'trade' }, h('div', { class: 'trade-main' }, head, tools, table, whBox), summary)), brief, fireNote, footer);
     if (refocus) {
       const el = modal.querySelector(`input[aria-label="${GOODS[refocus].name}の数量"]`);
       if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }

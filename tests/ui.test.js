@@ -6,6 +6,7 @@ import { modal, orderDialog, renderSide, settingsDialog, shiftDialog } from '../
 import { openTrade } from '../src/ui/tradeDialog.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { setMusic } from '../src/ui/music.js';
+import { updateProduction } from '../src/core/production.js';
 
 class Element extends EventTarget {
   constructor(tag, text = '') {
@@ -122,10 +123,12 @@ test('定期便で買う品を続けて押しても、ほかの品と停泊地�
   assert.ok(Object.hasOwn(wheat.attrs, 'disabled') && Object.hasOwn(honey.attrs, 'disabled'));
   const quantity = document.body.querySelector('input[aria-label="麦を買う上限数"]');
   const button = (label) => quantity.parent.find((e) => e.tag === 'button' && e.textContent === label);
-  button('«').click();
+  button('最大').click();
   assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight));
-  button('‹').click();
+  button('＋1').click();
   assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight) + 1);
+  button('−1').click();
+  assert.equal(Number(quantity.value), Math.floor(G.cargoCap(m) / G.GOODS.wheat.weight));
   assert.equal(m.cargo.wheat, undefined);
 
   const rules = () => town().parent.parent.parent.querySelector('.order-rules');
@@ -590,6 +593,7 @@ test('海上輸送の画面で船を指定すると、到着見込みと指定�
   const site = G.foundSites(w, 1)[0];
   assert.ok(G.foundPost(w, site.x, site.y).ok);
   const x = w.coastalFreight[0];
+  w.cities[x.from].pop = 4000;
   const m = G.addMerchant(w, { name: '一番船', city: x.from, transport: 'dhow' });
   assert.ok(G.setOrder(w, m.id, { hold: true, stops: [{ city: x.from }, { city: x.to }] }).ok);
   w.day = x.announce;
@@ -597,11 +601,131 @@ test('海上輸送の画面で船を指定すると、到着見込みと指定�
   m.order.profit = 200;
   app.state.selCity = x.from;
   app.render();
-  app.els.side.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
-  assert.match(app.els.side.textContent, /2便目.*期限に間に合わない/);
-  assert.match(app.els.side.textContent, /定期便の純益の目安 .*銀\/日.*締切日までの20日間休める場合は約/);
+  app.els.side.find((e) => e.tag === 'button' && e.textContent === '海上輸送 #1・船の指定').click();
+  const panel = f.document.querySelector('.modal');
+  assert.match(panel.textContent, /2便目.*期限に間に合わない/);
+  assert.match(panel.textContent, /定期便の純益の目安 .*銀\/日.*締切日までの20日間休める場合は約/);
+  assert.match(panel.textContent, /大型帆船に買い替えたら：現金 3,250銀（下取り 450銀・船の差額 1,750銀・造船術 1,500銀）。.*空き約220個.*日目着/);
+  panel.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
   const saved = G.deserialize(localStorage.getItem('toshoki.save.v1'));
   assert.deepEqual(saved.coastalFreight[0].ships, [m.id]);
+});
+
+test('s8の出航確認では着く日だけ隊商市の買取枠と通常の買取を併記する', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=111');
+  await import('../src/ui/app.js?screen13-arrival-fair');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const x = w.shifts[0];
+  const m = w.player.merchants[0];
+  Object.assign(m, { city: x.low, cargo: { [x.good]: 17 } });
+  assert.equal(G.cityWants(w.cities[x.fair], x.good), false);
+  x.sold = x.want - 6;
+  const days = G.routeInfo(w, m.id, x.fair).days;
+  w.day = x.start - days;
+  x.announce = Math.min(x.announce, w.day);
+  const saved = G.serialize(w);
+  app.openDepart(m.id, x.fair);
+  const modal = () => document.querySelector('.modal');
+  assert.match(modal().textContent, /隊商市で最大6個・持ち越し11個.*平均売値.*／通常：買取なし/);
+  assert.equal(G.serialize(w), saved);
+  escape(document);
+  w.day = x.fairEnd - days;
+  app.openDepart(m.id, x.fair);
+  assert.doesNotMatch(modal().textContent, /隊商市で最大/);
+});
+
+test('在庫がない予告品も臨時の便の買う品に出て、予告で期間と停泊地を設定できる', (t) => {
+  const { document } = browser(t);
+  const w = G.createWorld('s8', { seed: 111 });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const [first, second] = w.shifts;
+  w.day = second.announce;
+  first.end = w.day + 1;
+  const m = w.player.merchants[0];
+  m.city = second.low;
+  const next = Object.keys(w.cities).find((id) => id !== second.low && G.findPath(w, m.city, id, m.transport));
+  assert.ok(G.setOrder(w, m.id, { hold: true, stops: [{ city: m.city }, { city: next }] }).ok);
+  w.cities[second.low].stock[second.good] = 0;
+  const app = { world: w, state: { modals: 1 }, modalClosed() {}, render() {}, toast() {} };
+  orderDialog(app, m.id, { alt: true, shift: first.id });
+  const dlg = () => document.querySelector('.modal');
+  const input = () => dlg().find((e) => e.tag === 'div' && e.textContent.startsWith('期間') && e.children.some((c) => c.tag === 'input'));
+  const set = (node, value) => { node.value = String(value); node.dispatchEvent(new Event('change')); };
+  set(input().find((e) => e.tag === 'input'), 999);
+  dlg().find((e) => e.tag === 'button' && e.textContent.includes(`（${second.start}〜`)).click();
+  assert.notEqual(input().find((e) => e.tag === 'input').value, '999');
+  assert.equal(dlg().querySelector('summary[aria-label="停泊地2の町"]').textContent, w.cities[second.fair].name);
+  assert.ok(dlg().querySelector(`input[aria-label="${G.GOODS[second.good].name}を買う上限数"]`));
+  const buy = dlg().find((e) => e.tag === 'div' && e.classes.has('chips') && e.textContent.startsWith('＋買う品:'));
+  assert.match(buy.textContent, new RegExp(G.GOODS[second.good].name));
+  dlg().find((e) => e.tag === 'button' && e.textContent === '臨時の便を予約する').click();
+  assert.equal(m.order.alts[0].shift, second.id);
+  assert.equal(m.order.alts[0].stops[0].buy[0].good, second.good);
+});
+
+test('工房の価格上限の履歴から設定を開け、古い履歴を見ていると新着が出る', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=111');
+  await import('../src/ui/app.js?screen13-workshop');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  w.player.silver = 10000;
+  const m = w.player.merchants[0];
+  const city = w.cities[m.city];
+  assert.ok(G.expandMarket(w, city.id).ok);
+  assert.ok(G.build(w, city.id, 'mill').ok);
+  const b = w.player.buildings[0];
+  G.setBuilding(w, b.id, { autoBuy: true, priceCap: 1 });
+  city.stock.cane = 5;
+  city.priceMods.cane = 4;
+  G.drainEvents(w);
+  app.els.feed.scrollTop = 80;
+  app.run(() => { updateProduction(w); return { ok: true }; });
+  assert.equal(app.els.feedNew.hidden, false);
+  assert.equal(app.els.feed.scrollTop, 80);
+  app.els.feedNew.click();
+  assert.equal(app.els.feedNew.hidden, true);
+  assert.equal(app.els.feed.scrollTop, 0);
+  assert.doesNotMatch(app.els.feed.textContent, /maxprice/);
+  const saved = G.serialize(w);
+  app.els.feed.find((e) => e.tag === 'button' && e.textContent.includes('仕入れの上限を開く')).click();
+  const dlg = document.querySelector('.modal');
+  assert.match(dlg.textContent, /製糖所・仕入れの上限.*自動仕入れの上限/);
+  assert.equal(G.serialize(w), saved);
+  dlg.querySelector('input[aria-label="仕入れの上限倍率"]').value = '2.4';
+  dlg.find((e) => e.tag === 'button' && e.textContent === '上限を保存').click();
+  assert.equal(b.priceCap, 2.4);
+});
+
+test('雇用ボタンの町と候補画面と雇った商人の町が一致する', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=111');
+  await import('../src/ui/app.js?screen13-hire');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  w.player.merchants[0].city = 'minami';
+  const selected = G.addMerchant(w, { name: 'テスト商人', city: w.scenario.shifts.markets[0] });
+  app.state.selMerchant = selected.id;
+  w.player.silver = 10000;
+  app.render();
+  const hire = app.els.merchants.find((e) => e.classes.has('add'));
+  const city = w.cities[selected.city].name;
+  assert.ok(hire.textContent.includes(`${city}で ${G.hireCost(w)} 銀`));
+  hire.click();
+  const dlg = document.querySelector('.modal');
+  assert.ok(dlg.textContent.includes(`${city}で商人を雇う`));
+  dlg.find((e) => e.tag === 'button' && e.textContent === 'この人を雇う').click();
+  assert.equal(w.player.merchants.at(-1).city, selected.city);
 });
 
 test('海上輸送の予告から船を選び、積み込み初日と最終出航日で止まる', async (t) => {
@@ -628,18 +752,41 @@ test('海上輸送の予告から船を選び、積み込み初日と最終出�
     assert.equal(w.day, day);
     assert.equal(app.state.speed, 0);
   };
-  skipOne(x.announce);
+  w.day = x.announce - 1;
+  G.drainEvents(w);
+  app.state.speed = 3;
+  now += 250;
+  loop();
+  assert.equal(w.day, x.announce);
+  assert.equal(app.state.speed, 0);
   const modal = () => f.document.querySelector('.modal');
-  const picker = modal().find((e) => e.tag === 'summary' && e.textContent === '依頼の詳細・船の指定');
-  picker.click();
-  const panel = picker.parent;
-  assert.match(panel.textContent, /積み込み初日に出航：初便.*戻る.*2便目.*窓の外/);
+  assert.match(modal().textContent, /海上輸送の予告/);
+  assert.match(modal().textContent, /今西海港にいる船: 一番船、満載船/);
+  escape(f.document);
+  app.els.feed.find((e) => e.tag === 'button' && e.textContent.includes('【予告】海上輸送 #2')).click();
+  const panel = modal();
+  assert.match(panel.textContent, /初便.*戻る.*2便目.*窓の外/);
   assert.match(panel.textContent, /積荷あり・空きなし/);
   assert.equal(panel.find((e) => e.tag === 'button' && e.textContent === '満載船 を指定').attrs.disabled, '');
-  panel.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
-  assert.deepEqual(x.ships, [m.id]);
   escape(f.document);
   skipOne(x.loadFrom);
+  assert.match(modal().textContent, /まだ船を指定していない（今西海港にいる船: 一番船、満載船）/);
+  escape(f.document);
+
+  openTrade(app, m.id);
+  const trade = modal().find((e) => e.tag === 'summary' && e.textContent === '海上輸送 #2・船の指定');
+  assert.ok(trade);
+  trade.parent.find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
+  assert.deepEqual(x.ships, [m.id]);
+  trade.parent.find((e) => e.tag === 'button' && e.textContent === '一番船 指定済み').click();
+  escape(f.document);
+
+  app.openDepart(m.id, x.to);
+  assert.equal(modal().querySelector('input[type="checkbox"]'), undefined);
+  modal().find((e) => e.tag === 'button' && e.textContent === '一番船 を指定').click();
+  assert.equal(modal().querySelector('input[type="checkbox"]').attrs.checked, '');
+  assert.deepEqual(x.ships, [m.id]);
+  escape(f.document);
   const last = x.end - 1 - G.routeInfo(w, m.id, x.to).days;
   skipOne(last);
 
@@ -1085,6 +1232,7 @@ test('s8で砂糖細工の配合を見て菓子工房を建て、安い造船術
   assert.match(modal().textContent, /大型帆船.*維持費6\/日/);
   assert.match(modal().textContent, /149日目.*積載40\/90/);
   assert.match(modal().textContent, /維持費の差 \+3銀\/日.*資産1,100銀減/);
+  assert.match(modal().textContent, /西海港から行ける町：南の港/);
   button('1750銀', modal()).click();
   assert.equal(m.transport, 'carrack');
 });

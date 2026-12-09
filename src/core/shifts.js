@@ -220,15 +220,21 @@ export function fairPrice(world, x) {
   if (x.want && x.want - x.sold - (x.others || 0) <= 0) return null;
   // まとめ売りの目安は、市があと買う数を超えない（総量5個の市に「10個まとめて」と出ていた。25回目の Sol）
   const n = Math.max(1, Math.min(10, x.want ? x.want - x.sold - (x.others || 0) : 10));
-  if (fairActive(world, x)) return { one: quote(world, c, x.good, -1), ten: quote(world, c, x.good, -n) / n, n, now: true };
-  const keep = { cap: c.fairPriceMax, fd: c.fairDemand, pm: c.priceMods, st: c.stock[x.good] };
-  if (sc.fair.priceMax) c.fairPriceMax = { [x.good]: sc.fair.priceMax };
-  c.fairDemand = { ...(c.fairDemand || {}), [x.good]: sc.fair.demand };
-  c.priceMods = { ...(c.priceMods || {}), [x.good]: (c.priceMods?.[x.good] ?? 1) * sc.fair.price };
-  c.stock[x.good] = sc.fair.demand * B.targetStockDays * (sc.fair.stock ?? 0);
-  const r = { one: quote(world, c, x.good, -1, true, true), ten: quote(world, c, x.good, -n, true, true) / n, n, now: false };
-  c.fairPriceMax = keep.cap; c.fairDemand = keep.fd; c.priceMods = keep.pm; c.stock[x.good] = keep.st;
-  return r;
+  return { one: fairQuote(world, x, 1), ten: fairQuote(world, x, n) / n, n, now: fairActive(world, x) };
+}
+
+export function fairQuote(world, x, n) {
+  const c = world.cities[x.fair];
+  if (fairActive(world, x)) return quote(world, c, x.good, -n);
+  const fair = world.scenario.shifts.fair;
+  const opening = {
+    ...c,
+    fairPriceMax: fair.priceMax ? { [x.good]: fair.priceMax } : c.fairPriceMax,
+    fairDemand: { ...c.fairDemand, [x.good]: fair.demand },
+    priceMods: { ...c.priceMods, [x.good]: (c.priceMods?.[x.good] ?? 1) * fair.price },
+    stock: { ...c.stock, [x.good]: fair.demand * B.targetStockDays * (fair.stock ?? 0) },
+  };
+  return quote(world, opening, x.good, -n, true, true);
 }
 export function fairPriceText(world, x) {
   const p = fairPrice(world, x);

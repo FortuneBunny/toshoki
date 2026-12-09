@@ -18,7 +18,7 @@ export * from './advice.js';
 export * from './dwelling.js';
 export * from './settlers.js';
 export * from './pioneer.js';
-export { fairRound, fairRoom, rivalBuyDay, fairWantText, fairPrice, fairPriceText, caravanText, fairClosed, fairStateText, lowStateText, knownShifts, shiftActive, fairEnd, fairActive, orderShiftWarnings, altWindowFor, altDraftFor, altCovering } from './shifts.js';
+export { fairRound, fairRoom, rivalBuyDay, fairWantText, fairPrice, fairQuote, fairPriceText, caravanText, fairClosed, fairStateText, lowStateText, knownShifts, shiftActive, fairEnd, fairActive, orderShiftWarnings, altWindowFor, altDraftFor, altCovering } from './shifts.js';
 export { TECHS, LICENSE_RATE } from '../data/techs.js';
 export { PRODUCERS, PRODUCER_FOR, TERRAIN, RESOURCES, DISTRICT_SIZE, MARKET_RADIUS, CIVICS } from '../data/district.js';
 export { GOODS, GOOD_IDS, CATEGORIES, PROVISIONS } from '../data/goods.js';
@@ -34,4 +34,5 @@ export { knownMarkets, marketActive, marketOn, marketStateText, portRoomLeft, po
 export { knownGangs, gangActive, gangZone, gangStateText, inGangZone, gangCrossings, gangCrossText, travelGangCrossings, safeDepartDay, gambleDepartDay, setOrderGangWait, gangChanceOn, gangBoostOn } from './gangs.js';
 export { knownFestivals, festivalActive, festivalOn, festivalStateText, festivalCountText, festGluForecast, festNoticeText } from './festivals.js';
 export { trackFestivalResults, festivalResults, festivalHoldResults } from './festival-metrics.js';
-export { activeCoastalFreight, assignCoastalFreight, coastalFreightText, coastalShipText, coastalShipAssignmentReason, coastalDepartPlan } from './coastal-freight.js';
+export { activeCoastalFreight, assignCoastalFreight, coastalFreightText, coastalShipsAtPortText, coastalShipText,
+  coastalShipAssignmentReason, coastalShipSchedule, coastalArrivalText, coastalDepartPlan } from './coastal-freight.js';
