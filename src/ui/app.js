@@ -397,7 +397,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       case 'arrive': sfx.arrive(); break;
       case 'aid': if (!app.state.skip) setSpeed(0); fx.toast(e.text, { icon: 'ui/star' }); break;
       case 'unlock': case 'transport': case 'hire': case 'build': case 'road': case 'donate': case 'place': case 'civic': case 'expand': case 'branch': case 'settlers': case 'settled': fx.toast(e.text, { icon: 'ui/star' }); break;
-      case 'orderStuck': case 'debt': fx.toast(e.text, { kind: 'bad' }); sfx.bad(); break;
+      case 'canalRoadCut': case 'orderStuck': case 'debt': fx.toast(e.text, { kind: 'bad' }); sfx.bad(); break;
       case 'orderFoodPrice': fx.toast(e.text, { kind: 'bad', icon: 'ui/famine' }); break;
       case 'milestone': fx.toast(e.text, { icon: 'ui/star' }); sfx.rare(); break;
       case 'portMarketReady': fx.toast(e.text, { kind: 'rare', icon: 'ui/star' }); sfx.rare(); break;
@@ -507,6 +507,14 @@ function mount(world) {
   feedNew.hidden = true;
   feed.addEventListener('scroll', () => { if (feed.scrollTop <= 1) feedNew.hidden = true; });
   app.els.merchants = h('div', { class: 'merchants' });
+  app.els.merchants.addEventListener('wheel', (e) => {
+    const strip = app.els.merchants;
+    if (!e.deltaY || e.deltaX || e.ctrlKey || e.shiftKey || strip.scrollWidth <= strip.clientWidth) return;
+    const step = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? strip.clientWidth : 1;
+    const before = strip.scrollLeft;
+    strip.scrollLeft += e.deltaY * step;
+    if (strip.scrollLeft !== before) e.preventDefault();
+  }, { passive: false });
   app.els.tutorial = h('div', { class: 'tutorial hidden' });
   add(mapWrap, app.els.tutorial);
   add(root, app.els.top, app.els.goals, h('div', { class: 'main' }, mapWrap, h('div', { class: 'side' }, app.els.side,
@@ -601,10 +609,15 @@ function finishPath(to) {
   if (!plan.newTiles && !plan.edge) return app.error('もうその道でつながっている');
   const W = app.world;
   const before = W.allowedTransports.map((t) => [t, G.findPath(W, from, to, t)?.days]);
+  const preview = G.pathConstructionPreview(W, from, to, kind, plan);
+  const daysText = (routes) => routes.map(([t, d]) => `${G.TRANSPORTS[t].name} ${d ? `約${d}日` : '行けない'}`).join('・');
   app.confirm(`${G.PATH_KINDS[kind].name}${plan.edge ? 'に整備' : 'を敷く'}`, h('div', {},
     h('p', {}, `${W.cities[from].name}〜${W.cities[to].name}: ${plan.edge ? '格上げ' : '新しく'}${plan.newTiles}マス、`, h('b', {}, `${plan.cost}銀`), `（手持ち ${Math.floor(W.player.silver)}銀）`),
     h('p', { class: 'muted' }, `${G.PATH_KINDS[kind].note}。新しく敷ける道 あと${Math.max(0, G.pathsAllowed(W) - G.pathsBuilt(W))}本`),
-    h('p', { class: 'muted' }, `今の日数: ${before.map(([t, d]) => `${G.TRANSPORTS[t].name} ${d ? `約${d}日` : '行けない'}`).join('・')}`)),
+    h('p', { class: 'muted' }, `今の日数: ${daysText(before)}`),
+    h('p', {}, `工事後の見込み: ${daysText(preview.days)}`),
+    preview.cutRoads.map(({ road, cartDays }) => h('p', { class: 'bad' },
+      `${G.canalRoadCutText(W, road, true)}。荷車は${cartDays ? `別の道で約${cartDays}日` : '行けない'}。`))),
   () => app.run(() => plan.edge ? G.upgradeRoad(W, plan.edge.id) : G.buildPath(W, from, to, kind), 'road'));
 }
 // 交易所を開く: 候補地が光り、どこかのマスを選ぶ

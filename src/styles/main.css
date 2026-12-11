@@ -208,6 +208,8 @@ img { user-select: none; }
 .age-old { color: #e0a24a; }
 .age-stale { color: var(--bad); }
 .contract { background: #2d2416; border: 1px solid #6b5223; border-radius: 8px; padding: 6px 8px; margin: 4px 0; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.contract.workshop { display: block; }
+.workshop-name { display: flex; gap: 6px; align-items: center; }
 
 /* ---------- モーダル ---------- */
 /* 上に寄せて置く（真ん中に置くと、中身の高さが変わるたびにダイアログが上下に動き、押そうとしたボタンがずれた） */
@@ -344,7 +346,7 @@ body:has(.modal-back) #toasts .toast:not(.bad) { display: none; } /* 出来事�
 @media (max-width: 900px) { .district { flex-direction: column; } .district-palette { width: auto; } }
 .order-stop { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; margin-bottom: 8px; }
 .order-stop .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; font-size: 12px; }
-.order-rules { height: 6.5rem; overflow: auto; overflow-anchor: none; border-top: 1px solid var(--line); }
+.order-rules:not(:empty) { border-top: 1px solid var(--line); }
 .order-fire-rules:not(:empty) { padding: 4px 0; }
 .order-town summary { cursor: pointer; }
 .order-town-options { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }

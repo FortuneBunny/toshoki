@@ -255,10 +255,13 @@ function cityPanel(app, id) {
   if (bs.length) {
     add(box, h('div', { class: 'section' }, '自分の工房と倉庫'));
     for (const b of bs) {
-      add(box, h('div', { class: 'contract' }, icon(`cities/${b.type}`, 'icon'), h('div', { style: { flex: 1 } }, h('b', {}, BUILDINGS[b.type].name), h('div', { class: 'faint' }, recipeText(BUILDINGS[b.type], world))),
-        h('button', { class: 'btn tiny', onclick: () => app.run(() => G.setBuilding(world, b.id, { active: !b.active })) }, b.active ? '稼働中' : '停止中'),
-        h('button', { class: 'btn tiny', title: '足りない材料を市場から買う', onclick: () => app.run(() => G.setBuilding(world, b.id, { autoBuy: !b.autoBuy })) }, b.autoBuy ? '自動購入あり' : '自動購入なし'),
-        h('button', { class: 'btn tiny', onclick: () => app.openWorkshopCap(b.id) }, '仕入れの上限')));
+      add(box, h('div', { class: 'contract workshop' },
+        h('div', { class: 'workshop-name' }, icon(`cities/${b.type}`, 'icon'), h('b', {}, BUILDINGS[b.type].name)),
+        h('div', { class: 'muted' }, recipeText(BUILDINGS[b.type], world)),
+        h('div', { class: 'chips' },
+          h('button', { class: 'btn tiny', onclick: () => app.run(() => G.setBuilding(world, b.id, { active: !b.active })) }, b.active ? '稼働中' : '停止中'),
+          h('button', { class: 'btn tiny', title: '足りない材料を市場から買う', onclick: () => app.run(() => G.setBuilding(world, b.id, { autoBuy: !b.autoBuy })) }, b.autoBuy ? '自動購入あり' : '自動購入なし'),
+          h('button', { class: 'btn tiny', onclick: () => app.openWorkshopCap(b.id) }, '仕入れの上限'))));
       if (b.type === 'confectionery') add(box, G.recipeList(world, b.type).map((r) =>
         h('div', { class: 'dim', style: { fontSize: '12px' } }, G.workshopRecipeText(world, b, r))));
     }
@@ -276,6 +279,7 @@ function cityPanel(app, id) {
     const danger = G.edgeDanger(world, e);
     add(box, h('div', { class: 'dim', style: { fontSize: '12px', display: 'flex', gap: '6px', alignItems: 'center' } },
       `→ ${other.name}  ${G.ROUTE_KINDS[e.kind].name}  距離${e.len}${danger ? `  ⚔危険度${danger}` : ''}${e.monsoon ? '  季節風' : ''}`,
+      G.landPathCut(world, e) ? h('span', { class: 'bad' }, '運河で途切れている') : null,
       road?.ok ? h('button', { class: 'btn tiny', onclick: () => app.confirm(`街道に整備（${road.cost}銀）`, '小道を街道にすると荷車が通れる。', () => app.run(() => G.upgradeRoad(world, e.id), 'road')) }, '整備') : null));
   }
   return box;
@@ -692,7 +696,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
     if (tab === 'base') add(body, h('div', { class: 'dim', style: { marginBottom: '8px', fontSize: '12px' } }, '停泊地を順番に回り続ける。最低売値より安ければ売らずに持ち越し、上限買値より高ければ買わない（赤字を防ぐ）。直近の取引から下書きを作っています。値は今の相場から: 上限買値は今の買値の15%増しか、売る町の売値の9割の高いほう。最低売値は、買う町の今の買値。定期便は、積荷の仕入れ値を割っては売らない（60日売れなければ最低売値で売る）。'));
     stops.forEach((st, i) => {
       const box = h('div', { class: 'order-stop' });
-      const rules = h('div', { class: 'order-rules', tabindex: 0, 'aria-label': `停泊地${i + 1}の売買と倉庫` });
+      const rules = h('div', { class: 'order-rules', role: 'group', 'aria-label': `停泊地${i + 1}の売買と倉庫` });
       const fireRules = h('div', { class: 'order-fire-rules' });
       add(box, h('div', { class: 'row' }, h('b', {}, `${i + 1}.`), townPicker(st, i),
         h('span', { style: { flex: 1 } }), stops.length > 2 ? h('button', { class: 'btn tiny danger', onclick: () => { stops.splice(i, 1); draw(); } }, '削除') : null));
@@ -726,16 +730,15 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
           const listed = (st[kind] ||= []);
           const id = (item) => String(item).split('*')[0];
           const choices = goods.filter((g) => stock[g] >= 1 || listed.some((item) => id(item) === g));
-          const refresh = () => { const top = rules.scrollTop; drawRules(); rules.scrollTop = top; };
           const select = h('select', { 'aria-label': `倉庫で${label}品`, onchange: (e) => {
             st[kind] = e.target.value ? [e.target.value] : [];
-            refresh();
+            drawRules();
           } }, h('option', { value: '' }, '—'), goodOpts(id(listed[0] || '')));
           add(rules, h('div', { class: 'row' }, kind === 'unload' ? '倉庫に下ろす' : '倉庫から積む', select, choices.map((g) => {
             const on = listed.some((item) => id(item) === g);
             return h('button', { class: `btn tiny${on ? ' primary' : ''}`, 'aria-pressed': String(on), 'aria-label': `${GOODS[g].name}を${label}`, onclick: () => {
               st[kind] = on ? listed.filter((item) => id(item) !== g) : [...listed, g];
-              refresh();
+              drawRules();
             } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name}${stock[g] >= 1 ? ` ${fmt(Math.floor(stock[g]))}` : ''}`);
           })));
         }
@@ -752,7 +755,8 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
             st[kind].push(entry(g));
             button.setAttribute('disabled', '');
             drawRules();
-            rules.scrollTop = rules.scrollHeight;
+            const rows = [...rules.children].filter((row) => row.firstChild?.textContent === (kind === 'buy' ? '買う' : '売る'));
+            rows.at(-1)?.scrollIntoView?.({ block: 'nearest' });
           } }, goodIcon(g, 'icon-sm'), `${GOODS[g].name} ${fmt(price(g), 1)}`);
           return button;
         })) : null;

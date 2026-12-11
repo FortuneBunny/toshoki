@@ -1,6 +1,7 @@
 // 道を敷く（G3）: 2つの町を結ぶ道を、費用が最も安い経路で引く
 import { astar, gridKey, T, P, GRID_W, GRID_H } from './grid.js';
 import { emit } from './events.js';
+import { findPath } from './caravan.js';
 
 export const PATH_KINDS = {
   trail: { name: '小道', level: P.TRAIL, perTile: 4, note: 'ロバとラクダが速く通れる' },
@@ -19,6 +20,46 @@ export function landPathCut(world, edge) {
     const i = gridKey(x, y);
     return !world.grid.cityAt.has(i) && world.grid.terrain[i] === T.WATER;
   });
+}
+
+function pathTileChanges(grid, kind, tiles) {
+  const changes = [];
+  for (const [x, y] of tiles) {
+    const i = gridKey(x, y);
+    if (grid.cityAt.has(i)) continue;
+    if (kind === 'canal') {
+      if (grid.terrain[i] !== T.WATER) changes.push({ x, y, terrain: T.WATER, path: P.NONE });
+    } else if (grid.path[i] < PATH_KINDS[kind].level) {
+      changes.push({ x, y, path: PATH_KINDS[kind].level });
+    }
+  }
+  return changes;
+}
+
+function roadsCutByCanal(world, changes) {
+  const dug = new Set(changes.map(({ x, y }) => gridKey(x, y)));
+  return world.edges.filter((edge) => edge.kind === 'road' && !landPathCut(world, edge) &&
+    world.grid.edgeTiles[edge.id]?.some(([x, y]) => dug.has(gridKey(x, y))));
+}
+
+export function canalRoadCutText(world, road, planned = false) {
+  return `運河で${world.cities[road.a].name}〜${world.cities[road.b].name}の街道が${planned ? '切れる' : '切れた'}`;
+}
+
+export function pathConstructionPreview(world, from, to, kind, plan) {
+  const grid = { ...world.grid, terrain: world.grid.terrain.slice(), path: world.grid.path.slice() };
+  const changes = pathTileChanges(grid, kind, plan.tiles);
+  const cutRoads = kind === 'canal' ? roadsCutByCanal(world, changes) : [];
+  for (const { x, y, terrain, path } of changes) {
+    const i = gridKey(x, y);
+    if (terrain !== undefined) grid.terrain[i] = terrain;
+    grid.path[i] = path;
+  }
+  const preview = { ...world, grid, routeCache: new Map() };
+  return {
+    days: world.allowedTransports.map((t) => [t, findPath(preview, from, to, t)?.days]),
+    cutRoads: cutRoads.map((road) => ({ road, cartDays: findPath(preview, road.a, road.b, 'cart')?.days })),
+  };
 }
 
 function builtLandPath(world, from, to, kind) {
@@ -134,16 +175,15 @@ export function buildPath(world, from, to, kind) {
   if (world.player.silver < plan.cost) return fail(`銀が足りない（${plan.cost}必要）`);
   world.player.silver -= plan.cost;
   const grid = world.grid;
-  for (const [x, y] of plan.tiles) {
+  const changes = pathTileChanges(grid, kind, plan.tiles);
+  const cutRoads = kind === 'canal' ? roadsCutByCanal(world, changes) : [];
+  for (const change of changes) {
+    const { x, y, terrain, path } = change;
     const i = gridKey(x, y);
-    if (grid.cityAt.has(i)) continue;
-    if (kind === 'canal') {
-      if (grid.terrain[i] !== T.WATER) { grid.terrain[i] = T.WATER; grid.path[i] = P.NONE; world.gridMods.push({ x, y, terrain: T.WATER, path: P.NONE }); }
-    } else if (grid.path[i] < PATH_KINDS[kind].level) {
-      grid.path[i] = PATH_KINDS[kind].level;
-      if (grid.terrain[i] === T.SAND) grid.danger[i] = grid.danger[i] || 0;
-      world.gridMods.push({ x, y, path: grid.path[i] });
-    }
+    if (terrain !== undefined) grid.terrain[i] = terrain;
+    else if (grid.terrain[i] === T.SAND) grid.danger[i] = grid.danger[i] || 0;
+    grid.path[i] = path;
+    world.gridMods.push(change);
   }
   grid.version++;
   world.routeCache?.clear?.();
@@ -161,6 +201,7 @@ export function buildPath(world, from, to, kind) {
   }
   if (kind === 'canal') for (const c of [a, b]) if (!c.tags.includes('port')) c.tags.push('port');
   emit(world, { type: 'path', big: true, text: `${a.name}〜${b.name}に${PATH_KINDS[kind].name}を敷いた！（${plan.newTiles}マス、${plan.cost}銀）` });
+  for (const road of cutRoads) emit(world, { type: 'canalRoadCut', big: true, text: canalRoadCutText(world, road) });
   return { ok: true, cost: plan.cost, tiles: plan.newTiles };
 }
 

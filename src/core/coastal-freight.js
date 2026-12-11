@@ -4,7 +4,6 @@ import { emit } from './events.js';
 import { hashSeed, randInt } from './rng.js';
 import { BALANCE as B } from '../data/balance.js';
 import { transportDef } from '../data/transports.js';
-import { hasTrial } from '../data/trials.js';
 
 const QUANTITY = 150;
 const RATE = 18;
@@ -33,10 +32,8 @@ export function planCoastalFreight(world, saved = []) {
   const orders = [
     { id: 1, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 180, 192) },
     { id: 2, from: 'seikai', to: 'minami', good: 'rice', announce: randInt(rng, 252, 264) },
+    { id: 3, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 320, 332) },
   ];
-  if (hasTrial(world, 's8CoastalFreight3')) {
-    orders.push({ id: 3, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 320, 332) });
-  }
   world.coastalFreight = orders.map((f) => saved.find((x) => x.id === f.id) ?? {
     ...f, loadFrom: f.announce + 8, start: f.announce + 12, end: f.announce + 20,
     ships: [], trips: {}, reserved: QUANTITY, waiting: 0, delivered: 0,

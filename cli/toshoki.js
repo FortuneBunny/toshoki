@@ -666,7 +666,7 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
     148日目から178日目まで待つなら wait 30（途中で止まったら残りの日数で wait）
   shop                                 雇用・輸送手段・工房・道の費用と条件（どこで買えるか）
   ships                                船ごとの今の積荷と直近の定期便の積載
-  freight [list]                       s8 の海上輸送の依頼と到着見込み（南の港・西海港間の直航）
+  freight [list]                       s8 の海上輸送の依頼と到着見込み（南の港・西海港間の直航、粗糖・米・粗糖の順に3件）
                                        1隻1便で150個を完納すると700銀を加算し、報酬は3,850銀。
   freight assign <依頼番号> [船の番号 ...]  船を最大2隻まで指定し直す。省くと解除
   hire [番号] [confirm] [--at 町]      商人を雇う（confirm なしなら費用と候補3人の才能を表示。定期便が回っている町でも雇える）
@@ -854,7 +854,14 @@ function run(world, cmd, pos, opts) {
       if (!plan) throw new Error('その2つの町は結べない（山や海を越えられない）');
       if (pos[3] !== 'confirm') {
         out.push(`${world.cities[a].name}〜${world.cities[b].name}に${G.PATH_KINDS[kind].name}: ${trail ? '格上げ' : '新しく'}${plan.newTiles}マス、${plan.cost}銀（${G.PATH_KINDS[kind].note}）。敷いた道 ${G.pathsBuilt(world)}/${G.pathsAllowed(world)}本。確定するには: path ${pos[0]} ${pos[1]} ${kind} confirm`);
-        for (const t of world.allowedTransports) { const r = G.findPath(world, a, b, t); out.push(`  敷く前の${TRANSPORTS[t].name}: ${r ? `約${r.days}日` : '行けない'}${!r && (kind === 'road' || t !== 'cart') && (t !== 'cart' || kind === 'road') && !TRANSPORTS[t].modes.includes('sea') ? '（敷けば通れる）' : ''}`); }
+        const preview = G.pathConstructionPreview(world, a, b, kind, plan);
+        const time = (days) => days ? `約${days}日` : '行けない';
+        for (const [t, days] of preview.days) {
+          out.push(`  ${TRANSPORTS[t].name}: 工事前 ${time(G.findPath(world, a, b, t)?.days)} → 工事後 ${time(days)}`);
+        }
+        for (const { road, cartDays } of preview.cutRoads) {
+          out.push(`  ${G.canalRoadCutText(world, road, true)}。荷車は${cartDays ? `別の道で約${cartDays}日` : '行けない'}。`);
+        }
         break;
       }
       const r = after(trail ? G.upgradeRoad(world, trail.id) : G.buildPath(world, a, b, kind));

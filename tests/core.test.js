@@ -181,7 +181,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s5: 'db214ee1a4d93fbc41e1db673bae23746d75ecc8ab598dea134f764805090c7d',
     s6: '8b420a7a8f8f89133acb66ff6d8c379e830c7961ed680d797af44710f40b3c98',
     s7: 'd666fc1f9e450cd0caae4dd7729153ef30eee43ea876d78d7804ff93d4548c00',
-    s8: 'fd1edf5ddbe64add13aa453ca64bf9cbe785b858012ff1b96e09dae042e90d52',
+    s8: '0907fb287a559bc26ee10b2f05b1e627b4b49aa8193bb700cd6dadc6989ba639',
     free: 'a5ff41c0d918cd2a987f6f698adc380f4b08af22ff38ee2bf652644dc43c3ebb',
   }, 77: {
     s1: '3eeeda8df82391e01bbe56d6cbdca13fad4db9fa30bff6cbf8d91cc316978759',
@@ -191,7 +191,7 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
     s5: 'c9a481d078d70976187490123f97d8d19e4199bba14a08ad8dbac938e1109473',
     s6: '760ecf7071d796268c4a3eef98f0c0464218652f60ab30d0cc4472956dd1adea',
     s7: '378f88bb9df5b2616922d01d21b9a45b835ba56e5deff6a15e441b5e01dd3f7c',
-    s8: '9b5bc4540a817e8c4c24992084fd16fd28e7d997faac284ab8e73336a9befe77',
+    s8: '0b511782cbab9d18e27d79a27ff9445f22c812bd981da614067868f7740d0aeb',
     free: 'd27c616c75c1ffaffe67e32f06ba8acb56385968fe6a692e979be3165315027b',
   } };
   for (const seed of [42, 77]) for (const id of [...G.SCENARIO_ORDER, 'free']) {
@@ -3109,27 +3109,36 @@ test('s8 の古いセーブは試しの名前を外し、未予告の海上輸�
   assert.deepEqual(trialSave.coastalFreight, w.coastalFreight);
 });
 
-test('s8 の3件目の試しは依頼の乱数だけを使い、予定と進行を保存する', () => {
+test('s8 の3件目は既定で出て、古いセーブでは予告前の日程を作り直し、予告後の進行を引き継ぐ', () => {
   for (const seed of [34001, 34002, 34003]) {
-    const before = startScenario('s8', { seed });
-    const after = startScenario('s8', { seed, trial: 's8CoastalFreight3' });
-    assert.equal(before.coastalFreight.length, 2);
-    assert.deepEqual(after.coastalFreight.slice(0, 2), before.coastalFreight);
-    assert.equal(after.rngState, before.rngState);
+    const after = startScenario('s8', { seed });
+    assert.equal(after.coastalFreight.length, 3);
     const third = after.coastalFreight[2];
     assert.deepEqual([third.id, third.from, third.to, third.good, third.reserved],
       [3, 'minami', 'seikai', 'rawsugar', 150]);
     assert.ok(third.announce >= 320 && third.announce <= 332);
     assert.deepEqual([third.loadFrom - third.announce, third.start - third.announce, third.end - third.start], [8, 12, 8]);
-    assert.deepEqual(G.deserialize(G.serialize(after)).coastalFreight, after.coastalFreight);
+    const legacy = JSON.parse(G.serialize(after));
+    legacy.day = third.announce - 1;
+    legacy.coastalFreight = after.coastalFreight.slice(0, 2);
+    assert.deepEqual(G.deserialize(JSON.stringify(legacy)).coastalFreight, after.coastalFreight);
+    legacy.trials = ['s8CoastalFreight3'];
+    legacy.coastalFreight.push({ ...third, announce: third.announce + 1 });
+    const replanned = G.deserialize(JSON.stringify(legacy));
+    assert.equal(replanned.trials, undefined);
+    assert.equal(replanned.rngState, after.rngState);
+    assert.deepEqual(replanned.coastalFreight, after.coastalFreight);
     after.day = third.announce;
     const ship = G.addMerchant(after, { name: '第三便', city: third.from, transport: 'dhow' });
     assert.ok(G.assignCoastalFreight(after, third.id, [ship.id]).ok);
     updateCoastalFreight(after);
     assert.match(G.drainEvents(after).find((e) => e.type === 'coastalFreight').text, /#3.*粗糖150個.*3850銀/);
-    const saved = G.deserialize(G.serialize(after));
-    assert.deepEqual(saved.trials, ['s8CoastalFreight3']);
-    assert.deepEqual(saved.coastalFreight, after.coastalFreight);
+    const saved = JSON.parse(G.serialize(after));
+    saved.trials = ['s8CoastalFreight3'];
+    saved.coastalFreight[2].announce--;
+    const loaded = G.deserialize(JSON.stringify(saved));
+    assert.equal(loaded.trials, undefined);
+    assert.deepEqual(loaded.coastalFreight, saved.coastalFreight);
   }
 });
 
@@ -3154,7 +3163,7 @@ test('旧セーブの完納済みの報酬は銀を動かさず帳簿に一度�
 test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、予告後の進行を引き継ぐ', () => {
   let w = startScenario('s8', { seed: 111 });
   assert.deepEqual(JSON.parse(G.serialize(w)).coastalFreight, []);
-  const [f, second] = w.coastalFreight;
+  const [f, second, third] = w.coastalFreight;
   assert.ok(f.announce >= 180 && f.announce <= 192);
   assert.ok(second.announce >= 252 && second.announce <= 264);
   assert.deepEqual([f.good, f.from, f.to, second.good, second.from, second.to],
@@ -3192,7 +3201,7 @@ test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、�
   saved.trials = ['s8CoastalFreight150'];
   w = G.deserialize(JSON.stringify(saved));
   assert.equal(w.trials, undefined);
-  assert.deepEqual(w.coastalFreight, [f, second]);
+  assert.deepEqual(w.coastalFreight, [f, second, third]);
   assert.deepEqual(G.getMerchant(w, a.id).travel.freight, a.travel.freight);
   assert.deepEqual(G.getMerchant(w, b.id).travel.freight, b.travel.freight);
   const silver = w.player.silver;
@@ -3804,7 +3813,12 @@ test('s8の運河で途切れた街道は同じ路線番号で敷き直せる', 
   assert.ok(G.buildPath(w, 'post1', 'kohaku', 'road').ok);
   const id = w.edges.find((e) => e.built && e.kind === 'road').id;
   assert.ok(G.findPath(w, 'post1', 'kohaku', 'cart'));
+  const preview = G.pathConstructionPreview(w, 'seikai', 'kohaku', 'canal', G.planPath(w, 'seikai', 'kohaku', 'canal'));
+  assert.equal(preview.cutRoads.find(({ road }) => road.id === id).cartDays, undefined);
+  assert.ok(preview.days.find(([t]) => t === 'dhow')[1] > 0);
+  assert.ok(G.findPath(w, 'post1', 'kohaku', 'cart'));
   assert.ok(G.buildPath(w, 'seikai', 'kohaku', 'canal').ok);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'canalRoadCut').text, /運河で風見の辻〜琥珀京の街道が切れた/);
   w = G.deserialize(G.serialize(w));
   assert.equal(G.findPath(w, 'post1', 'kohaku', 'cart'), null);
   assert.ok(G.landPathCut(w, w.edges.find((e) => e.id === id)));

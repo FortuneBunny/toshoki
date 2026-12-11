@@ -194,7 +194,8 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.ok(G.upgradeRoad(w, 1).ok);
     assert.ok(G.foundPost(w, 35, 73).ok);
     await put(w);
-    await cli('path', 'post2', 'post1', 'canal', 'confirm');
+    assert.match(await cli('path', 'post2', 'post1', 'canal'), /運河で琥珀京〜西海港の街道が切れる。荷車は/);
+    assert.match(await cli('path', 'post2', 'post1', 'canal', 'confirm'), /運河で琥珀京〜西海港の街道が切れた/);
     const cut = await load();
     assert.ok(G.landPathCut(cut, cut.edges.find((e) => e.id === 1)));
     const plan = G.planPath(cut, 'kohaku', 'seikai', 'road');
@@ -781,12 +782,9 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(help, /--trial 名前.*s6Winter173/);
   assert.match(help, /freight \[list\].*s8 の海上輸送/);
   assert.doesNotMatch(help, /s8CoastalFreight150/);
-  assert.match(help, /s8CoastalFreight3.*320〜332日目.*既定は切/);
+  assert.doesNotMatch(help, /s8CoastalFreight3/);
   await cli('new', 's8');
-  assert.match(await cli('help', 'rules'), /試しの決まり（既定は切）[\s\S]*s8CoastalFreight3.*粗糖150個/);
-  assert.equal(G.deserialize(await readFile(target, 'utf8')).coastalFreight.length, 2);
-  await cli('new', 's8', '--trial', 's8CoastalFreight3');
-  assert.match(await cli('help', 'rules'), /s8CoastalFreight3（使用中）/);
+  assert.match(await cli('help', 'rules'), /海上輸送（s8）.*3件目は320〜332日目/);
   assert.equal(G.deserialize(await readFile(target, 'utf8')).coastalFreight.length, 3);
   assert.match(await cli('new', 's6', '--trial', 's6Winter173'), /【試しの決まり】s6Winter173/);
   assert.deepEqual(G.deserialize(await readFile(target, 'utf8')).trials, ['s6Winter173']);
