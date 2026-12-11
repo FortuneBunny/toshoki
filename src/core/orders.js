@@ -217,20 +217,29 @@ export function rushSupplyText(world, city) {
 export function warnFirePass(world, m) {
   const o = m.order;
   const t = m.travel;
-  if (!t || !o || o.paused || t.firePassWarned || !firePassCity(world, t.to)) return;
+  if (!t || !o || o.paused || !firePassCity(world, t.to)) return;
   if (o.pauseWithCargo && (o.pauseNext === true || o.pauseNext === t.to)) return;
   const stop = o.stops[o.next];
-  if (stop?.city !== t.to || stop.firePass) return;
+  if (stop?.city !== t.to) return;
+  if (stop.firePass ? t.firePassWindowWarned : t.firePassWarned) return;
   const city = world.cities[t.to];
   const day = world.day + remainingTravelDays(m);
   const fest = firePassFestival(world, city.id, day, B.rushDays + B.crashDays);
   if (!fest || !rushRipe(world, city)) return;
   const days = fest.start - day;
+  if (stop.firePass && days <= FIRE_PASS_DAYS) return;
   if (days <= B.fireWaitDays && ripeThrough(world, city, fest.start - world.day)) return;
   const goods = fireGoods(stop, city).filter((g) => m.cargo[g] >= 1);
   const charge = Object.fromEntries(goods.map((g) => [g, Math.floor(m.cargo[g])]));
   for (const g of fireCompanions(world, m, city, city.stock, charge)) charge[g] = 1;
   if (!goods.length || igniteWhy(world, city, charge, m)) return;
+  if (stop.firePass) {
+    t.firePassWindowWarned = true;
+    const edit = o.altOn ? 'order alt で臨時の便を組み直す' : `order edit ${o.next + 1} で祭都の停泊地を書き直す`;
+    emit(world, { type: 'orderFireWarn', merchant: m.id, city: city.id, big: true, minor: true,
+      text: `${m.name}の便は会期の外で火が入る見込み。大祭は${fest.start}日目から。見送りが効くのは開幕${FIRE_PASS_DAYS}日前から。この便は${day}日目着で効かない。荷を積んだまま停泊して出発日をずらす（CLI: order pause ${city.id} --hold -m ${m.id}）か、定期便の設定でその停泊地の火入れを一時外す（CLI: ${edit}）。` });
+    return;
+  }
   t.firePassWarned = true;
   const cli = o.altOn ? 'order alt で臨時の便を組み直し' : `order edit ${o.next + 1} で祭都の停泊地を書き直し`;
   const tab = o.altOn ? 'の「臨時の便」' : '';
@@ -573,7 +582,7 @@ export function runOrder(world, m, { depart = true, arrived = false } = {}) {
       const condition = `糖度${Math.round(city.glucose)}、熟す目安${line}。熟待ちは糖度${line - 10}以上で、火入れ用の荷があり、ラッシュ・反動中でなく火が入っていない場合（最大${B.fireWaitDays}日）`;
       const reason = city.glucose < line - 10 ? '未熟で熟待ちの開始条件に届かない' : '未熟で荷または町の状態が熟待ちの条件を満たさない';
       if (visit) visit.result += `。${reason}（${condition}）`;
-      emit(world, { type: 'orderFirePassHold', merchant: m.id, city: city.id, text: `${m.name}の便は開幕日に出発。 ${reason}（${condition}）。火入れ分を持ち越す` });
+      emit(world, { type: 'orderFirePassHold', merchant: m.id, city: city.id, text: `${m.name}の便は開幕日に出発。${reason}（${condition}）。火入れ分を持ち越す` });
     }
     o.fireSince = null;
     o.holding = false;
@@ -610,6 +619,7 @@ export function runOrder(world, m, { depart = true, arrived = false } = {}) {
   const from = m.city;
   const res = departWithExpectation(world, m, target);
   if (res.ok) {
+    if (m.travel.freight) m.travel.freight.orderSince = o.since;
     const old = m.orderLoads || (o.lastLoad ? [o.lastLoad] : []);
     o.lastLoad = { day: world.day, from, to: target, qty: Object.values(m.cargo).reduce((sum, n) => sum + n, 0), used: cargoUsed(m), cap: cargoCap(m) };
     m.orderLoads = [...old, o.lastLoad].slice(-3);

@@ -31,7 +31,9 @@ test('CLIで s8 の海上輸送に船を指定し、期限と2便目の着く日
   const m = G.addMerchant(w, { name: 'ダウ船', city: f.from, transport: 'dhow' });
   await writeFile(save, G.serialize(w));
   assert.match(await cli('freight', 'assign', String(f.id), String(m.id)), /2便目.*期限に間に合わない/);
-  assert.match(await cli('status'), /海上輸送 #1 南の港→西海港 粗糖150個/);
+  const status = await cli('status');
+  assert.match(status, /海上輸送 #1 南の港→西海港 粗糖150個/);
+  assert.doesNotMatch(status, /大口注文:/);
   assert.deepEqual(G.deserialize(await readFile(save, 'utf8')).coastalFreight[0].ships, [m.id]);
   w.events = [];
   w.shifts = [];
@@ -47,8 +49,56 @@ test('CLIで s8 の海上輸送に船を指定し、期限と2便目の着く日
   w.day = f.end - 2 - G.routeInfo(w, m.id, f.to).days;
   await writeFile(save, G.serialize(w));
   assert.match(await cli('wait', '2', '-m', String(m.id)), /最終出航日/);
+
+  w.player.silver = 10000;
+  assert.ok(G.buyTech(w, 'carrack').ok);
+  const large = G.addMerchant(w, { name: '大型の試験船', city: f.from, transport: 'carrack' });
+  large.talent = 'sailor';
+  f.ships = [large.id];
+  w.day = f.end - 1;
+  await writeFile(save, G.serialize(w));
+  const lateStatus = await cli('freight');
+  assert.match(lateStatus, /最終出航日を過ぎた/);
+  assert.doesNotMatch(lateStatus, /回送：約0日|回送が間に合わない/);
+  const depart = (...args) => cli('travel', f.to, '--nowait', '-m', String(large.id), ...args);
+  assert.match(await depart(), /期限外。積み込むには --freight/);
+  assert.match(await cli('merchants'), /大型の試験船.*0\/220.*積荷: 空/);
+  await writeFile(save, G.serialize(w));
+  const forced = await depart('--freight');
+  assert.match(forced, /期限外だが積む/);
+  assert.doesNotMatch(forced, /積み込むには --freight/);
+  assert.match(await cli('merchants'), /大型の試験船.*150\/220.*積荷: 依頼の粗糖150/);
+
+  w.day = f.start;
+  await writeFile(save, G.serialize(w));
+  await depart();
+  assert.match(await cli('wait', '7', '-m', String(large.id)), /報酬\+3850銀/);
+  const ledger = await cli('ledger');
+  assert.match(ledger, /海上輸送の利益 3,?850/);
+  assert.match(ledger, /大型の試験船: 累計損益 3850/);
 });
 
+test('CLIの開幕待ちは商人行で開幕日が分かる', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const save = join(dir, 'run.json');
+  const w = G.createWorld('s5', { seed: 99 });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const { x, y } = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, x, y).ok);
+  const [fest] = w.festivals;
+  const [m] = w.player.merchants;
+  const stops = [{ city: 'saito', firePass: true, sell: [{ good: 'honey', fire: true }] }, { city: 'post1' }];
+  w.day = fest.start - 6;
+  Object.assign(m, { city: 'saito', cargo: { honey: 20 } });
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  m.order.paused = false;
+  G.runOrder(w, m, { arrived: true });
+  assert.equal(m.order.passHolding?.start, fest.start);
+  await writeFile(save, G.serialize(w));
+  const { stdout } = await run(process.execPath, ['cli/toshoki.js', 'status', '--save', save]);
+  assert.match(stdout, new RegExp(`#${m.id} ${m.name}.*\\[定期便・開幕待ち〜${fest.start}日目\\]`));
+});
 test('CLIの定期便の見送りは最新の理由に合う案内だけを付ける', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -731,6 +781,13 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   assert.match(help, /--trial 名前.*s6Winter173/);
   assert.match(help, /freight \[list\].*s8 の海上輸送/);
   assert.doesNotMatch(help, /s8CoastalFreight150/);
+  assert.match(help, /s8CoastalFreight3.*320〜332日目.*既定は切/);
+  await cli('new', 's8');
+  assert.match(await cli('help', 'rules'), /試しの決まり（既定は切）[\s\S]*s8CoastalFreight3.*粗糖150個/);
+  assert.equal(G.deserialize(await readFile(target, 'utf8')).coastalFreight.length, 2);
+  await cli('new', 's8', '--trial', 's8CoastalFreight3');
+  assert.match(await cli('help', 'rules'), /s8CoastalFreight3（使用中）/);
+  assert.equal(G.deserialize(await readFile(target, 'utf8')).coastalFreight.length, 3);
   assert.match(await cli('new', 's6', '--trial', 's6Winter173'), /【試しの決まり】s6Winter173/);
   assert.deepEqual(G.deserialize(await readFile(target, 'utf8')).trials, ['s6Winter173']);
   await cli('new', 's6');

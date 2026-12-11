@@ -4,6 +4,7 @@ import { emit } from './events.js';
 import { hashSeed, randInt } from './rng.js';
 import { BALANCE as B } from '../data/balance.js';
 import { transportDef } from '../data/transports.js';
+import { hasTrial } from '../data/trials.js';
 
 const QUANTITY = 150;
 const RATE = 18;
@@ -11,16 +12,36 @@ const BONUS = 450;
 const SINGLE_TRIP_BONUS = 700;
 const MAX_SHIPS = 2;
 
+function restoreFreightProfit(world, saved) {
+  if (world.stats.freightProfit != null) return;
+  for (const f of saved) {
+    if (!f.delivered) continue;
+    const ships = Object.keys(f.trips || {});
+    const done = f.delivered === QUANTITY;
+    const singleTrip = ships.length === 1 && f.trips[ships[0]] === 1;
+    const reward = f.delivered * RATE + (done ? BONUS + (singleTrip ? SINGLE_TRIP_BONUS : 0) : 0);
+    world.stats.freightProfit = (world.stats.freightProfit || 0) + reward;
+    // 旧セーブでは、複数の船が積んだ場合に受け渡した数量を船別に復元できない。
+    const m = ships.length === 1 && world.player.merchants.find((ship) => ship.id === Number(ships[0]));
+    if (m) m.lifetime = (m.lifetime ?? 0) + reward;
+  }
+}
+
 export function planCoastalFreight(world, saved = []) {
   if (world.scenarioId !== 's8') return;
   const rng = { rngState: hashSeed(`coastal-freight:${world.seed}`) };
-  world.coastalFreight = [
+  const orders = [
     { id: 1, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 180, 192) },
     { id: 2, from: 'seikai', to: 'minami', good: 'rice', announce: randInt(rng, 252, 264) },
-  ].map((f) => saved.find((x) => x.id === f.id) ?? {
+  ];
+  if (hasTrial(world, 's8CoastalFreight3')) {
+    orders.push({ id: 3, from: 'minami', to: 'seikai', good: 'rawsugar', announce: randInt(rng, 320, 332) });
+  }
+  world.coastalFreight = orders.map((f) => saved.find((x) => x.id === f.id) ?? {
     ...f, loadFrom: f.announce + 8, start: f.announce + 12, end: f.announce + 20,
     ships: [], trips: {}, reserved: QUANTITY, waiting: 0, delivered: 0,
   });
+  restoreFreightProfit(world, saved);
 }
 
 export function activeCoastalFreight(world) {
@@ -115,21 +136,28 @@ export function coastalShipText(world, f, m) {
   const there = world.day + (t ? remainingTravelDays(m) : 0);
   const out = [`#${m.id} ${m.name}（${t ? `航行中の便：依頼の積荷${aboard}個・空き${currentSpace}個。帰港後の空き約${space}個` : `積載の空き約${space}個`}）`];
   if (!isShip(m.transport)) return `${out[0]}：船への買い替えが必要`;
-  const { atPort, first, back, second } = coastalShipSchedule(world, f, m, here, there, aboard);
-  // 他の船や寄港時の売買を含めず、今の空きでこの船が往復する場合。
-  const qty = aboard || Math.min(space, f.reserved);
-  const trip = (f.trips?.[m.id] || 0) + (aboard ? 0 : 1);
-  if (!aboard) out.push(Number.isFinite(atPort) ? `出発港への回送：約${atPort - there}日` : '出発港へ回送できない');
-  out.push(`${aboard ? '航行中' : '今から手配'}の${trip}便目（${trip === 1 ? '初便・' : ''}約${qty}個）：${coastalArrivalText(f, first)}`);
-  if (Number.isFinite(second)) {
-    out.push(`出発港へ${back}日目に戻る → ${trip + 1}便目 ${coastalArrivalText(f, second)}`);
+  if (aboard || f.reserved > 0) {
+    const { atPort, first, back, second } = coastalShipSchedule(world, f, m, here, there, aboard);
+    // 他の船や寄港時の売買を含めず、今の空きでこの船が往復する場合。
+    const qty = aboard || Math.min(space, f.reserved);
+    const trip = (f.trips?.[m.id] || 0) + (aboard ? 0 : 1);
+    const atDeparture = !t && m.city === f.from;
+    if (!aboard && !atDeparture) out.push(Number.isFinite(atPort) ? `出発港への回送：約${atPort - there}日` : '出発港へ回送できない');
+    out.push(`${aboard ? '航行中' : '今から手配'}の${trip}便目（${trip === 1 ? '初便・' : ''}約${qty}個）：${coastalArrivalText(f, first)}`);
+    if (f.reserved > 0 && Number.isFinite(second)) {
+      out.push(`出発港へ${back}日目に戻る → ${trip + 1}便目 ${coastalArrivalText(f, second)}`);
+    }
+    const last = lastSailDay(world, f, m);
+    if (last != null) {
+      const missed = !aboard && atPort > last ? (atDeparture ? '（最終出航日を過ぎた）' : '（出発港への回送が間に合わない）') : '';
+      out.push(`最終出航日 ${last}日目${missed}`);
+    }
   }
-  const last = lastSailDay(world, f, m);
-  if (last != null) out.push(`最終出航日 ${last}日目${atPort > last && !aboard ? '（出発港への回送が間に合わない）' : ''}`);
   if (m.order) {
     const days = world.day - (m.order.since ?? world.day);
     const upkeep = (B.merchantWage + transportDef(world, m.transport).upkeep) * (world.player.mods?.upkeep ?? 1) + (m.order.guards || 0) * B.guardWage;
-    const net = days > 0 ? (m.order.profit || 0) / days - upkeep : null;
+    const profit = (m.order.profit || 0) + (m.order.freightProfit || 0);
+    const net = days > 0 ? profit / days - upkeep : null;
     const pause = Math.max(0, f.end - world.day);
     out.push(net == null ? '定期便の純益：集計前' :
       `定期便の純益の目安 ${net.toFixed(1)}銀/日（現行便${days}日間の実績。今日から締切日までの${pause}日間休める場合は約${Math.round(net * pause)}銀分）`);
@@ -137,13 +165,23 @@ export function coastalShipText(world, f, m) {
   return out.join('／');
 }
 
-function deliver(world, f, qty, singleTrip) {
+function deliver(world, f, qty, singleTrip, parcels) {
   if (!qty) return;
   f.delivered += qty;
   const done = f.delivered === QUANTITY;
   const extra = done && singleTrip ? SINGLE_TRIP_BONUS : 0;
   const reward = qty * RATE + (done ? BONUS : 0) + extra;
   world.player.silver += reward;
+  world.stats.freightProfit = (world.stats.freightProfit || 0) + reward;
+  for (const [i, parcel] of parcels.entries()) {
+    const m = world.player.merchants.find((ship) => ship.id === parcel.merchant);
+    if (!m) continue;
+    const share = parcel.qty * RATE + (done && i === parcels.length - 1 ? BONUS + extra : 0);
+    m.lifetime = (m.lifetime ?? 0) + share;
+    if (parcel.orderSince != null && m.order?.since === parcel.orderSince) {
+      m.order.freightProfit = (m.order.freightProfit || 0) + share;
+    }
+  }
   emit(world, { type: 'coastalFreightDelivered', city: f.to, big: true,
     text: `海上輸送 #${f.id} ${GOODS[f.good].name}${qty}個を受け渡した。報酬+${reward}銀。${done ? `完納${extra ? `（1隻1便の加算+${extra}銀）` : ''}` : `残り${QUANTITY - f.delivered}個、期限は${f.end - 1}日目`}` });
 }
@@ -165,11 +203,19 @@ export function updateCoastalFreight(world) {
           text: `海上輸送 #${f.id}：今日は${m.name}が締切に間に合う最終出航日（${world.cities[f.from].name}発）` });
       }
     }
-    if (world.day === f.start) {
+    if (world.day === f.start && f.waiting > 0) {
       // 早着の150個が一便分かは、積み込み時から保存されている便数で判定する。
       const trips = Object.values(f.trips || {}).reduce((sum, n) => sum + n, 0);
-      deliver(world, f, f.waiting, f.waiting === QUANTITY && trips === 1);
+      const parcels = f.waitingParcels || [];
+      const untracked = f.waiting - parcels.reduce((sum, parcel) => sum + parcel.qty, 0);
+      if (untracked > 0) {
+        // 旧セーブの預け荷は、積んだ商人が1人なら帰属を復元できる。
+        const ships = Object.keys(f.trips || {});
+        parcels.unshift({ qty: untracked, merchant: ships.length === 1 ? Number(ships[0]) : null });
+      }
+      deliver(world, f, f.waiting, f.waiting === QUANTITY && trips === 1, parcels);
       f.waiting = 0;
+      delete f.waitingParcels;
     }
     if (world.day !== f.end || f.delivered === QUANTITY) continue;
     const ships = world.player.merchants.filter((m) => f.ships.includes(m.id) && isShip(m.transport));
@@ -211,13 +257,15 @@ export function loadCoastalFreight(world, m, to, days, takeFreight = true) {
   return { id: f.id, good: f.good, qty };
 }
 
-export function unloadCoastalFreight(world, t) {
+export function unloadCoastalFreight(world, m, t) {
   if (!t.freight) return;
   const f = activeCoastalFreight(world).find((x) => x.id === t.freight.id && x.from === t.from && x.to === t.to);
   if (!f) return;
+  const parcel = { qty: t.freight.qty, merchant: m.id, orderSince: t.freight.orderSince };
   if (world.day < f.start) {
     f.waiting += t.freight.qty;
+    (f.waitingParcels ??= []).push(parcel);
     emit(world, { type: 'coastalFreightUnloaded', city: f.to,
       text: `海上輸送 #${f.id} ${GOODS[f.good].name}${t.freight.qty}個が着いた。${f.start}日目まで受け渡し待ち` });
-  } else deliver(world, f, t.freight.qty, t.freight.qty === QUANTITY);
+  } else deliver(world, f, t.freight.qty, t.freight.qty === QUANTITY, [parcel]);
 }

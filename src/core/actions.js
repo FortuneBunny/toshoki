@@ -647,7 +647,7 @@ export function advance(world, days, { stopOn = STOP_TYPES } = {}) {
     const ev = drainEvents(world);
     collected.push(...ev);
     // 定期便の商人が襲われたり、砂漠で飢えたりしても止めない（任せている便。損失は帳簿と記録に残る）
-    if (ev.some((e) => stopOn.has(e.type) && !(e.type === 'portMarketSail' && e.minor) && !(['robbed', 'starve'].includes(e.type) && getMerchant(world, e.merchant)?.order && !getMerchant(world, e.merchant).order.paused))) break;
+    if (ev.some((e) => stopOn.has(e.type) && !(['portMarketSail', 'orderFireWarn'].includes(e.type) && e.minor) && !(['robbed', 'starve'].includes(e.type) && getMerchant(world, e.merchant)?.order && !getMerchant(world, e.merchant).order.paused))) break;
     // 銀が底をついたら止める。ただし30日に1回まで（行ったり来たりで何度も止まらないように）
     if (ev.some((e) => e.type === 'debt') && stopOn === STOP_TYPES && world.day - (world.lastDebtStop ?? -99) >= 30) { world.lastDebtStop = world.day; break; }
   }

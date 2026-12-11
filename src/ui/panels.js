@@ -445,7 +445,8 @@ function overview(app) {
     add(box, h('div', { class: 'section' }, '定期便の成績'));
     for (const m of orders) {
       const days = Math.max(1, world.day - m.order.since);
-      add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, `${m.name}: ${m.order.stops.map((s) => world.cities[s.city].name).join('→')} `, h('span', { class: (m.order.profit || 0) >= 0 ? 'good' : 'bad' }, `${fmt(m.order.profit || 0)}銀（${fmt((m.order.profit || 0) / days, 1)}/日）`), m.order.paused ? ' 停止中' : ''));
+      const profit = (m.order.profit || 0) + (m.order.freightProfit || 0);
+      add(box, h('div', { class: 'dim', style: { fontSize: '12px' } }, `${m.name}: ${m.order.stops.map((s) => world.cities[s.city].name).join('→')} `, h('span', { class: profit >= 0 ? 'good' : 'bad' }, `${fmt(profit)}銀（${fmt(profit / days, 1)}/日）`), m.order.paused ? ' 停止中' : ''));
     }
   }
   return box;
@@ -886,8 +887,9 @@ export function ledgerDialog(app) {
   const orderRows = world.player.merchants.filter((m) => m.order).map((m) => {
     const days = Math.max(0, world.day - (m.order.since ?? world.day));
     const perDay = G.BALANCE.merchantWage + G.transportDef(world, m.transport).upkeep + (m.order.guards || 0) * G.BALANCE.guardWage;
-    const net = (m.order.profit || 0) - perDay * days;
-    return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
+    const freight = m.order.freightProfit || 0;
+    const net = (m.order.profit || 0) + freight - perDay * days;
+    return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)}${freight ? ` ＋ 海上輸送の利益 ${fmt(freight)}` : ''} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
   });
   const body = h('div', {},
     world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom), h('br'), '家訓つきの結果は別に残る。') : null,
@@ -898,6 +900,7 @@ export function ledgerDialog(app) {
       h('dt', {}, '売上'), h('dd', { class: 'num' }, `${fmt(s.revenue)} 銀`),
       h('dt', {}, '仕入れ'), h('dd', { class: 'num' }, `${fmt(s.spent)} 銀`),
       h('dt', {}, '取引の利益'), h('dd', { class: 'num good' }, `${fmt(s.profit)} 銀`),
+      s.freightProfit ? [h('dt', {}, '海上輸送の利益'), h('dd', { class: 'num good' }, `${fmt(s.freightProfit)} 銀`)] : null,
       h('dt', {}, '売却'), h('dd', {}, `${s.sales}回（赤字 ${s.lossSales}回）`),
       h('dt', {}, '読み的中'), h('dd', {}, `${s.hits}回`),
       h('dt', {}, '最長連続黒字'), h('dd', {}, `${world.player.maxStreak}`),

@@ -6,6 +6,7 @@ import { hasTrial, TRIALS } from './trials.js';
 
 export const TRIAL_HELP = {
   s6Winter173: 's6 では毎年173日目から西向きの冬風に変わる。夏風に戻るのは360日目。',
+  s8CoastalFreight3: '320〜332日目に3件目の海上輸送を予告する。南の港から西海港へ粗糖150個を運ぶ。積み込み・受け渡しの日程と報酬は既存の依頼と同じ。既定は切。',
 };
 
 export const activeTrialText = (world) =>

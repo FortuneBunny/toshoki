@@ -3018,7 +3018,7 @@ test('祭都の予告に数周先の開幕待ちを含め、糖度83では入荷
   assert.equal(m.cargo.whitesugar, need);
   assert.equal(m.cargo.rawsugar, 1);
   assert.match(events.find((e) => e.type === 'grandFestStart').text, /町の更新前.*糖度83\/115/);
-  assert.match(events.find((e) => e.type === 'orderFirePassHold').text, /開幕日に出発.*糖度86.*目安115.*糖度105以上/);
+  assert.match(events.find((e) => e.type === 'orderFirePassHold').text, /開幕日に出発。未熟.*糖度86.*目安115.*糖度105以上/);
 });
 
 test('祭都の仕入れ不足に購入数と原因が出る', () => {
@@ -3109,6 +3109,48 @@ test('s8 の古いセーブは試しの名前を外し、未予告の海上輸�
   assert.deepEqual(trialSave.coastalFreight, w.coastalFreight);
 });
 
+test('s8 の3件目の試しは依頼の乱数だけを使い、予定と進行を保存する', () => {
+  for (const seed of [34001, 34002, 34003]) {
+    const before = startScenario('s8', { seed });
+    const after = startScenario('s8', { seed, trial: 's8CoastalFreight3' });
+    assert.equal(before.coastalFreight.length, 2);
+    assert.deepEqual(after.coastalFreight.slice(0, 2), before.coastalFreight);
+    assert.equal(after.rngState, before.rngState);
+    const third = after.coastalFreight[2];
+    assert.deepEqual([third.id, third.from, third.to, third.good, third.reserved],
+      [3, 'minami', 'seikai', 'rawsugar', 150]);
+    assert.ok(third.announce >= 320 && third.announce <= 332);
+    assert.deepEqual([third.loadFrom - third.announce, third.start - third.announce, third.end - third.start], [8, 12, 8]);
+    assert.deepEqual(G.deserialize(G.serialize(after)).coastalFreight, after.coastalFreight);
+    after.day = third.announce;
+    const ship = G.addMerchant(after, { name: '第三便', city: third.from, transport: 'dhow' });
+    assert.ok(G.assignCoastalFreight(after, third.id, [ship.id]).ok);
+    updateCoastalFreight(after);
+    assert.match(G.drainEvents(after).find((e) => e.type === 'coastalFreight').text, /#3.*粗糖150個.*3850銀/);
+    const saved = G.deserialize(G.serialize(after));
+    assert.deepEqual(saved.trials, ['s8CoastalFreight3']);
+    assert.deepEqual(saved.coastalFreight, after.coastalFreight);
+  }
+});
+
+test('旧セーブの完納済みの報酬は銀を動かさず帳簿に一度だけ復元する', () => {
+  const w = startScenario('s8', { seed: 111 });
+  w.day = w.coastalFreight[1].end;
+  w.player.silver = 10000;
+  assert.ok(G.buyTech(w, 'carrack').ok);
+  const m = G.addMerchant(w, { name: '旧セーブの船', city: 'minami', transport: 'carrack' });
+  m.lifetime = -40;
+  for (const f of w.coastalFreight) Object.assign(f, { delivered: 150, reserved: 0, ships: [m.id], trips: { [m.id]: 1 } });
+
+  const loaded = G.deserialize(G.serialize(w));
+  assert.equal(loaded.player.silver, w.player.silver);
+  assert.equal(G.getMerchant(loaded, m.id).lifetime, 7660);
+  assert.equal(loaded.stats.freightProfit, 7700);
+  const again = G.deserialize(G.serialize(loaded));
+  assert.equal(G.getMerchant(again, m.id).lifetime, 7660);
+  assert.equal(again.stats.freightProfit, 7700);
+});
+
 test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、予告後の進行を引き継ぐ', () => {
   let w = startScenario('s8', { seed: 111 });
   assert.deepEqual(JSON.parse(G.serialize(w)).coastalFreight, []);
@@ -3160,6 +3202,10 @@ test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、�
   }
   assert.equal(w.coastalFreight[0].delivered, 150);
   assert.equal(w.player.silver - silver, 3150);
+  assert.equal(w.stats.freightProfit, 3150);
+  assert.equal(G.getMerchant(w, a.id).lifetime, 82 * 18);
+  assert.equal(G.getMerchant(w, b.id).lifetime, 68 * 18 + 450);
+  assert.equal(G.getMerchant(w, b.id).order.freightProfit, 68 * 18 + 450);
   assert.equal(G.activeCoastalFreight(w).length, 0);
 });
 
@@ -3189,7 +3235,7 @@ test('海上輸送は別の寄港を積み込みにせず、期限を過ぎる�
 });
 
 test('1隻1便の完納は早着を保存しても700銀を加算する', () => {
-  for (const early of [false, true]) {
+  for (const early of [false, true, '旧セーブ']) {
     let w = startScenario('s8', { seed: 111 });
     let [f] = w.coastalFreight;
     w.day = f.announce;
@@ -3209,6 +3255,9 @@ test('1隻1便の完納は早着を保存しても700銀を加算する', () => 
     if (early) {
       assert.equal(f.waiting, 150);
       assert.equal(w.player.silver, silver);
+      assert.equal(m.lifetime, 0);
+      assert.doesNotMatch(G.coastalShipText(w, f, m), /便目|回送/);
+      if (early === '旧セーブ') delete f.waitingParcels;
       w = G.deserialize(G.serialize(w));
       [f] = w.coastalFreight;
       w.day = f.start;
@@ -3216,6 +3265,10 @@ test('1隻1便の完納は早着を保存しても700銀を加算する', () => 
     }
     assert.equal(f.delivered, 150);
     assert.equal(w.player.silver - silver, 3850);
+    assert.equal(G.getMerchant(w, m.id).lifetime, 3850);
+    assert.equal(w.stats.freightProfit, 3850);
+    updateCoastalFreight(w);
+    assert.equal(G.getMerchant(w, m.id).lifetime, 3850);
     assert.match(G.drainEvents(w).find((e) => e.type === 'coastalFreightDelivered').text, /1隻1便の加算\+700銀/);
   }
 });
@@ -3544,6 +3597,38 @@ test('s5の火入れの警告は寄港が開幕直前なら開幕待ちを案内
       assert.match(warn.text, new RegExp(`@pass にすれば開幕まで待つ.*次は${next}日目で会期の後.*開幕まで2日待つ`));
     }
   }
+});
+
+test('s5の見送り指定便は開幕11〜20日前に着く危険を警告する', () => {
+  for (const [early, expected] of [[10, false], [11, true], [20, true], [21, false]]) {
+    const w = startScenario('s5', { seed: 99 });
+    const fest = w.festivals[0];
+    const { c, m, stops } = festivalFireOrder(w);
+    stops[0].firePass = true;
+    m.city = stops[1].city = 'ine';
+    const arrival = fest.start - early;
+    w.day = arrival - G.tripDays(G.findPath(w, m.city, c.id, m.transport), m);
+    assert.ok(G.setOrder(w, m.id, { stops }).ok);
+    const warning = G.drainEvents(w).find((e) => e.type === 'orderFireWarn');
+    assert.equal(Boolean(warning), expected);
+    if (warning) {
+      assert.equal(warning.minor, true);
+      assert.match(warning.text, new RegExp(`見送りが効くのは開幕10日前から。この便は${arrival}日目着で効かない。`));
+      assert.match(warning.text, /order pause saito --hold.*火入れを一時外す/);
+      G.warnFirePass(w, m);
+      assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFireWarn'));
+    }
+  }
+});
+
+test('s5の大祭初日は糖度115を下回って熟しが続く理由を表示する', () => {
+  const w = startScenario('s5', { seed: 111 });
+  const [fest] = w.festivals;
+  w.day = fest.start;
+  Object.assign(w.cities.saito, { glucose: 113, ripeNoted: true });
+  updateFestivals(w);
+  const { text } = G.drainEvents(w).find((e) => e.type === 'grandFestStart');
+  assert.match(text, /🔥熟している（糖度113。一度熟すと100以上で保つ／新たに熟す目安115）/);
 });
 
 test('s5の大祭初日に熟した町の案内は更新後の糖度に合う', () => {

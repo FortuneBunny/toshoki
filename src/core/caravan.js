@@ -316,6 +316,6 @@ export function stepTravel(world, m) {
   m.starveWarned = false;
   m.guards = 0;
   m.whLoaded = null;
-  unloadCoastalFreight(world, t);
+  unloadCoastalFreight(world, m, t);
   arriveAt(world, m);
 }

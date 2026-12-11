@@ -8,7 +8,7 @@ import { noticeDay, noticeLeadText } from '../data/heirlooms.js';
 import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { BALANCE as B } from '../data/balance.js';
-import { crashDays, rushRipe, rushRipeLine, igniteKindsText, dietAdvice, dailyDemand, glucoseNeed } from './city.js';
+import { crashDays, rushLineOf, rushRipe, rushRipeLine, igniteKindsText, dietAdvice, dailyDemand, glucoseNeed } from './city.js';
 import { GOODS } from '../data/goods.js';
 import { dietLine } from './advice.js';
 
@@ -76,8 +76,12 @@ function festivalStartText(world, x, showRipe = true) {
   const start = `${c}の大祭が始まった（${x.end - 1}日目まで）${rush}`;
   if (!showRipe || !B.rushIgnite || !city) return start;
   const ripe = rushRipeLine(world, city);
+  const glucose = Math.round(city.glucose);
+  const ripeText = city.glucose < ripe
+    ? `糖度${glucose}。一度熟すと${rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep}以上で保つ／新たに熟す目安${ripe}`
+    : `糖度${glucose}/${ripe}`;
   return start + (rushRipe(world, city)
-    ? `。開幕日の町の更新前：${c}は🔥熟している（糖度${Math.round(city.glucose)}/${ripe}）。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
+    ? `。開幕日の町の更新前：${c}は🔥熟している（${ripeText}）。甘味を持った商人で「🔥火を入れて売る」と、翌日ラッシュ`
     : `。開幕日の町の更新前：${c}はまだ熟していない（糖度${Math.round(city.glucose)}/${ripe}）。食べ物と甘味を届けて熟させよ`);
 }
 

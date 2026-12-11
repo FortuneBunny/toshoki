@@ -294,7 +294,7 @@ function statusText(world, opts = {}) {
   }
   const active = world.contracts.filter((c) => !c.done && !c.failed);
   const freight = G.activeCoastalFreight(world);
-  if (active.length || freight.length) {
+  if (active.length) {
     out.push('大口注文:');
     for (const c of active) {
       // 一番早く着ける商人（町にいる者）から、期限に間に合うかの目安
@@ -304,8 +304,8 @@ function statusText(world, opts = {}) {
       const reach = best ? `。${best.name}なら約${best.days}日で着く${best.days > left ? '（間に合わない）' : ''}` : '';
       out.push(`  #${c.id} ${world.cities[c.city].name}(${c.city}) ${gname(c.good)} ${c.delivered}/${c.qty}  残り${left}日  報酬 ${c.reward}${reach}`);
     }
-    out.push(...freightLines(world, freight));
   }
+  out.push(...freightLines(world, freight));
   if (world.scenario.tutorial) {
     const next = world.scenario.tutorial.find((t) => !t.done(world));
     if (next) out.push(`手引き: ${typeof next.text === "function" ? next.text(world) : next.text}`);
@@ -326,11 +326,16 @@ function freightLines(world, list) {
 
 function merchantLine(world, m) {
   const t = TRANSPORTS[m.transport];
-  const cargo = Object.entries(m.cargo).map(([id, q]) => `${GOODS[id].name}${q}`).join(' ') || '空';
+  const loads = Object.entries(m.cargo).map(([id, q]) => `${GOODS[id].name}${q}`);
+  const freight = m.travel?.freight;
+  if (freight) loads.push(`依頼の${GOODS[freight.good].name}${freight.qty}`);
+  const cargo = loads.join(' ') || '空';
   const where = m.travel
     ? `移動中 → ${world.cities[m.travel.to].name}（あと約${G.remainingTravelDays(m)}日${m.guards ? `、護衛${m.guards}` : ''}${world.day < (m.travel.gangHeldUntil ?? -Infinity) ? `、強盗団に足止め中・${m.travel.gangHeldUntil}日目まで` : ''}${G.travelGangCrossings(world, m).length ? `。🗡 ${G.gangCrossText(world, G.travelGangCrossings(world, m))}` : ''}）`
     : `${world.cities[m.city].name}(${m.city})に滞在`;
-  const order = (m.order ? (m.order.paused ? ' [定期便:停止中]' : m.order.altOn ? ` [臨時の便〜${m.order.alts.find((a) => a.id === m.order.altOn)?.until}日目]` : ' [定期便]') : '') + G.orderShiftWarnings(world, m).map((w) => w.covered ? ` [${w.text}]` : ` ⚠${w.text}`).join('') + (m.settlers ? ` [開拓団${m.settlers.n}人→${world.cities[m.settlers.to].name}]` : '');
+  const hold = m.order?.passHolding;
+  const opening = hold && !m.travel && m.city === hold.city ? hold.start : 0;
+  const order = (m.order ? (m.order.paused ? ' [定期便:停止中]' : opening > world.day ? ` [定期便・開幕待ち〜${opening}日目]` : m.order.altOn ? ` [臨時の便〜${m.order.alts.find((a) => a.id === m.order.altOn)?.until}日目]` : ' [定期便]') : '') + G.orderShiftWarnings(world, m).map((w) => w.covered ? ` [${w.text}]` : ` ⚠${w.text}`).join('') + (m.settlers ? ` [開拓団${m.settlers.n}人→${world.cities[m.settlers.to].name}]` : '');
   return `#${m.id} ${m.name}${m.talent ? `【${G.TALENTS[m.talent].name}】` : ''} ${t.name} ${G.cargoUsed(m)}/${G.cargoCap(m)}  ${where}${order}  積荷: ${cargo}  累計損益 ${Math.round(m.lifetime)}`;
 }
 
@@ -959,6 +964,7 @@ function run(world, cmd, pos, opts) {
     case 'ledger': {
       const s = world.stats;
       out.push(`収入 ${silver(s.revenue)}  仕入れ ${silver(s.spent)}  取引利益 ${silver(s.profit)}`);
+      if (s.freightProfit) out.push(`海上輸送の利益 ${silver(s.freightProfit)}`);
       out.push(`売却 ${s.sales}回（うち赤字 ${s.lossSales}回）  読み的中 ${s.hits}回  移動 ${s.trips}回  大口注文達成 ${s.contracts}  最長連続黒字 ${world.player.maxStreak}`);
       if (s.banditLoss) out.push(`盗賊による損失 約${Math.round(s.banditLoss)}銀`);
       for (const m of world.player.merchants) out.push(`  ${m.name}: 累計損益 ${Math.round(m.lifetime)}`);
@@ -1056,8 +1062,13 @@ function run(world, cmd, pos, opts) {
       }
       if (world.player.silver < 0) out.push('⚠ 銀がマイナス。着いた町で売らないと仕入れができない');
       const freight = plan && G.coastalDepartPlan(world, m, pos[0], plan.days);
-      if (freight) out.push(`海上輸送 #${freight.f.id}：${GOODS[freight.f.good].name}${freight.qty}個、${freight.arrival}日目着見込み、締切${freight.f.end - 1}日目${freight.late ? '（期限外。積み込むには --freight）' : ''}`);
-      const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0), freight: 'no-freight' in opts ? false : 'freight' in opts ? true : undefined }));
+      const takeFreight = 'no-freight' in opts ? false : 'freight' in opts ? true : undefined;
+      if (freight?.qty) {
+        const note = takeFreight === false ? '（--no-freight で積まない）' : freight.late
+          ? (takeFreight ? '（期限外だが積む）' : '（期限外。積み込むには --freight）') : '';
+        out.push(`海上輸送 #${freight.f.id}：${GOODS[freight.f.good].name}${freight.qty}個、${freight.arrival}日目着見込み、締切${freight.f.end - 1}日目${note}`);
+      }
+      const r = after(G.travel(world, m.id, pos[0], { guards: Number(opts.guards || 0), freight: takeFreight }));
       if (!G.cargoUsed(m)) out.push('⚠ 空荷で出発する（直前の取引が失敗していないか確かめよう。相場を見に行くだけならこのままでよい）');
       out.push(`${m.name}が${world.cities[pos[0]].name}へ出発（約${r.days}日）`);
       if ('nowait' in opts) { out.push('（時間は進めていない。ほかの商人にも指示してから wait で進める）'); break; }
@@ -1072,14 +1083,24 @@ function run(world, cmd, pos, opts) {
       const n = Math.max(1, Math.min(120, asked));
       // -m を付けると、その商人が（定期便でも）町に着いたところで止まる
       const watch = opts.merchant ? G.getMerchant(world, opts.merchant)?.id : null;
-      const adv = watch
-        ? (() => { const evs = []; for (let i = 0; i < n; i++) { const a = G.advance(world, 1); evs.push(...a.events); if (a.events.some((e) => ['arrive', 'orderArrive'].includes(e.type) && e.merchant === watch) || a.events.some((e) => ['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn', 'coastalFreight', 'coastalFreightLoadDay', 'coastalFreightLastSail', 'coastalFreightDelivered', 'coastalFreightExpired'].includes(e.type))) break; } return { events: evs }; })()
-        : G.advance(world, n);
-      out.push(...compactEvents(adv.events));
+      const events = [];
+      if (watch) {
+        const stopOn = new Set(['victory', 'defeat', 'aid', 'monsoon', 'rushRipe', 'orderFireWarn', 'coastalFreight', 'coastalFreightLoadDay', 'coastalFreightLastSail', 'coastalFreightDelivered', 'coastalFreightExpired']);
+        for (let i = 0; i < n; i++) {
+          const step = G.advance(world, 1);
+          events.push(...step.events);
+          if (step.events.some((e) =>
+            (e.merchant === watch && ['arrive', 'orderArrive'].includes(e.type)) ||
+            (stopOn.has(e.type) && !(e.type === 'orderFireWarn' && e.minor)))) break;
+        }
+      } else {
+        events.push(...G.advance(world, n).events);
+      }
+      out.push(...compactEvents(events));
       // 町で止まったままの商人を知らせる（取引が1つ失敗して出発せず、9〜11日気づかなかった。32回目の Opus）
       const idle = world.player.merchants.filter((y) => !y.travel && (!y.order || y.order.paused) && !y.settlers);
       if (idle.length && n > 1) out.push(`⚠ 町で止まったままの商人: ${idle.map((y) => `${y.name}（${world.cities[y.city]?.name || ''}${y.order?.paused ? '、定期便は止めている' : ''}）`).join('、')}`);
-      out.push(`（${world.day}日目${asked > 120 ? '。wait は1回120日まで' : ''}${adv.events.some((e) => e.type === 'arrive') ? '。商人が到着したので止まった' : ''}）`);
+      out.push(`（${world.day}日目${asked > 120 ? '。wait は1回120日まで' : ''}${events.some((e) => e.type === 'arrive') ? '。商人が到着したので止まった' : ''}）`);
       break;
     }
     case 'hire': {
@@ -1211,7 +1232,8 @@ function run(world, cmd, pos, opts) {
         for (const x of opts.merchant ? [G.getMerchant(world, opts.merchant)].filter(Boolean) : world.player.merchants) {
           if (!x.order) { out.push(`#${x.id} ${x.name}: 定期便なし`); continue; }
           const days = Math.max(1, world.day - x.order.since);
-          out.push(`#${x.id} ${x.name}: ${x.order.paused ? '（停止中）' : ''}${days}日で損益 ${Math.round(x.order.profit || 0)}銀（1日あたり ${fmt((x.order.profit || 0) / days)}）`);
+          const profit = (x.order.profit || 0) + (x.order.freightProfit || 0);
+          out.push(`#${x.id} ${x.name}: ${x.order.paused ? '（停止中）' : ''}${days}日で損益 ${Math.round(profit)}銀（1日あたり ${fmt(profit / days)}）`);
           if (G.isShip(x.transport)) out.push(`    ${lastOrderLoadText(world, x)}`);
           const fire = G.fireOrderOutlook(world, x);
           if (fire) out.push(`    ${fire}`);

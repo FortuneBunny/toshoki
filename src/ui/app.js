@@ -418,7 +418,7 @@ function flushEvents({ skipTrade = false, quiet = false, events = null } = {}) {
       // 大祭の始まり・逃した知らせ・救いの日も止める（画面だけのテスト7回目の Opus: ▶▶▶ で大祭を2回素通りし、逃したわけはログに流れた）
       case 'orderFireWarn': case 'gang': case 'gangSoon': case 'portMarket': case 'portMarketSail': case 'grandFest': case 'grandFestStart': case 'grandFestMissed': case 'goalRelax': case 'blight': case 'gangHeld': {
         const title = { orderFireWarn: '🎆 会期の外で火入れの見込み', gang: '🗡 強盗団の予告', portMarket: '⚓ 港の市の予告', portMarketSail: '⚓ 出航の目安', gangSoon: '🗡 強盗団が5日後から', grandFest: '🎆 大祭の予告', grandFestStart: '🎆 大祭が始まった', grandFestMissed: '🎆 大祭を逃した', goalRelax: '🎯 目標が変わった', blight: '🌾 不作の予告', gangHeld: '🗡 強盗団に捕まった' }[e.type];
-        if (e.minor) { fx.toast(e.type !== 'portMarketSail' && e.text.length > 90 ? `${e.text.slice(0, 90)}…` : e.text, { icon: 'ui/festival' }); break; }
+        if (e.minor) { fx.toast(!['portMarketSail', 'orderFireWarn'].includes(e.type) && e.text.length > 90 ? `${e.text.slice(0, 90)}…` : e.text, { icon: 'ui/festival' }); break; }
         if (e.type === 'gangHeld') sfx.bad(); else sfx.rare();
         // 「分かった」で、止める前の速さに戻す（5回目の Opus: 押したあと止まったままで、押し直していた）
         if (!app.state.modals) { const was = app.state.speed; setSpeed(0); app.state.modals++; modal(app, title, noticeBody(e), (close) => [h('span', { style: { flex: 1 } }), h('button', { class: 'btn ghost', onclick: close }, '止めたまま'), h('button', { class: 'btn primary', onclick: () => { close(); if (was) setTimeout(() => { if (!app.state.modals && !app.state.hold) setSpeed(was); }, 0); } }, '分かった')]); }
@@ -767,6 +767,7 @@ function renderMerchants() {
     const held = m.travel && w.day < (m.travel.gangHeldUntil ?? -Infinity) ? `。🗡強盗団に足止め中、${m.travel.gangHeldUntil}日目まで` : m.travel && G.travelGangCrossings(w, m).some((x) => x.caught) ? '。🗡⚠この旅で強盗団の区域に入る' : '';
     const where = m.travel ? `→ ${w.cities[m.travel.to].name}（あと${G.remainingTravelDays(m)}日${held}）` : `${w.cities[m.city].name}に滞在`;
     const cargo = Object.entries(m.cargo);
+    const freight = m.travel?.freight;
     const fire = G.fireOrderOutlook(w, m);
     const card = h('div', { class: `mcard ${app.state.selMerchant === m.id ? 'sel' : ''}`, onclick: () => { app.state.selMerchant = m.id; if (!m.travel) app.state.selCity = m.city; app.render(); } },
       h('img', { class: 'portrait', src: `assets/svg/transport/${m.portrait}.svg`, alt: '' }),
@@ -776,7 +777,9 @@ function renderMerchants() {
         fire ? h('div', { class: 'dim', style: { fontSize: '12px' } }, fire, m.order.stops.some((s) => s.firePass) ? '。大祭前は見送る' : '。大祭前の見送りなし') : null,
         h('div', { class: 'cargo-bar' }, h('i', { style: { width: `${(used / cap) * 100}%` } })),
         m.travel ? h('div', { class: 'progress-bar' }, h('i', { style: { width: `${Math.min(100, (m.travel.elapsed / Math.max(1, m.travel.totalDays)) * 100)}%` } })) : null,
-        h('div', { style: { display: 'flex', gap: '2px', flexWrap: 'wrap', minHeight: '18px' } }, cargo.slice(0, 6).map(([g, q]) => h('span', { title: `${GOODS[g].name} ${q}` }, goodIcon(g, 'icon-sm'), h('small', { class: 'num' }, q)))),
+        h('div', { style: { display: 'flex', gap: '2px', flexWrap: 'wrap', minHeight: '18px' } },
+          cargo.slice(0, 6).map(([g, q]) => h('span', { title: `${GOODS[g].name} ${q}` }, goodIcon(g, 'icon-sm'), h('small', { class: 'num' }, q))),
+          freight ? h('small', {}, `依頼の${GOODS[freight.good].name}${freight.qty}`) : null),
         h('div', { class: 'acts' },
           h('button', { class: 'btn small primary', disabled: !!m.travel || undefined, onclick: (e) => { e.stopPropagation(); openTradeFor(m.id); } }, '交易'),
           h('button', { class: 'btn small', disabled: !!m.travel || undefined, onclick: (e) => { e.stopPropagation(); app.pickDestination(m.id); } }, '出発'),

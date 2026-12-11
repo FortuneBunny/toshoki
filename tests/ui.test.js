@@ -611,6 +611,57 @@ test('海上輸送の画面で船を指定すると、到着見込みと指定�
   assert.deepEqual(saved.coastalFreight[0].ships, [m.id]);
 });
 
+test('画面の商人カードと帳簿に海上輸送の積荷と報酬が出る', async (t) => {
+  const { document } = browser(t, '#play=s8&seed=111');
+  await import('../src/ui/app.js?freight-ledger');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const { x, y } = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, x, y).ok);
+  const [f] = w.coastalFreight;
+  w.day = f.start;
+  const m = G.addMerchant(w, { name: '検証船', city: f.from, transport: 'dhow' });
+  assert.ok(G.assignCoastalFreight(w, f.id, [m.id]).ok);
+  const trip = G.travel(w, m.id, f.to);
+  assert.ok(trip.ok);
+  app.render();
+  assert.match(app.els.merchants.textContent, /検証船.*90\/90.*依頼の粗糖90/);
+  G.advance(w, trip.days, { stopOn: new Set() });
+  app.render();
+  document.body.find((e) => e.tag === 'button' && e.textContent === '帳簿').click();
+  assert.match(document.querySelector('.modal').textContent, /海上輸送の利益1,?620 銀.*検証船: 1,?620 銀/);
+});
+
+test('画面に @pass の有効期間外の警告を全文表示し、早送りは続ける', async (t) => {
+  const f = browser(t, '#play=s5&seed=99');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await import('../src/ui/app.js?pass-window-warning');
+  const app = window.__toshoki;
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const { x, y } = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, x, y).ok);
+  const [fest] = w.festivals;
+  const c = w.cities.saito, [m] = w.player.merchants;
+  Object.assign(c, { glucose: 200, glucoseTarget: 200, ripeNoted: true, sweetLevel: 1 });
+  c.stock.rawsugar = 50;
+  Object.assign(m, { city: 'ine', cargo: { honey: G.igniteNeed(c, 'honey', m) + 5 } });
+  const arrival = fest.start - 11;
+  w.day = arrival - G.tripDays(G.findPath(w, m.city, c.id, m.transport), m);
+  G.drainEvents(w);
+  assert.ok(G.setOrder(w, m.id, { stops: [
+    { city: c.id, firePass: true, sell: [{ good: 'honey', fire: true }] }, { city: 'ine' },
+  ] }).ok);
+  app.skip();
+  now += 250;
+  const loop = [...f.intervals.values()].find(({ ms }) => ms === 50).fn;
+  loop();
+  assert.ok(app.state.skip);
+  assert.match(app.els.feed.textContent, new RegExp(`見送りが効くのは開幕10日前から。この便は${arrival}日目着で効かない.*火入れを一時外す`));
+});
+
 test('s8の出航確認では着く日だけ隊商市の買取枠と通常の買取を併記する', async (t) => {
   const { document } = browser(t, '#play=s8&seed=111');
   await import('../src/ui/app.js?screen13-arrival-fair');
