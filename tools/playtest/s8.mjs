@@ -4,17 +4,19 @@ import { placeableTiles } from '../../src/core/district.js';
 // s8 の手で組む筋書き: 琥珀京へ食べ物と甘味と贅沢品を集め、需要施設を建て、高値の品で稼ぐ
 import * as G from '../../src/core/index.js';
 import { coastalFreightPolicy, freightTypes } from './s8-freight.mjs';
+import { advanceBot, fireStops, rushResults, sellCargo, trackRush } from './rush.mjs';
 import { s8Types } from './s8-types.mjs';
 
 export { freightTypes, s8Types };
 
 const { GOODS } = G;
 const NO_STOPS = new Set();
-export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
+export function play(g, seed, cutoff=900, { trial, freight, trace, fire, verbose } = {}) {
   const fam=g.family;
   const FSTART=g.fieldDay;
   const opt=new Set(['civics','fields','cap','post2','mill','refinery',...(g.donate?['donate']:[])]);
   const w = G.createWorld('s8', { seed, trial });
+  if (fire || verbose) trackRush(w, fire);
   G.chooseFamily(w, fam);
   const site = G.foundSites(w, 1)[0];
   G.foundPost(w, site.x, site.y);
@@ -23,7 +25,7 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
   const coastal = freight && coastalFreightPolicy(w, freight, g.reserve, resumeFreight);
   const log=()=>{}; const achieved=[null,null,null]; let lastRevenue=0; const revenues={}; let minSilver=P.silver; let debtDays=0; let beforeTickUnmet=[0,1,2];
   const stop = (city, buy = [], sell = []) => ({ city, buy: buy.map(([good, qty, mx]) => ({ good, qty, max: mx ?? GOODS[good].base * 1.6 })), sell: sell.map((good) => ({ good, min: 0 })) });
-  function order(m, stops, guards = 0, keepAlt=false) { const r = G.setOrder(w, m.id, { stops, keepAlt, guards:0, reserve:g.reserve }); if (!r.ok) log('order fail', m.name, r.error); if(r.ok) { const o=m.order; let p=o.profit; const key=m.job?.label||m.name; revenues[key]=(revenues[key]||0)+(w.stats.revenue-lastRevenue); lastRevenue=w.stats.revenue; Object.defineProperty(o,'profit',{get:()=>p,set:v=>{revenues[key]=(revenues[key]||0)+(w.stats.revenue-lastRevenue); lastRevenue=w.stats.revenue;p=v},enumerable:true,configurable:true}); } return r.ok; }
+  function order(m, stops, guards = 0, keepAlt=false) { const r = G.setOrder(w, m.id, { stops: fireStops(w, stops), keepAlt, guards:0, reserve:g.reserve }); if (!r.ok) log('order fail', m.name, r.error); if(r.ok) { const o=m.order; let p=o.profit; const key=m.job?.label||m.name; revenues[key]=(revenues[key]||0)+(w.stats.revenue-lastRevenue); lastRevenue=w.stats.revenue; Object.defineProperty(o,'profit',{get:()=>p,set:v=>{revenues[key]=(revenues[key]||0)+(w.stats.revenue-lastRevenue); lastRevenue=w.stats.revenue;p=v},enumerable:true,configurable:true}); } return r.ok; }
   const fairRecords=new Map();
   const observeFairs=()=>{for(const x of G.knownShifts(w))if(w.day>=x.start)fairRecords.set(x.id,{id:x.id,good:x.good,start:x.start,end:G.fairEnd(x),sold:x.sold||0,others:x.others||0,want:x.want});};
   const decisions = [];
@@ -31,7 +33,7 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
   function step() {
     observeFairs();
     beforeTickUnmet = G.goalsStatus(w).flatMap((goal, i) => goal.done ? [] : [i]);
-    const { events } = G.advance(w, 1, { stopOn: NO_STOPS });
+    const { events } = advanceBot(w, { stopOn: NO_STOPS });
     coastal?.observe(events);
     const observed = ['shift', 'shiftEnd', 'orderAlt', 'rival', 'orderNote', 'gang', 'gangHeld'];
     for (const event of events) {
@@ -419,7 +421,7 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
     if (l.travel || l.city !== 'kome') return;
     const lines = Object.entries(l.cargo).filter(([good, qty]) => qty >= 1 && G.cityWants(w.cities.kome, good))
       .map(([good, qty]) => ({ good, qty: -Math.floor(qty) }));
-    if (lines.length) G.trade(w, l.id, lines);
+    if (lines.length) sellCargo(w, l, lines);
     if (!G.sendSettlers(w, l.id, target.id).ok) {
       G.resumeOrder(w, l.id);
       return;
@@ -482,7 +484,7 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
           if(g.surge){draft[0].waitFor={good:x.good,qty:quantity};draft[0].sell=[...(draft[0].sell||[]),...G.PROVISIONS.map(good=>({good,min:0,keep:need}))];}
           if(w.scenario.gangs)draft=safeStops(m,draft);
           const win=G.altWindowFor(w,m,x,draft);
-          if(!win.late){const rr=G.setOrderAlt(w,m.id,{stops:draft,from:win.from,until:win.until,shift:x.id});if(rr.ok){covered+=capacity;m.fairCap??={};m.fairCap[x.id]=capacity; decisions.push({day:w.day,shift:x.id,merchant:m.id,good:x.good,fair:x.fair,want:x.want,arrive:win.arrive,quantity});}}
+          if(!win.late){const rr=G.setOrderAlt(w,m.id,{stops:fireStops(w,draft),from:win.from,until:win.until,shift:x.id});if(rr.ok){covered+=capacity;m.fairCap??={};m.fairCap[x.id]=capacity; decisions.push({day:w.day,shift:x.id,merchant:m.id,good:x.good,fair:x.fair,want:x.want,arrive:win.arrive,quantity});}}
         }
         for(const m of candidates) for(const st of G.baseStops(m.order)) for(const v of st.sell||[]) if(st.city===x.low&&v.good===x.good)v.min=w.day>=x.start && w.day<x.end?g.holdMin||100:v.originalMin;
       }
@@ -557,6 +559,7 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
   const day=w.finished?.rank!=='C'&&w.finished?.day ? w.finished.day:null;
   const maximum=Math.max(...achieved.map(x=>x??Infinity));
   return {
+    ...(verbose ? { rush: rushResults(w) } : {}),
     freight: coastal?.results(),
     coastalDelivered: w.coastalFreight?.map(f => f.delivered) || [],
     produced: w.stats.produced,
@@ -583,11 +586,11 @@ export function play(g, seed, cutoff=900, { trial, freight, trace } = {}) {
 }
 
 
-export function simulateS8(label, seed, { trial, trace } = {}) {
+export function simulateS8(label, seed, { trial, trace, fire, verbose } = {}) {
   const freight = freightTypes.find(type => type.label === label);
   const base = s8Types.find(type => type.label === (freight?.base ?? label));
   if (!base) throw Error(`不明な s8 の型: ${label}`);
-  return play(base.g, seed, 900, { trial, freight: freight?.policy, trace });
+  return play(base.g, seed, 900, { trial, freight: freight?.policy, trace, fire, verbose });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -596,6 +599,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     options: {
       seed: { type: 'string', default: '1' },
       trial: { type: 'string' },
+      fire: { type: 'boolean' },
+      verbose: { type: 'boolean' },
     },
   });
   const seed = Number(values.seed);
@@ -603,8 +608,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const labels = positionals.length ? positionals : s8Types.map(type => type.label);
   for (const label of labels) {
     const trace = [];
-    const { rank, day, freight } = simulateS8(label, seed, { trial: values.trial, trace });
+    const { rank, day, freight, rush } = simulateS8(label, seed, { ...values, trace });
     const shipPurchases = trace.filter(event => event[0] === 'ship');
-    console.log(JSON.stringify({ label, seed, rank, day, freight, shipPurchases }));
+    console.log(JSON.stringify({ label, seed, rank, day, freight, shipPurchases, rush }));
   }
 }

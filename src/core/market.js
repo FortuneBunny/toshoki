@@ -2,6 +2,7 @@
 import { BUILDINGS } from '../data/buildings.js';
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
+import { rushRules } from '../data/trials.js';
 import { cityTier, dailyDemand } from './city.js';
 import { CIVICS } from '../data/district.js';
 import { fairActive } from './shifts.js';
@@ -85,7 +86,7 @@ export function unitSell(world, city, id, merchant) {
 export function sellBonus(world, city, id, player = true, eventSale = false) {
   const mods = player ? world.player.mods : null;
   let m = 1;
-  if (isRushSweet(city, id)) m *= 1.15 * (mods?.rushSweetSell ?? 1);
+  if (isRushSweet(city, id)) m *= rushRules(world).rushSweetSell * (mods?.rushSweetSell ?? 1);
   if (mods?.rawInputSell && isRawWorkshopInput(id)) m *= mods.rawInputSell;
   if (player && hayamimiEventSale(world, city, id, eventSale)) m *= 1 + HAYAMIMI_EVENT_BONUS / 100;
   else if (mods?.sell && !eventSale && !eventSaleAt(world, city, id)) m *= 1 + mods.sell;

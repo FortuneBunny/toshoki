@@ -1,14 +1,19 @@
 // 決まった戦略で遊ぶボット。バランスの確認用。
 //   node tools/sim-bots.js [シナリオ...] [--seeds 20] [--bots idle,greedy,known,sweet,random]
+//   node tools/sim-bots.js free --bots wait,manage,pioneer --from 35001 --seeds 200 --fire --trial rushBoost --verbose
 import * as G from '../src/core/index.js';
+import { advanceBot, fireStops, rushResults, sellCargo, trackRush } from './playtest/rush.mjs';
 
 const { GOODS, TRANSPORTS } = G;
 
 function parse() {
   const args = process.argv.slice(2);
-  const opts = { seeds: 20, bots: 'idle,random,known,greedy,sweet,pioneer', scenarios: [] };
+  const opts = { from: 1, seeds: 20, bots: 'idle,random,known,greedy,sweet,pioneer', scenarios: [] };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--seeds') opts.seeds = Number(args[++i]);
+    else if (args[i] === '--from') opts.from = Number(args[++i]);
+    else if (args[i] === '--trial') opts.trial = args[++i];
+    else if (args[i] === '--fire') opts.fire = true;
     else if (args[i] === '--bots') opts.bots = args[++i];
     else if (args[i] === '--verbose') opts.verbose = true;
     else if (args[i] === '--v3') opts.v3 = true; // 版3の定義（町のある形）と比べる
@@ -44,7 +49,7 @@ function sellAll(world, m, cheat, filter = () => true) {
     m.holds[good] = 0;
     lines.push({ good, qty: -q });
   }
-  if (lines.length) G.trade(world, m.id, lines);
+  if (lines.length) sellCargo(world, m, lines);
 }
 
 // 今いる町で何を買ってどこへ行くか
@@ -122,7 +127,7 @@ export const BOTS = {
     const city = world.cities[m.city];
     const goods = world.scenario.goods;
     const sells = Object.entries(m.cargo).filter(([g]) => G.cityWants(city, g)).map(([good, q]) => ({ good, qty: -q }));
-    if (sells.length) G.trade(world, m.id, sells);
+    if (sells.length) sellCargo(world, m, sells);
     const g = goods[Math.floor(Math.random() * goods.length)];
     const n = Math.floor(Math.random() * 15);
     if (n) G.trade(world, m.id, [{ good: g, qty: n }]);
@@ -153,7 +158,7 @@ function trader(world, m, { cheat, onlySweet, keep = false }) {
     const r = G.routeInfo(world, m.id, dest);
     if (r?.desertDays) provisions(world, m, r.days);
     G.travel(world, m.id, dest);
-  } else G.advance(world, 1);
+  } else advanceBot(world);
 }
 
 // ---------- 目標を意識するボット（そこそこ上手いプレイヤーの近似） ----------
@@ -221,7 +226,7 @@ function goalBot(world, m) {
         const wh = world.player.warehouses[plan.at];
         const ws = Math.floor(wh?.stock.whitesugar || 0);
         if (ws > 0) G.warehouse(world, m.id, 'whitesugar', Math.min(ws, G.cargoCap(m) - G.cargoUsed(m)));
-        if (m.cargo.whitesugar && G.cityWants(city, 'whitesugar') && G.quote(world, city, 'whitesugar', -1) > GOODS.whitesugar.base * 0.7) G.trade(world, m.id, [{ good: 'whitesugar', qty: -m.cargo.whitesugar }]);
+        if (m.cargo.whitesugar && G.cityWants(city, 'whitesugar') && G.quote(world, city, 'whitesugar', -1) > GOODS.whitesugar.base * 0.7) sellCargo(world, m, [{ good: 'whitesugar', qty: -m.cargo.whitesugar }]);
         if (m.cargo.whitesugar) {
           const dest = Object.values(world.cities).filter((c) => G.cityWants(c, 'whitesugar') && c.id !== m.city).sort((a, b) => G.midPrice(b, 'whitesugar') - G.midPrice(a, 'whitesugar'))[0];
           if (dest && G.travel(world, m.id, dest.id).ok) return;
@@ -246,7 +251,7 @@ function goalBot(world, m) {
     const t = supplies[(m.id + Math.floor(world.day / 60)) % supplies.length];
     if (m.city === t.to) {
       sellAll(world, m, false);
-      if (m.cargo[t.good]) G.trade(world, m.id, [{ good: t.good, qty: -m.cargo[t.good] }]);
+      if (m.cargo[t.good]) sellCargo(world, m, [{ good: t.good, qty: -m.cargo[t.good] }]);
     }
     if (m.cargo[t.good] && m.city !== t.to) {
       const r = G.routeInfo(world, m.id, t.to);
@@ -387,7 +392,7 @@ export function planOrder(world, m) {
   }
   if (!best) return false;
   const stop = (city, buyL, sellL) => ({ city, buy: buyL ? [{ good: buyL.good, qty: buyL.n, max: buyL.max }] : [], sell: sellL ? [{ good: sellL.good, min: sellL.min }] : [] });
-  return G.setOrder(world, m.id, { stops: [stop(best.a, best.go, best.back), stop(best.b, best.back, best.go)], guards: world.scenario.bandits ? 2 : 0 }).ok;
+  return G.setOrder(world, m.id, { stops: fireStops(world, [stop(best.a, best.go, best.back), stop(best.b, best.back, best.go)]), guards: world.scenario.bandits ? 2 : 0 }).ok;
 }
 function orderBot(world, m, replan) {
   if (m.order && !(replan && world.day - (m.order.since ?? 0) >= replan)) return;
@@ -400,8 +405,9 @@ function orderBot(world, m, replan) {
 BOTS.wait = (world, m) => orderBot(world, m, 0);
 BOTS.manage = (world, m) => orderBot(world, m, 45);
 
-export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, v3 = false) {
-  const world = G.createWorld(scenarioId, { seed, heirloom, v3 });
+export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, v3 = false, { trial, fire, verbose } = {}) {
+  const world = G.createWorld(scenarioId, { seed, heirloom, v3, trial });
+  if (fire || verbose) trackRush(world, fire);
   if (scenarioId === 's5') G.trackFestivalResults(world);
   if (G.isPioneer(world)) pioneerStart(world, fam ?? seed);
   G.drainEvents(world);
@@ -417,7 +423,7 @@ export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, 
       if (at) G.hireMerchant(world, at.id);
     }
     for (const m of world.player.merchants) if (!m.travel) bot(world, m);
-    G.advance(world, 1, { stopOn: new Set() });
+    advanceBot(world, { stopOn: new Set() });
   }
   const s = world.stats;
   return {
@@ -429,6 +435,7 @@ export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, 
     transports: world.player.merchants.map((m) => m.transport).join(','),
     rival: world.rivals.map((r) => `${Math.round(r.silver)}:${JSON.stringify(r.sold)}`).join(' '),
     mine: JSON.stringify(s.soldTotal),
+    ...(verbose ? { rush: rushResults(world) } : {}),
     ...(scenarioId === 's5' ? { festivalResults: G.festivalResults(world) } : {}),
   };
 }
@@ -459,8 +466,18 @@ if (process.argv[1]?.endsWith('sim-bots.js')) {
     const rows = [];
     for (const bot of opts.bots) {
       const results = [];
-      for (let s = 1; s <= opts.seeds; s++) results.push(playBot(sc, s, bot, null, null, opts.v3));
+      for (let s = opts.from; s < opts.from + opts.seeds; s++) results.push(playBot(sc, s, bot, null, null, opts.v3, opts));
       const row = { bot, ...summarize(results) };
+      if (opts.verbose) {
+        const total = (key) => results.reduce((n, r) => n + r.rush[key], 0);
+        const days = results.filter((r) => r.win).map((r) => r.day).sort((a, b) => a - b);
+        const mid = Math.floor(days.length / 2);
+        Object.assign(row, {
+          S率: (100 * results.filter((r) => r.rank === 'S').length / results.length).toFixed(1) + '%',
+          達成日中央: days.length ? (days[mid] + days[days.length - 1 - mid]) / 2 : '-',
+          火入れ: total('fires'), ラッシュ中の甘味: total('qty'), 売上銀: Math.round(total('silver')), 成長停止日数: total('crashDays'),
+        });
+      }
       if (sc === 's5' && opts.verbose) {
         const counts = { fired: 0, noVisit: 0, unripe: 0, quantity: 0, kinds: 0, recoil: 0 };
         for (const run of results) for (const festival of run.festivalResults) counts[festival.result]++;

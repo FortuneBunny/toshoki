@@ -2972,6 +2972,109 @@ function festivalFireOrder(w) {
   return { c, m, need, stops: [{ city: c.id, sell }, { city: 'post1' }] };
 }
 
+test('rushBoost は火を入れた取引の甘味だけを高く買う（手売りと定期便）', () => {
+  for (const trial of ['', 'rushBoost']) {
+    const mult = trial ? 1.25 : 1;
+    for (const auto of [false, true]) {
+      const w = startScenario('s5', { trial });
+      const { c, m, stops } = festivalFireOrder(w);
+      const lines = Object.entries(m.cargo).map(([good, n]) => ({ good, qty: -n }));
+      if (!auto) {
+        m.cargo.wheat = 2;
+        lines.push({ good: 'wheat', qty: -2 });
+      }
+      const normal = G.preview(w, m.id, lines);
+      const fire = G.preview(w, m.id, lines, { ignite: true });
+      for (const row of normal.rows) {
+        const expected = row.total * (row.good === 'wheat' ? 1 : mult);
+        assert.equal(fire.rows.find((r) => r.good === row.good).total, expected);
+      }
+      const before = w.player.silver;
+      if (auto) {
+        m.order = { stops, next: 0 };
+        G.runOrder(w, m, { depart: false });
+      } else {
+        assert.ok(G.trade(w, m.id, lines, { ignite: true }).ok);
+      }
+      assert.equal(c.ignite, w.day);
+      assert.equal(c.rush, 0);
+      assert.ok(Math.abs(w.player.silver - before - fire.silverDelta) < 1e-8);
+      assert.ok(Math.abs(w.stats.revenue - fire.silverDelta) < 1e-8);
+      assert.equal(G.sellValue(w, m, c, 'honey', 1), G.quote(w, c, 'honey', -1));
+    }
+  }
+});
+
+test('rushBoost でも火入れの失敗で銀や荷は動かず、この町で買った分に上乗せは付かない', () => {
+  const w = startScenario('s5', { trial: 'rushBoost' });
+  const { c, m, need } = festivalFireOrder(w);
+  const before = w.player.silver;
+  assert.equal(G.trade(w, m.id, [{ good: 'honey', qty: -1 }], { ignite: true }).ok, false);
+  assert.equal(w.player.silver, before);
+  assert.equal(m.cargo.honey, need + 4);
+  assert.equal(c.ignite, undefined);
+  c.stock.rawsugar = 10;
+  delete m.cargo.rawsugar;
+  assert.ok(G.trade(w, m.id, [{ good: 'rawsugar', qty: 1 }]).ok);
+  const plain = G.sellValue(w, m, c, 'rawsugar', 1);
+  const sale = G.trade(w, m.id, [{ good: 'honey', qty: -need }, { good: 'rawsugar', qty: -1 }], { ignite: true });
+  assert.ok(sale.ok);
+  assert.equal(sale.rows.find((r) => r.good === 'rawsugar').total, plain);
+});
+
+test('rushBoost は翌日からのラッシュの日数・甘味の値と需要・育ちを変える。反動は同じ', () => {
+  for (const trial of ['', 'rushBoost']) {
+    const w = startScenario('s5', { trial });
+    const { c, m, need } = festivalFireOrder(w);
+    const days = trial ? 10 : 8;
+    assert.match(G.rushSupplyText(w, c), new RegExp(`ラッシュは1〜${days}日目`));
+    assert.ok(G.trade(w, m.id, [{ good: 'honey', qty: -need }, { good: 'rawsugar', qty: -1 }], { ignite: true }).ok);
+    G.advance(w, 1, silent);
+    assert.equal(c.rush, days);
+    assert.deepEqual(c.rushTake, { qty: 0, silver: 0 });
+    const loaded = G.deserialize(G.serialize(w));
+    const town = loaded.cities.saito;
+    const normal = { ...town, rush: 0 };
+    const demand = G.dailyDemand(normal, 'honey');
+    assert.ok(demand > 0);
+    assert.ok(Math.abs(G.dailyDemand(town, 'honey') / demand - (trial ? 2.5 : 1.8)) < 1e-9);
+    assert.equal(G.dailyDemand(town, 'wheat'), G.dailyDemand(normal, 'wheat'));
+    assert.equal(G.sellBonus(loaded, town, 'honey'), trial ? 1.45 : 1.15);
+    assert.equal(G.sellBonus(loaded, town, 'wheat'), 1);
+    assert.equal(G.quote(loaded, town, 'honey', 1), G.quote(loaded, normal, 'honey', 1));
+    const growth = G.growthPerDay(town, loaded) - G.growthPerDay(normal, loaded);
+    assert.ok(Math.abs(growth - (trial ? 0.002 : 0.008)) < 1e-9);
+    G.advance(loaded, days - 1, silent);
+    assert.equal(town.rush, 1);
+    const end = G.advance(loaded, 1, silent).events.find((e) => e.type === 'crash' && e.city === town.id);
+    assert.ok(end.text.includes(`${days}日で、甘味`));
+    assert.equal(town.crash, 12);
+    assert.equal(G.growthPerDay(town, loaded), 0);
+    assert.ok(Math.abs(G.dailyDemand(town, 'honey') / G.dailyDemand({ ...town, crash: 0 }, 'honey') - 0.3) < 1e-9);
+    assert.equal(G.sellBonus(loaded, town, 'honey'), 1);
+  }
+});
+
+test('rushBoost はほかの試しと併用でき、開いた交易所でも甘味狂の上乗せが掛かる', () => {
+  const w = startScenario('s6', { trial: 's6Winter173,rushBoost', heirloom: 'amamikyou' });
+  assert.equal(G.winterStart(w), 173);
+  assert.equal(G.rushDays(w), 10);
+  assert.doesNotMatch(rulesText(startScenario('s4', { trial: 'rushBoost' })), /rushBoost|火入れ/);
+  const c = w.cities.post1;
+  c.pop = 3000;
+  const demand = G.dailyDemand(c, 'rawsugar');
+  c.rush = 1;
+  assert.ok(Math.abs(G.dailyDemand(c, 'rawsugar') / demand - 2.5) < 1e-9);
+  assert.equal(G.sellBonus(w, c, 'rawsugar'), 1.45 * 1.25);
+  assert.equal(G.crashDays(w), 18);
+  assert.equal(G.rushDays(startScenario('free', { trial: 'rushBoost' })), 10);
+  assert.equal(G.rushDays(startScenario('free')), 8);
+  const saved = JSON.parse(G.serialize(w));
+  delete saved.trials;
+  const plain = G.deserialize(saved);
+  assert.ok(Math.abs(G.dailyDemand(plain.cities.post1, 'rawsugar') / demand - 1.8) < 1e-9);
+});
+
 test('既定の開幕待ちは次が会期後の便だけを開幕まで止め、セーブから再開する', () => {
   for (const [early, back, holds] of [[6, 'post1', true], [6, 'ine', false], [7, 'post1', false]]) {
     let w = startScenario('s5', { seed: 99 });

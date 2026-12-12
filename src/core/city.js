@@ -1,6 +1,7 @@
 // 町: 生産、消費、糖度、人口、シュガーラッシュとクラッシュ
 import { GOODS, igniteEnabled } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
+import { rushRules } from '../data/trials.js';
 import { rushSupplyText } from './orders.js';
 import { cityWants, goodBase, midPrice, targetStock } from './market.js';
 import { jitter, inStream } from './rng.js';
@@ -37,7 +38,7 @@ export function dailyDemand(city, id, withPrice = true, { wild = true } = {}) {
   if (!withPrice) return d;
   if (g.kind === 'sweet') {
     if (city.civicSat?.teahouse) d *= 1 + 0.1 * city.civicSat.teahouse;
-    if (city.rush > 0) d *= B.rushSweetDemand;
+    if (city.rush > 0) d *= city.rushSweetDemand ?? B.rushSweetDemand;
     if (city.crash > 0) d *= B.crashSweetDemand;
   }
   const p = midPrice(city, id);
@@ -151,7 +152,8 @@ function consume(world, city) {
 }
 
 export const crashDays = (world) => B.crashDays + (world.player.mods?.extraCrashDays || 0);
-const rushGrowth = (world) => B.rushGrowthBonus * (world?.player.mods?.rushGrowth ?? 1);
+export const rushDays = (world) => rushRules(world).rushDays;
+const rushGrowth = (world) => rushRules(world).rushGrowthBonus * (world?.player.mods?.rushGrowth ?? 1);
 
 function growthRate(city, world) {
   const G = city.glucose;
@@ -268,11 +270,11 @@ function rushCycle(world, city) {
     city.rush--;
     if (city.rush === 0) {
       city.crash = crashDays(world);
-      // ラッシュの決算: 8日で売った甘味と、人口の増え（34回目の相談: 何が返ったか数えられなかった）
+      // ラッシュの決算: 期間中に売った甘味と、人口の増え（34回目の相談: 何が返ったか数えられなかった）
       const t = city.rushTake || { qty: 0, silver: 0 };
       const p0 = city.rushPop0 ?? city.pop;
       city.crashPop0 = city.pop;
-      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${B.rushDays}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${crashDays(world)}日）${world.player.mods?.extraCrashDays ? `。甘味狂で${world.player.mods.extraCrashDays}日長い` : ''}。甘味の需要が落ち込み、町は育たない` });
+      emit(world, { type: 'crash', city: city.id, mine: isMine(world, city), text: `${city.name}のシュガーラッシュが終わった。${rushDays(world)}日で、甘味 ${t.qty}個を ${Math.round(t.silver)}銀で売り${t.qty ? '' : '（ラッシュの値で売る荷がなかった）'}、人口 ${Math.floor(p0)}→${Math.floor(city.pop)}（${city.pop >= p0 ? '+' : ''}${Math.floor(city.pop) - Math.floor(p0)}人）。これからシュガークラッシュ（${crashDays(world)}日）${world.player.mods?.extraCrashDays ? `。甘味狂で${world.player.mods.extraCrashDays}日長い` : ''}。甘味の需要が落ち込み、町は育たない` });
     }
     return;
   }
@@ -311,7 +313,7 @@ function rushCycle(world, city) {
     // 熟したままの印も消す（反動のあとは、もう一度熟す条件から。11回目の Sol）
     delete city.ripeNoted;
     if (city.festivalRipe) delete city.festivalRipe;
-    city.rush = B.rushDays;
+    city.rush = rushDays(world);
     city.rushCount = (city.rushCount || 0) + 1;
     city.lastRushDay = world.day;
     city.rushPop0 = city.pop;
@@ -473,7 +475,7 @@ export function cityOutlook(world, city, merchant) {
   const ripe = fire && rushRipe(world, city);
   // 自分の交易所では、ラッシュの育ちの得と、反動の損を並べる（34回目の相談: s4 のオアシスで、甘味を重ねるか絞るかを選べるように）
   const crashCost = B.crashGrowth < 0 ? `人口が1日${(B.crashGrowth * 100).toFixed(1)}%減る` : '町が育たない';
-  const cost = city.founded ? `。ラッシュの${B.rushDays}日は育ちが1日+${(rushGrowth(world) * 100).toFixed(1)}%、続くクラッシュの${crashDays(world)}日は${crashCost}` : '';
+  const cost = city.founded ? `。ラッシュの${rushDays(world)}日は育ちが1日+${(rushGrowth(world) * 100).toFixed(1)}%、続くクラッシュの${crashDays(world)}日は${crashCost}` : '';
   if (city.rush > 0) out.push({ kind: 'rush', text: `🍬ラッシュ中（あと${city.rush}日）。甘味がよく売れる。終わるとクラッシュ${city.founded ? `（${crashDays(world)}日、${crashCost}）` : ''}` });
   else if (city.crash > 0) out.push({ kind: 'crash', text: `💥クラッシュ中（あと${city.crash}日）。甘味が売れにくく、町も育たない${city.founded && B.crashGrowth < 0 ? '（人口が少しずつ減る）' : ''}` });
   else if (ripe && city.ignite != null) {

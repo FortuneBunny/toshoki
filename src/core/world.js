@@ -4,7 +4,7 @@ import { transportDef } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
-import { trialIds } from '../data/trials.js';
+import { hasTrial, trialIds } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
 import { SCENARIOS_V3 } from '../data/scenarios-v3.js';
@@ -119,6 +119,7 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
       pop: c.pop, basePop: c.pop, glucose: c.glucose ?? 75, glucoseTarget: 75, luxury: 1,
       produces: { ...(c.produces || {}) }, stock: {}, rush: 0, crash: 0, rushCount: 0,
       prodMods: {}, demandMods: {}, priceMods: {}, growthMod: 1,
+      ...(hasTrial(world, 'rushBoost') ? { rushSweetDemand: B.trials.rushBoost.rushSweetDemand } : {}),
       ...(sc.goodBases ? { goodBases: sc.goodBases } : {}),
       // 町のないシナリオの古い町: 格は「市場」扱い（宮殿は建てられない）。steady なら人口が動かない
       ...(sc.pioneer ? { oldTown: true } : {}), ...(c.steady ? { steady: true } : {}),

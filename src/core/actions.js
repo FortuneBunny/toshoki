@@ -45,9 +45,9 @@ function idle(world, id) {
   return [m, null];
 }
 
-export function preview(world, mid, lines) {
+export function preview(world, mid, lines, options) {
   const [m, err] = idle(world, mid);
-  return err || previewTrade(world, m, lines);
+  return err || previewTrade(world, m, lines, options);
 }
 
 export function trade(world, mid, lines, { ignite = false } = {}) {

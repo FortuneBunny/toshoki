@@ -35,6 +35,7 @@ export const BALANCE = {
   // シュガーラッシュとクラッシュ
   rushSweetLine: 0.7,        // ラッシュには、その日の甘味の摂取が必要量の70%以上（甘味2種類以上が目安）
   rushDays: 8,
+  rushSweetSell: 1.15,
   rushSweetDemand: 1.8,
   // 34回目の相談: 反動を軽くした（育ちの上乗せ 0.004→0.008、クラッシュ 18→12日、人口は減らずに止まる、
   // クラッシュ中の甘味の糖の効き 0.25→0.5）。ゆっくり育つ町では得、速く育つ町では損になり、町ごとに選ぶ理由が出る
@@ -83,6 +84,7 @@ export const BALANCE = {
   branchMinTier: 2,           // 商館を建てられる町の段階（町以上）
   // 試しで加えた決まり。既定に移したものもここに値を置く。
   trials: {
+    rushBoost: { igniteSweetSell: 1.25, rushDays: 10, rushSweetSell: 1.45, rushSweetDemand: 2.5, rushGrowthBonus: 0.002 },
     kaitakuUpkeep: 2,
     earlyFairs: 8,
     earlyFairMin: 15,

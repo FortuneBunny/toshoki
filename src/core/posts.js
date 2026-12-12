@@ -7,6 +7,7 @@ import { cityTier, dailyDemand } from './city.js';
 import { targetStock } from './market.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
+import { hasTrial } from '../data/trials.js';
 import { BALANCE as B } from '../data/balance.js';
 import { HQ_RANGE, absorbAround, sitePreview, finishSetup } from './pioneer.js';
 
@@ -251,6 +252,7 @@ export function createPost(world, x, y, { id, name, goods = [], founded = false,
     pop, basePop: pop, glucose: 70, glucoseTarget: 75, luxury: 1,
     produces, stock: {}, rush: 0, crash: 0, rushCount: 0,
     prodMods: {}, demandMods: {}, priceMods: {}, growthMod: 1,
+    ...(hasTrial(world, 'rushBoost') ? { rushSweetDemand: B.trials.rushBoost.rushSweetDemand } : {}),
     ...(world.scenario.goodBases ? { goodBases: world.scenario.goodBases } : {}),
   };
   world.cities[id] = c;

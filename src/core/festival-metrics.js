@@ -1,6 +1,6 @@
 import { BALANCE as B } from '../data/balance.js';
 import { GOODS } from '../data/goods.js';
-import { crashDays, igniteNeed, igniteSweetKinds, rushRipe } from './city.js';
+import { rushDays, crashDays, igniteNeed, igniteSweetKinds, rushRipe } from './city.js';
 
 // 計測を始めた世界だけを記録し、セーブやゲーム内の判定には使わない。
 const measurements = new WeakMap();
@@ -65,7 +65,7 @@ export function festivalResults(world) {
   return (world.festivals || []).flatMap(({ id, city, start, end }) => {
     if (world.day < start) return [];
     const fired = record.fires.some((f) => f.city === city && f.day >= start && f.day < end);
-    const recoil = record.fires.some((f) => f.city === city && f.day < start && f.day + 1 + B.rushDays + crashDays(world) > start);
+    const recoil = record.fires.some((f) => f.city === city && f.day < start && f.day + 1 + rushDays(world) + crashDays(world) > start);
     const visit = record.visits.get(id);
     const result = fired ? 'fired' : recoil ? 'recoil' : !visit ? 'noVisit' :
       !visit.ripe ? 'unripe' : visit.lackedKinds ? 'kinds' : 'quantity';

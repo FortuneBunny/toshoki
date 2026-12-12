@@ -14,7 +14,7 @@ import { linkPostHops } from './posts.js';
 import { HEIRLOOMS } from '../data/heirlooms.js';
 import { TALENTS } from '../data/talents.js';
 import { BALANCE } from '../data/balance.js';
-import { TRIALS } from '../data/trials.js';
+import { hasTrial, TRIALS } from '../data/trials.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
 
 export function serialize(world) {
@@ -154,8 +154,11 @@ export function deserialize(json) {
   if (data.scenarioId === 's6' && sc.transports.includes('carrack') && !data.allowedTransports.includes('carrack')) {
     data.allowedTransports.push('carrack');
   }
-  if (sc.goodBases) {
-    for (const c of Object.values(data.cities)) c.goodBases = sc.goodBases;
+  // 町だけで引く相場と需要の補正は、今の決まりに合わせる。
+  for (const c of Object.values(data.cities)) {
+    if (sc.goodBases) c.goodBases = sc.goodBases;
+    if (hasTrial(data, 'rushBoost')) c.rushSweetDemand = BALANCE.trials.rushBoost.rushSweetDemand;
+    else delete c.rushSweetDemand;
   }
   if (sc.festivals) {
     const saved = data.festivals || [];

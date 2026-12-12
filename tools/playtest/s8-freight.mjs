@@ -1,3 +1,4 @@
+import { sellCargo } from './rush.mjs';
 import * as G from '../../src/core/index.js';
 
 export const freightTypes = [
@@ -153,7 +154,7 @@ export function coastalFreightPolicy(world, policy, reserve, resume) {
     // 港で売れる商材を売って船倉を空ける。残りの商材は通常便に戻して運ぶ。
     const lines = Object.entries(m.cargo).filter(([good, qty]) => qty >= 1 && G.cityWants(dock, good))
       .map(([good, qty]) => ({ good, qty: -Math.floor(qty) }));
-    if (lines.length && space(m, f.good) < Math.min(f.reserved, G.cargoCap(m))) G.trade(world, m.id, lines);
+    if (lines.length && space(m, f.good) < Math.min(f.reserved, G.cargoCap(m))) sellCargo(world, m, lines);
     if (!space(m, f.good)) return;
     const result = G.travel(world, m.id, f.to);
     if (result.ok && m.travel.freight?.id === f.id) reports.get(f.id).loaded[m.id] = m.transport;

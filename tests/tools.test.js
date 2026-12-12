@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as G from '../src/core/index.js';
+import { advanceBot, fireStops, rushResults, sellCargo, trackRush } from '../tools/playtest/rush.mjs';
 import { updateMarkets } from '../src/core/markets.js';
 import { updateFestivals } from '../src/core/festivals.js';
 import { updateProduction } from '../src/core/production.js';
@@ -14,6 +15,29 @@ import { createServer } from 'node:net';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
+
+test('火入れを任せたボットは、火入れの売りとラッシュ中の売りを分け、反動で成長が止まった日を数える', () => {
+  const w = G.createWorld('s5', { seed: 42, trial: 'rushBoost' });
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  G.foundPost(w, site.x, site.y);
+  const m = w.player.merchants[0], c = w.cities.saito;
+  Object.assign(c, { glucose: 200, sweetLevel: 1 });
+  c.stock.rawsugar = 5;
+  const n = G.igniteNeed(c, 'honey', m);
+  Object.assign(m, { city: c.id, cargo: { honey: n + 2 } });
+  trackRush(w, true);
+  const [stop] = fireStops(w, [{ sell: [{ good: 'honey' }, { good: 'wheat' }] }]);
+  assert.deepEqual(stop.sell.map((s) => !!s.fire), [true, false]);
+  assert.ok(sellCargo(w, m, [{ good: 'honey', qty: -n }]).ok);
+  advanceBot(w);
+  assert.deepEqual(rushResults(w), { fires: 1, qty: 0, silver: 0, crashDays: 0 });
+  const { silverDelta } = sellCargo(w, m, [{ good: 'honey', qty: -2 }]);
+  for (let i = 0; i < 11; i++) advanceBot(w);
+  assert.deepEqual(rushResults(w), { fires: 1, qty: 2, silver: silverDelta, crashDays: 2 });
+  for (let i = 0; i < 12; i++) advanceBot(w);
+  assert.deepEqual(rushResults(w), { fires: 1, qty: 2, silver: silverDelta, crashDays: 12 });
+});
 
 test('CLIで s8 の海上輸送に船を指定し、期限と2便目の着く日を確認できる', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'toshoki-'));
@@ -223,6 +247,23 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     assert.match(list, /麦畑/);
     assert.doesNotMatch(list, /サトウキビ畑|糖小屋|白糖所/);
     assert.match(await cli('shop'), /製糖所/);
+  });
+
+  await t.test('rushBoost の火入れの見積もりは確定した銀と合う', async () => {
+    assert.match(await cli('new', 's2', '--trial', 'rushBoost'), /【試しの決まり】rushBoost/);
+    const w = setup('s2', { trial: 'rushBoost' });
+    const m = w.player.merchants[0], c = w.cities.kohaku;
+    m.city = c.id;
+    Object.assign(c, { glucose: 160, sweetHist: [1] });
+    c.stock.rawsugar = 10;
+    m.cargo.honey = G.igniteNeed(c, 'honey', m);
+    await put(w);
+    const args = ['sell', 'honey', 'all', '--fire', '-m', String(m.id)];
+    const quote = await cli('quote', ...args);
+    assert.match(quote, /火入れで甘味の売値 \+25%/);
+    assert.match(quote, /ラッシュは1〜10日目/);
+    await cli('trade', ...args);
+    assert.ok(quote.includes(`取引後の銀 ${Math.floor((await load()).player.silver)}`));
   });
 
   await t.test('s2でも町と火入れの見積もりに甘味の便の見込みを出す', async () => {

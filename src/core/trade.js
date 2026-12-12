@@ -1,6 +1,7 @@
 // 売買の確定。交易画面、CLI、定期便はすべてここを通る。
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
+import { hasTrial } from '../data/trials.js';
 import { quote, midPrice, spreadFor, sellBonus } from './market.js';
 import { cargoUsed, cargoCap } from './caravan.js';
 import { emit } from './events.js';
@@ -38,7 +39,7 @@ function noteBought(world, city, good, q) {
 
 // 売りの受け取り額。同じ町で最近買った分は、買値より必ず安くなるように上乗せを外す
 // （評判で手数料が下がると、甘党・ラッシュの上乗せで、同じ町の売り買いだけで儲かったため。12回目の Sol の指摘）
-export function sellValue(world, m, city, good, n) {
+export function sellValue(world, m, city, good, n, ignite = false) {
   if (n <= 0) return 0;
   const marketQty = portMarketQty(world, m, city, good, n);
   const atPortMarket = marketQty === n;
@@ -48,7 +49,9 @@ export function sellValue(world, m, city, good, n) {
     ? quote(world, city, good, -marketQty, true, true) * marketPrice(world, m, city, good, true) - quote(world, city, good, -marketQty)
     : 0;
   const talent = talentPrice(m, good, false);
-  const full = quoted * talent * marketPrice(world, m, city, good, atPortMarket) + marketExtra * talent;
+  let full = quoted * talent * marketPrice(world, m, city, good, atPortMarket) + marketExtra * talent;
+  // 火入れの取引だけ。町で買った分の売り戻しには、ほかの上乗せと同じく付けない。
+  if (ignite && GOODS[good].kind === 'sweet' && hasTrial(world, 'rushBoost')) full *= B.trials.rushBoost.igniteSweetSell;
   const k = Math.min(n, recentBought(world, city, good));
   if (k <= 0) return full;
   const s = spreadFor(world, city);
@@ -57,7 +60,7 @@ export function sellValue(world, m, city, good, n) {
   return full * ((n - k) / n) + Math.min(full, plain) * (k / n);
 }
 
-export function previewTrade(world, m, lines) {
+export function previewTrade(world, m, lines, { ignite = false } = {}) {
   lines = mergeLines(lines);
   const city = world.cities[m.city];
   const errors = [];
@@ -87,7 +90,7 @@ export function previewTrade(world, m, lines) {
       // 隊商市の総量・港の買い取りの空きで、売れる数が減る（頼んだ数と見積もりがそのまま出ていた。31回目の Opus）
       const want = Math.min(-qty, have);
       const n = wants ? Math.min(want, fairRoom(world, city, good), portRoom(world, m, city, good)) : 0;
-      const gain = sellValue(world, m, city, good, n);
+      const gain = sellValue(world, m, city, good, n, ignite);
       silverDelta += gain;
       cargoDelta -= n * g.weight;
       rows.push({ good, qty: -n, total: gain, ...(n < want ? { capped: want } : {}) });
@@ -126,7 +129,7 @@ export const profitText = (amount) => amount < 0.5 ? String(Number(amount.toPrec
 export function executeTrade(world, m, lines, { auto = false, ignite = false } = {}) {
   // 売りを先に（売った銀で買えるように）
   lines = mergeLines(lines).sort((a, b) => a.qty - b.qty);
-  const pv = previewTrade(world, m, lines);
+  const pv = previewTrade(world, m, lines, { ignite });
   if (!pv.ok) return pv;
   const city = world.cities[m.city];
   if (ignite) {
@@ -164,7 +167,7 @@ export function executeTrade(world, m, lines, { auto = false, ignite = false } =
       // 読み的中: 出発時に知っていた相場より高く売れたか
       const expected = m.expected?.city === city.id ? m.expected.prices[good] : undefined;
       const actualMid = midPrice(city, good);
-      const gain = sellValue(world, m, city, good, n);
+      const gain = sellValue(world, m, city, good, n, ignite);
       const basis = (m.cost[good] || 0) * n;
       // この町で最近自分が買った分の売り戻しは、目標の取引量と大口注文に数えない。
       // 個数で差し引く（よそで買った品を少し混ぜると、売り戻しが数えられたため。13回目の Opus の指摘）

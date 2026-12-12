@@ -358,6 +358,27 @@ test('港の交易画面は今の枠、回復日、次の市と赤字の見積�
   assert.match(modal().textContent, /市が閉じる148日目から/);
 });
 
+test('画面の #trial=rushBoost で火入れのときの銀とラッシュの期間を出す', async (t) => {
+  const { document } = browser(t, '#trial=rushBoost&seed=42');
+  await import('../src/ui/app.js?rush-boost');
+  const app = window.__toshoki;
+  app.startScenario('s5');
+  const w = app.world;
+  G.chooseFamily(w, G.familyList(w)[0].id);
+  const site = G.foundSites(w, 1)[0];
+  assert.ok(G.foundPost(w, site.x, site.y).ok);
+  const m = w.player.merchants[0], c = w.cities.saito;
+  Object.assign(c, { glucose: 200, sweetLevel: 1 });
+  c.stock.rawsugar = 10;
+  m.city = c.id;
+  m.cargo.honey = G.igniteNeed(c, 'honey', m);
+  openTrade(app, m.id);
+  const input = document.body.querySelector('input[aria-label="蜂蜜の数量"]');
+  input.value = String(-m.cargo.honey);
+  input.dispatchEvent(new Event('change'));
+  assert.match(document.querySelector('.trade-modal').textContent, /甘味の売値 \+25%で取引後の銀 .*ラッシュは1〜10日目/);
+});
+
 test('町で買い戻した分だけなら、火入れボタンを押せず理由が出る', (t) => {
   const { document } = browser(t);
   const world = G.createWorld('s5', { seed: 42, v3: true });

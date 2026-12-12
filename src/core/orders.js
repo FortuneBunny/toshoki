@@ -1,4 +1,4 @@
-import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf, rushRipeLine, crashDays, igniteWhy } from './city.js';
+import { dailyDemand, rushRipe, igniteNeed, igniteSweetKinds, rushLineOf, rushRipeLine, rushDays, crashDays, igniteWhy } from './city.js';
 import { canBuyTransportAt, buyTransport } from './actions.js';
 // 到着時の処理と定期便（自動化）
 // order = { stops: [{ city, sell: [{ good, min }], buy: [{ good, qty, max }], unload: [good], load: [good] }], next: 0, paused: false }
@@ -189,7 +189,7 @@ export function fireOrderOutlook(world, m, stops = m.order?.stops || [], { fromD
 export function rushSupplyText(world, city) {
   if (!igniteEnabled(world) || !rushRipe(world, city)) return '';
   const first = world.day + 1;
-  const last = world.day + B.rushDays;
+  const last = world.day + rushDays(world);
   const arrivals = [];
   for (const m of world.player.merchants) {
     const stops = m.order && !m.order.paused ? m.order.stops : [];
@@ -202,7 +202,7 @@ export function rushSupplyText(world, city) {
     }
     const loop = stops.length ? cycleDays(world, m, stops, 0) : 0;
     if (!loop || !Number.isFinite(loop)) continue;
-    for (let i = 0; i < stops.length * (1 + Math.ceil(B.rushDays / loop)) && day <= last; i++) {
+    for (let i = 0; i < stops.length * (1 + Math.ceil(rushDays(world) / loop)) && day <= last; i++) {
       const index = ((m.order.next || 0) + i) % stops.length;
       const stop = stops[index];
       const path = findPath(world, from, stop.city, m.transport);
@@ -228,7 +228,7 @@ export function warnFirePass(world, m) {
   if (stop.firePass ? t.firePassWindowWarned : t.firePassWarned) return;
   const city = world.cities[t.to];
   const day = world.day + remainingTravelDays(m);
-  const fest = firePassFestival(world, city.id, day, B.rushDays + B.crashDays);
+  const fest = firePassFestival(world, city.id, day, rushDays(world) + B.crashDays);
   if (!fest) return;
   const days = fest.start - day;
   if (stop.firePass && days <= FIRE_PASS_DAYS) return;

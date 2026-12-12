@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { createInterface } from 'node:readline';
 import * as G from '../src/core/index.js';
 import { rulesText, ruleText, activeTrialText, TRIAL_HELP } from '../src/data/help.js';
-import { TRIALS } from '../src/data/trials.js';
+import { hasTrial, TRIALS } from '../src/data/trials.js';
 import { outsideFeeText, postCostText, sellHeirloomText } from '../src/ui/heirloomText.js';
 import { postUpgradeText } from '../src/ui/postUpgradeText.js';
 
@@ -570,11 +570,11 @@ function parseTradeLines(pos) {
 }
 
 const notes = [];
-function resolveAll(world, m, lines) {
+function resolveAll(world, m, lines, ignite) {
   const city = world.cities[m.city];
   // 売りを先に確定させ、空いた積載と入る銀を見込んでから「買えるだけ」を計算する
   const sells = lines.filter((l) => l.qty < 0).map((l) => (l.qty === -Infinity ? { good: l.good, qty: -(m.cargo[l.good] || 0) } : l)).filter((l) => l.qty);
-  const sale = G.previewTrade(world, m, sells);
+  const sale = G.previewTrade(world, m, sells, { ignite });
   let room = G.cargoCap(m) - sale.cargoAfter;
   let money = world.player.silver + sale.silverDelta;
   const buys = [];
@@ -645,7 +645,7 @@ function helpText(world) {
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
     --trial 名前   試しの決まりを入れる（既定は切。複数はカンマ区切り） ${TRIALS.join(' / ')}
-${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
+${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id === 'rushBoost' ? '火入れのできるシナリオ' : id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -991,8 +991,11 @@ function run(world, cmd, pos, opts) {
     }
     case 'quote': {
       const m = needIdle(world, opts);
-      const lines = resolveAll(world, m, parseTradeLines(pos));
-      const pv = G.preview(world, m.id, lines);
+      const lines = resolveAll(world, m, parseTradeLines(pos), opts.fire);
+      const normal = G.preview(world, m.id, lines);
+      const ignite = opts.fire && hasTrial(world, 'rushBoost') && !G.previewIgnite(world, m, normal.rows);
+      const pv = ignite ? G.preview(world, m.id, lines, { ignite }) : normal;
+      if (ignite) out.push('🔥火入れで甘味の売値 +25%');
       const city = world.cities[m.city];
       for (const r of pv.rows) {
         if (r.qty <= 0) out.push(...G.portQuoteLines(world, m, city, r.good, r.capped ?? -r.qty));
@@ -1010,7 +1013,7 @@ function run(world, cmd, pos, opts) {
         }
         // 1個目と最後の1個の値段（まとめて買うほど値上がり、売るほど値下がりする）
         const n = Math.abs(r.qty);
-        const amount = (q) => r.qty < 0 ? G.sellValue(world, m, city, r.good, q) : G.quote(world, city, r.good, q) * G.talentPrice(m, r.good, true);
+        const amount = (q) => r.qty < 0 ? G.sellValue(world, m, city, r.good, q, ignite) : G.quote(world, city, r.good, q) * G.talentPrice(m, r.good, true);
         const first = amount(1);
         const last = n > 1 ? Math.abs(r.total) - amount(n - 1) : first;
         const effect = r.qty < 0 ? sellHeirloomText(world, city, r.good, m) : '';
@@ -1033,7 +1036,7 @@ function run(world, cmd, pos, opts) {
     }
     case 'trade': {
       const m = needIdle(world, opts);
-      const lines = resolveAll(world, m, parseTradeLines(pos));
+      const lines = resolveAll(world, m, parseTradeLines(pos), opts.fire);
       if (!lines.length) throw new Error('取引する数量が0');
       out.push(...notes.splice(0));
       // まとめ買いで単価が大きく上がるなら、買う前に知らせる（取引はそのまま行う）

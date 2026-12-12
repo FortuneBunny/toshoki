@@ -1,6 +1,7 @@
 // RimWorld 風の交易画面
 // 左が商人の積荷、右が町の在庫。矢印は「品物が動く方向」。< で買う（町→積荷）、> で売る（積荷→町）。
 // 動かせない方向のボタンは隠し、数量が0でなければ外側のボタンが「0」（リセット）になる。
+import { hasTrial } from '../data/trials.js';
 import * as fx from './juice.js';
 import { h, add, clear, goodIcon, icon, fmt } from './dom.js';
 import { sparkline } from './sparkline.js';
@@ -294,7 +295,10 @@ export function openTrade(app, merchantId) {
     // 火入れの見込み: 入らないなら、わけを数で出して押せなくする（画面だけのテスト7回目の Sol: 押してから不発と売りが確定した）
     const showFire = ripe && city.ignite == null;
     const fireWhy = showFire ? G.previewIgnite(world, m, pv.rows) : null;
-    const fireNote = showFire ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, (fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') + G.rushSupplyText(world, city)) : null;
+    const boosted = showFire && !fireWhy && hasTrial(world, 'rushBoost');
+    const firePreview = boosted ? G.preview(world, m.id, lines(), { ignite: true }) : pv;
+    const firePrice = boosted ? `。甘味の売値 +25%で取引後の銀 ${fmt(world.player.silver + firePreview.silverDelta)}` : '';
+    const fireNote = showFire ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, (fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）' + firePrice) + G.rushSupplyText(world, city)) : null;
     const footer = h('footer', {},
       h('button', { class: 'btn ghost', onclick: () => { for (const k of Object.keys(qty)) qty[k] = 0; render(); } }, 'リセット'),
       h('button', { class: 'btn ghost', onclick: close }, 'キャンセル'),
@@ -303,7 +307,7 @@ export function openTrade(app, merchantId) {
       h('button', { class: 'btn primary', disabled: !lines().length || !pv.ok || undefined, onclick: (e) => accept(e, true) }, '確定して出発…'),
       h('button', { class: 'btn primary', disabled: !lines().length || !pv.ok || undefined, onclick: (e) => accept(e, false) }, '取引を確定'),
       // 火入れ（35回目の相談）: 熟した町でだけ出す。ふつうの確定では火は入らない
-      showFire ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !pv.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
+      showFire ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !firePreview.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
 
     const freight = G.isShip(m.transport) ? G.activeCoastalFreight(world)
       .filter((f) => f.from === city.id || f.to === city.id).map((f) => coastalFreightDetails(app, f)) : [];
