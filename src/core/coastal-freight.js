@@ -156,8 +156,10 @@ export function coastalShipText(world, f, m) {
     const profit = (m.order.profit || 0) + (m.order.freightProfit || 0);
     const net = days > 0 ? profit / days - upkeep : null;
     const pause = Math.max(0, f.end - world.day);
-    out.push(net == null ? '定期便の純益：集計前' :
-      `定期便の純益の目安 ${net.toFixed(1)}銀/日（現行便${days}日間の実績。今日から締切日までの${pause}日間休める場合は約${Math.round(net * pause)}銀分）`);
+    const period = `今日から締切日までの${pause}日間`;
+    out.push(net == null ? '定期便の純益：集計前' : net < 0
+      ? `定期便は1日あたり${(-net).toFixed(1)}銀の赤字（現行便${days}日間の実績。${period}続けると約${Math.round(-net * pause)}銀の赤字）`
+      : `定期便の純益の目安 ${net.toFixed(1)}銀/日（現行便${days}日間の実績。${period}休める場合は約${Math.round(net * pause)}銀分）`);
   }
   return out.join('／');
 }

@@ -1065,6 +1065,19 @@ test('セーブは使っているシナリオの変更と範囲内の道だけ�
   assert.equal(loaded.grid.path[G.gridKey(0, 1)], G.P.ROAD);
 });
 
+test('s4の砂漠ではなつめやしや干しぶどうより先に麦を食べる', () => {
+  const w = startScenario('s4', { seed: 201 });
+  const [m] = w.player.merchants;
+  w.scenario = { ...w.scenario, bandits: false };
+  m.cargo = { raisins: 5, dates: 5, wheat: 2 };
+  assert.ok(G.travel(w, m.id, 'hari').ok);
+  m.travel.i = m.travel.tiles.findIndex(([x, y]) => G.needsFood(w.grid, G.gridKey(x, y)));
+  m.hunger = 3;
+  G.stepTravel(w, m);
+  assert.deepEqual(m.cargo, { raisins: 5, dates: 4 });
+  assert.deepEqual(G.EAT_ORDER, ['millet', 'wheat', 'rice', 'dates', 'raisins']);
+});
+
 test('砂漠で最後の食料を食べ、盗賊に最後の積荷を奪われると仕入れ値も消える', () => {
   const w = G.createWorld('s8', { seed: 1, v3: true });
   const m = w.player.merchants[0];
@@ -1493,6 +1506,23 @@ test('評判と才能があっても、同じ町で買って売るだけでは�
     }
     assert.ok(w.player.silver < s0, `${talent}: ${s0} → ${w.player.silver}`);
   }
+});
+
+test('s2で同じ町の大口注文が重なっても、同じ荷を二度数えない', () => {
+  const w = startScenario('s2', { seed: 1 });
+  const [m] = w.player.merchants;
+  const order = { city: m.city, good: 'dates', qty: 8, delivered: 0, deadline: 30, reward: 78 };
+  w.contracts = [{ ...order, id: 1 }, { ...order, id: 2 }];
+  m.cargo = { dates: 18 };
+  const sell = (n) => G.trade(w, m.id, [{ good: 'dates', qty: -n }]);
+  assert.ok(sell(5).ok);
+  assert.deepEqual(w.contracts.map((c) => c.delivered), [5, 0]);
+  assert.equal(sell(7).fx.filter((f) => f.type === 'contract').length, 1);
+  assert.deepEqual(w.contracts.map((c) => c.delivered), [8, 4]);
+  assert.equal(w.stats.contracts, 1);
+  assert.ok(sell(6).ok);
+  assert.deepEqual(w.contracts.map((c) => c.delivered), [8, 8]);
+  assert.equal(w.stats.contracts, 2);
 });
 
 test('全部売っても、同じ町での売り戻しは目標の取引量に数えない（12回目 Sol）', () => {
@@ -2013,6 +2043,32 @@ test('臨時の便の下書きは、積む町と隊商市の往復。隊商市�
   // 隊商市が閉じる間際に、遠くの町から戻る途中なら「間に合わない」
   while (w.day < G.fairEnd(x) - 8) G.advance(w, 1, { stopOn: new Set() });
   assert.equal(G.altWindowFor(w, m, x, draft).late, true);
+});
+
+test('s7の隊商市は白都から戻る日の端数で最終日に間に合うかが変わる', () => {
+  for (const start of [3, 10, 11]) {
+    const w = startScenario('s7', { seed: 201 });
+    const [m] = w.player.merchants;
+    const [x] = w.shifts;
+    G.advance(w, start, silent);
+    assert.ok(G.setOrder(w, m.id, { stops: [{ city: 'post1', load: ['whitesugar'] },
+      { city: 'hakuto', sell: [{ good: 'whitesugar' }] }] }).ok);
+    G.advance(w, x.announce - w.day, silent);
+    const stops = G.altDraftFor(w, m, x);
+    const win = G.altWindowFor(w, m, x, stops);
+    assert.equal(win.ready, start + 34);
+    if (start === 3) {
+      // 22日目の予告から戻るまで15日、交易所から市まで19日
+      assert.equal(win.ready - w.day, 15);
+      assert.equal(win.days, 19);
+      assert.equal(win.arrive, 56);
+    }
+    assert.equal(win.late, start === 11);
+    assert.ok(G.setOrderAlt(w, m.id, { stops, from: win.from, until: win.until, shift: x.id }).ok);
+    const { events } = G.advance(w, win.lastSale - w.day, silent);
+    const arrived = events.find((e) => e.type === 'orderArrive' && e.city === x.fair);
+    assert.equal(arrived?.day, win.late ? undefined : win.arrive);
+  }
 });
 
 test('s7: ライバルの隊商も市の総量を取り合う。残りの分しか売らず、売れ残りは積んだまま次の町へ運ぶ', () => {
@@ -3160,6 +3216,19 @@ test('旧セーブの完納済みの報酬は銀を動かさず帳簿に一度�
   assert.equal(again.stats.freightProfit, 7700);
 });
 
+test('海上輸送で赤字の定期便は、続けた場合の赤字の額を出す', () => {
+  const w = startScenario('s8', { seed: 111 });
+  const [f] = w.coastalFreight;
+  w.day = f.loadFrom - 1;
+  const m = G.addMerchant(w, { name: '一番船', city: f.from, transport: 'dhow' });
+  assert.ok(G.setOrder(w, m.id, { hold: true, stops: [{ city: f.from }, { city: f.to }] }).ok);
+  m.order.since = w.day - 10;
+  m.order.profit = -70;
+  const text = G.coastalShipText(w, f, m);
+  assert.match(text, /1日あたり11.0銀の赤字.*13日間続けると約143銀の赤字/);
+  assert.doesNotMatch(text, /約-/);
+});
+
 test('s8 の海上輸送は手動便と臨時の便で分けて完納でき、予告後の進行を引き継ぐ', () => {
   let w = startScenario('s8', { seed: 111 });
   assert.deepEqual(JSON.parse(G.serialize(w)).coastalFreight, []);
@@ -3628,6 +3697,30 @@ test('s5の見送り指定便は開幕11〜20日前に着く危険を警告す�
       assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFireWarn'));
     }
   }
+});
+
+test('s5の見送り指定便が着く日に祭都が熟すなら、前日に一度だけ警告する', () => {
+  const w = startScenario('s5', { seed: 99 });
+  const { c, m, stops } = festivalFireOrder(w);
+  stops[0].firePass = true;
+  m.city = stops[1].city = 'ine';
+  const arrival = w.festivals[0].start - 15;
+  w.day = arrival - Math.ceil(G.findPath(w, m.city, c.id, m.transport).total);
+  Object.assign(c, { glucose: 80, glucoseTarget: 80, ripeNoted: false });
+  assert.ok(G.setOrder(w, m.id, { stops }).ok);
+  assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFireWarn'));
+  while (G.remainingTravelDays(m) > 2) { w.day++; G.stepTravel(w, m); }
+  // 道中に食卓が豊かになり、前日はまだ熟さず、着く日に熟す
+  for (const g of w.scenario.goods) c.stock[g] = 500;
+  const { events } = G.advance(w, 1, silent);
+  assert.ok(!G.rushRipe(w, c));
+  const warning = events.find((e) => e.type === 'orderFireWarn');
+  assert.match(warning.text, /今日の食卓が続くと、着く日までに祭都が熟し/);
+  assert.ok(warning.minor);
+  G.warnFirePass(w, m);
+  assert.ok(!G.drainEvents(w).some((e) => e.type === 'orderFireWarn'));
+  G.advance(w, 1, silent);
+  assert.equal(c.ignite, arrival);
 });
 
 test('s5の大祭初日は糖度115を下回って熟しが続く理由を表示する', () => {

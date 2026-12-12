@@ -1143,6 +1143,14 @@ test('達成済みのシナリオだけ家訓の画面を出し、家訓つき�
   assert.ok(document.querySelector('.modal').find((e) => e.classes.has('sel') && e.textContent.includes('早耳')));
 });
 
+test('フリープレイの達成画面からはタイトルに戻る', async (t) => {
+  const { document } = browser(t, '#play=free&seed=77&open=result');
+  await import('../src/ui/app.js?free-result');
+  const panel = document.querySelector('.modal');
+  assert.match(panel.textContent, /タイトルへ/);
+  assert.doesNotMatch(panel.textContent, /次のシナリオへ/);
+});
+
 test('画面とセーブで120袋を既定にし、古い #trial を使っても始められる', async (t) => {
   const { document } = browser(t, '#trial=s6MarketCap&seed=77');
   await import('../src/ui/app.js?trial-rules');

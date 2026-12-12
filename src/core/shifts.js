@@ -9,7 +9,7 @@ import { hashSeed } from './rng.js';
 import { emit } from './events.js';
 import { quote } from './market.js';
 import { BALANCE as B } from '../data/balance.js';
-import { findPath } from './caravan.js';
+import { findPath, isShip, remainingTravelDays, tripDays } from './caravan.js';
 
 // シナリオの定義: shifts: { good, markets: [低迷する町], fairs: [隊商市の町], first: [最初の開始日の幅], gap: [休みの幅], lead: 予告の日数, days: 続く日数,
 //   low: { demand, price }, fair: { demand: 1日に買う数, price, stock: 始まりの在庫（目標在庫に対する割合）, want: [市が買う総量の幅] } }
@@ -372,10 +372,12 @@ export function orderShiftWarnings(world, m) {
   return out;
 }
 
-// 臨時の便の期間の目安（これは「切り替わる」期間。隊商市で売れる期間とは別）: 隊商市まで行く日数だけ、始まりと終わりを前へずらす。
-// 着くのが始まりより早いと、まだ買ってもらえないので1日あとに着くようにする（市が閉じる前に着けない町では、切り替わらない。orders.js の switchAlt）。
-// ready: 商人が今の旅を終えて、便の最初の停泊地に戻れる日（帰り道の商人に、間に合わない予約を勧めていた。21回目の Sol）。
-// late: 戻ってから出ても間に合わない
+// 期間と切り替えの判定は従来の概算。到着の見込みは実際の移動と同じく、町ごとに端数の日も1日と数える
+function arrivalDays(route, m) {
+  if (!route) return Infinity;
+  return isShip(m.transport) ? tripDays(route, m) : Math.ceil(route.total - 1e-9);
+}
+
 // 町 at で便 stops に切り替えたときの、最初の行き先と、隊商市へ着く日（積み待ちは入らない）。
 // 今いる町が便にあればそこから。なければ、市で売る品を積んでいれば市へ直に、積んでいなければ最初の停泊地から
 export function altEntry(world, m, stops, at, x = null, day = world.day) {
@@ -387,12 +389,21 @@ export function altEntry(world, m, stops, at, x = null, day = world.day) {
   if (!x) return { entry };
   const f = stops.findIndex((s) => s.city === x.fair);
   if (f < 0) return { entry, arrive: Infinity };
-  const leg = (a, b) => (a === b ? 0 : findPath(world, a, b, m.transport)?.days ?? Infinity);
-  let t = day + leg(at, stops[entry].city);
-  for (let i = entry; i !== f; i = (i + 1) % stops.length) t += leg(stops[i].city, stops[(i + 1) % stops.length].city);
-  return { entry, arrive: t };
+  // arrive は switchAlt が切り替えを決める概算、expected は切り替えた便が実際に着く日の見込み
+  let arrive = day, expected = day;
+  for (let i = entry; ; i = (i + 1) % stops.length) {
+    const path = findPath(world, at, stops[i].city, m.transport);
+    arrive += path?.days ?? Infinity;
+    expected += arrivalDays(path, m);
+    if (i === f) return { entry, arrive, expected };
+    at = stops[i].city;
+  }
 }
 
+// 臨時の便の期間の目安（これは「切り替わる」期間。隊商市で売れる期間とは別）: 隊商市まで行く日数だけ、始まりと終わりを前へずらす。
+// 着くのが始まりより早いと、まだ買ってもらえないので1日あとに着くようにする（市が閉じる前に着けない町では、切り替わらない。orders.js の switchAlt）。
+// ready: 商人が今の旅を終えて、便の最初の停泊地に戻れる日（帰り道の商人に、間に合わない予約を勧めていた。21回目の Sol）。
+// late: 戻ってから出ても間に合わない
 // arrive: 今予約したときに隊商市へ着く日の目安。afterStart: 始まってから切り替えたときに着く日（「始まってからでは間に合わない」と一律に書いていたが、
 // 近い商人は間に合った。22回目の Sol。商人ごとの見込みに替えた）。どちらも積み待ちは入らない
 export function altWindowFor(world, m, x, stops) {
@@ -408,30 +419,33 @@ export function altWindowFor(world, m, x, stops) {
   const dmax = Math.max(d, ...ds), dmin = Math.min(d, ...ds);
   const start = Math.max(world.day, x.start - dmax + 1);
   const until = Math.max(start + 1, fairEnd(x) - dmin - 1);
-  let ready = world.day;
   const at = m.travel ? m.travel.to : m.city;
-  if (m.travel) ready += Math.max(0, Math.ceil(m.travel.totalDays - m.travel.elapsed));
-  const t0 = ready;
-  if (at !== home) ready += findPath(world, at, home, m.transport)?.days ?? 0;
+  const t0 = world.day + (m.travel ? remainingTravelDays(m) : 0);
+  const travel = (a, b) => arrivalDays(findPath(world, a, b, m.transport), m);
+  const homeDays = travel(at, home);
+  const ready = t0 + (Number.isFinite(homeDays) ? homeDays : 0);
   // 着く日の目安: 今の旅の行き先から、いつもの便をたどり、切り替われる最初の町で切り替えたとき
   const route = stops || [];
   const firstArrive = (from) => {
     if (!route.length || !base.length) return Infinity;
-    let c = at, t = t0, i = Math.max(0, base.findIndex((s) => s.city === at));
+    let c = at, t = t0;
+    // 同じ町に何度も寄る便では、今向かっている停泊地からたどる
+    let i = m.order.stops === base ? m.order.next : base.findIndex((s) => s.city === at);
+    if (base[i]?.city !== at) i = Math.max(0, i ?? 0) - 1;
     for (let k = 0; k < 2 * base.length + 2 && t < until; k++) {
       if (t >= from) {
         const r = altEntry(world, m, route, c, x, t);
-        if (r.arrive <= fairEnd(x) - 1 && r.arrive >= x.start - 2) return Math.max(r.arrive, x.start);
+        if (r.arrive <= fairEnd(x) - 1 && r.arrive >= x.start - 2) return Math.max(r.expected, x.start);
       }
       const n = base[(i + 1) % base.length].city;
-      t += c === n ? 0 : findPath(world, c, n, m.transport)?.days ?? Infinity;
+      t += travel(c, n);
       c = n; i = (i + 1) % base.length;
     }
     return Infinity;
   };
   const arrive = firstArrive(start);
   const afterStart = firstArrive(Math.max(x.start, world.day));
-  return { from: start, until, days: d, ready, late: arrive > fairEnd(x) - 1, lastSale: fairEnd(x) - 1, arrive, afterStart };
+  return { from: start, until, days: travel(home, x.fair), ready, late: arrive > fairEnd(x) - 1, lastSale: fairEnd(x) - 1, arrive, afterStart };
 }
 
 // 臨時の便の下書き: 便の最初の停泊地（積む町）と、隊商市の町の往復。隊商市では、低迷する町（なければ、その品を売る停泊地）で売っていた品を売る。

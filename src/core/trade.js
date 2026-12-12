@@ -259,7 +259,10 @@ function recordRecent(m, cityId, day, lines) {
 function contractProgress(world, city, good, n, fx) {
   for (const c of world.contracts) {
     if (c.done || c.failed || c.city !== city.id || c.good !== good) continue;
-    c.delivered += n;
+    // 同じ町の同じ品は、先に来た注文から数え、余った分だけ次に回す
+    const used = Math.min(n, c.qty - c.delivered);
+    c.delivered += used;
+    n -= used;
     if (c.delivered >= c.qty) {
       c.done = true;
       world.player.silver += c.reward;
@@ -268,6 +271,7 @@ function contractProgress(world, city, good, n, fx) {
       fx.push({ type: 'contract', reward: c.reward });
       emit(world, { type: 'contractDone', city: city.id, big: true, text: `大口注文を達成！${city.name}から報酬 ${c.reward} 銀、評判 +25` });
     }
+    if (!n) break;
   }
 }
 

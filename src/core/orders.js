@@ -79,10 +79,13 @@ function firePassFestival(world, city, day, window = FIRE_PASS_DAYS) {
   return knownFestivals(world).find((x) => x.city === city && x.start > day && x.start - day <= window);
 }
 
-function ripeThrough(world, city, days) {
+function glucoseAfter(city, days) {
   const target = city.glucoseTarget ?? city.glucose;
-  const glucose = target + (city.glucose - target) * Math.pow(1 - B.glucoseFollow, days);
-  return glucose >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep;
+  return target + (city.glucose - target) * Math.pow(1 - B.glucoseFollow, days);
+}
+
+function ripeThrough(world, city, days) {
+  return glucoseAfter(city, days) >= rushLineOf(world) - B.rushRipeGap - B.rushRipeKeep;
 }
 
 function cycleDays(world, m, stops, start, nextVisit = false) {
@@ -225,19 +228,24 @@ export function warnFirePass(world, m) {
   const city = world.cities[t.to];
   const day = world.day + remainingTravelDays(m);
   const fest = firePassFestival(world, city.id, day, B.rushDays + B.crashDays);
-  if (!fest || !rushRipe(world, city)) return;
+  if (!fest) return;
   const days = fest.start - day;
   if (stop.firePass && days <= FIRE_PASS_DAYS) return;
+  // 到着日に熟すと、その日の警告より先に火が入る。道中も今日の食卓で着く日の糖度を見込む
+  const ripe = rushRipe(world, city);
+  if (!ripe && !stop.firePass) return;
+  const forecast = ripe ? city : { ...city, glucose: glucoseAfter(city, day - world.day), igniteBuf: null };
+  if (!ripe && !rushRipe(world, forecast, day)) return;
   if (days <= B.fireWaitDays && ripeThrough(world, city, fest.start - world.day)) return;
   const goods = fireGoods(stop, city).filter((g) => m.cargo[g] >= 1);
   const charge = Object.fromEntries(goods.map((g) => [g, Math.floor(m.cargo[g])]));
   for (const g of fireCompanions(world, m, city, city.stock, charge)) charge[g] = 1;
-  if (!goods.length || igniteWhy(world, city, charge, m)) return;
+  if (!goods.length || igniteWhy(world, forecast, charge, m)) return;
   if (stop.firePass) {
     t.firePassWindowWarned = true;
     const edit = o.altOn ? 'order alt で臨時の便を組み直す' : `order edit ${o.next + 1} で祭都の停泊地を書き直す`;
     emit(world, { type: 'orderFireWarn', merchant: m.id, city: city.id, big: true, minor: true,
-      text: `${m.name}の便は会期の外で火が入る見込み。大祭は${fest.start}日目から。見送りが効くのは開幕${FIRE_PASS_DAYS}日前から。この便は${day}日目着で効かない。荷を積んだまま停泊して出発日をずらす（CLI: order pause ${city.id} --hold -m ${m.id}）か、定期便の設定でその停泊地の火入れを一時外す（CLI: ${edit}）。` });
+      text: `${ripe ? '' : '今日の食卓が続くと、着く日までに祭都が熟し、'}${m.name}の便は会期の外で火が入る見込み。大祭は${fest.start}日目から。見送りが効くのは開幕${FIRE_PASS_DAYS}日前から。この便は${day}日目着で効かない。荷を積んだまま停泊して出発日をずらす（CLI: order pause ${city.id} --hold -m ${m.id}）か、定期便の設定でその停泊地の火入れを一時外す（CLI: ${edit}）。` });
     return;
   }
   t.firePassWarned = true;

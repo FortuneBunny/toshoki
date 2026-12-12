@@ -324,12 +324,16 @@ function freightLines(world, list) {
   });
 }
 
-function merchantLine(world, m) {
-  const t = TRANSPORTS[m.transport];
+function cargoText(m) {
   const loads = Object.entries(m.cargo).map(([id, q]) => `${GOODS[id].name}${q}`);
   const freight = m.travel?.freight;
   if (freight) loads.push(`依頼の${GOODS[freight.good].name}${freight.qty}`);
-  const cargo = loads.join(' ') || '空';
+  return loads.join(' ') || '空';
+}
+
+function merchantLine(world, m) {
+  const t = TRANSPORTS[m.transport];
+  const cargo = cargoText(m);
   const where = m.travel
     ? `移動中 → ${world.cities[m.travel.to].name}（あと約${G.remainingTravelDays(m)}日${m.guards ? `、護衛${m.guards}` : ''}${world.day < (m.travel.gangHeldUntil ?? -Infinity) ? `、強盗団に足止め中・${m.travel.gangHeldUntil}日目まで` : ''}${G.travelGangCrossings(world, m).length ? `。🗡 ${G.gangCrossText(world, G.travelGangCrossings(world, m))}` : ''}）`
     : `${world.cities[m.city].name}(${m.city})に滞在`;
@@ -774,8 +778,9 @@ function run(world, cmd, pos, opts) {
         out.push(`#${x.id}: ${world.cities[x.low].name}(${x.low})で${GOODS[x.good].name}が安い ${G.lowStateText(world, x)} / ${world.cities[x.fair].name}(${x.fair})に隊商市 ${G.fairStateText(world, x)}（${GOODS[x.good].name}を高く買う。毎日約${world.scenario.shifts.fair.demand}個ずつ売れていき、まとめて売ると値が下がる${x.want ? `。${G.fairWantText(x)}` : ''}）。${G.fairPriceText(world, x)}${G.caravanText(world, x) ? ` ${G.caravanText(world, x)}` : ''}`);
         for (const m of world.player.merchants.filter((y) => y.order)) {
           // この品を運ばない便には、着く日の目安を出さない（「市が閉じる前に着けない」と出て、行けないのか運ばないのか分からなかった。31回目の Sol）
-          if (!G.altDraftFor(world, m, x)) { out.push(`    #${m.id} ${m.name}: この便は${GOODS[x.good].name}を運ばない（市へ回すなら、${GOODS[x.good].name}を積む便に組み替える）`); continue; }
-          const win = G.altWindowFor(world, m, x, m.order.stops);
+          const draft = G.altDraftFor(world, m, x);
+          if (!draft) { out.push(`    #${m.id} ${m.name}: この便は${GOODS[x.good].name}を運ばない（市へ回すなら、${GOODS[x.good].name}を積む便に組み替える）`); continue; }
+          const win = G.altWindowFor(world, m, x, draft);
           const base = G.baseStops(m.order);
           const have = G.altCovering(m, x);
           // 今の積荷と積み待ち（着く日の目安に積み待ちの日数は入らない。26回目の Sol: 目安の1日差でライバルより先と読み、積み待ちで逆転した）
@@ -1070,6 +1075,9 @@ function run(world, cmd, pos, opts) {
       if (world.player.silver < 0) out.push('⚠ 銀がマイナス。着いた町で売らないと仕入れができない');
       const freight = plan && G.coastalDepartPlan(world, m, pos[0], plan.days);
       const takeFreight = 'no-freight' in opts ? false : 'freight' in opts ? true : undefined;
+      if (takeFreight && freight && world.day < freight.f.loadFrom) {
+        throw new Error(`海上輸送 #${freight.f.id} の積み込みは${freight.f.loadFrom}日目から。あと${freight.f.loadFrom - world.day}日待つ（依頼の荷を積まずに出航するなら --no-freight）`);
+      }
       if (freight?.qty) {
         const note = takeFreight === false ? '（--no-freight で積まない）' : freight.late
           ? (takeFreight ? '（期限外だが積む）' : '（期限外。積み込むには --freight）') : '';
@@ -1144,7 +1152,7 @@ function run(world, cmd, pos, opts) {
     case 'ships': {
       const ships = world.player.merchants.filter((m) => G.isShip(m.transport) && (!opts.merchant || m.id === Number(opts.merchant)));
       if (!ships.length) out.push('船はまだない');
-      for (const m of ships) out.push(`#${m.id} ${m.name}（${TRANSPORTS[m.transport].name}） 今の積載${G.cargoUsed(m)}/${G.cargoCap(m)}。${lastOrderLoadText(world, m)}`);
+      for (const m of ships) out.push(`#${m.id} ${m.name}（${TRANSPORTS[m.transport].name}） 今の積載${G.cargoUsed(m)}/${G.cargoCap(m)}  積荷: ${cargoText(m)}。${lastOrderLoadText(world, m)}`);
       break;
     }
     case 'transport': {
@@ -1246,7 +1254,7 @@ function run(world, cmd, pos, opts) {
           if (fire) out.push(`    ${fire}`);
           for (const a of x.order.alts || []) out.push(`    臨時の便#${a.id} ${a.from}〜${a.until}日目${x.order.altOn === a.id ? '（今はこちらを回っている）' : ''}: ${a.stops.map((s) => world.cities[s.city].name).join(' → ')}（消すなら order alt clear ${a.id} -m ${x.id}）`);
           for (const w of G.orderShiftWarnings(world, x)) out.push(`    ${w.covered ? "✔" : "⚠"} ${w.text}`);
-          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
+          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.keep ? ` ${v.keep}個残す` : ''}${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
         }
         break;
       }
@@ -1471,7 +1479,7 @@ function run(world, cmd, pos, opts) {
   if (world.finished && !world.endShown) {
     world.endShown = true;
     const unlocked = world.finished.win && !G.resultHeirloom(world) ? G.heirloomFor(world.scenarioId) : null;
-    const next = SCENARIO_ORDER[SCENARIO_ORDER.indexOf(world.scenarioId) + 1];
+    const next = G.nextScenario(world.scenarioId);
     out.push('', statusText(world, opts), unlocked ? `\n🏯 家訓「${G.heirloomText(unlocked)}」を解放した。` : '', world.finished.win && next ? `次のシナリオ: node cli/toshoki.js new --scenario ${next} --save save-${next}.json` : '');
   }
   res.text = out.join('\n');

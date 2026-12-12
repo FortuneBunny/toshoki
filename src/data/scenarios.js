@@ -413,3 +413,8 @@ const s8 = {
 
 export const SCENARIOS = { s1, s2, s3, s4, s5, s6, s7, s8 };
 export const SCENARIO_ORDER = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+
+export function nextScenario(id) {
+  const i = SCENARIO_ORDER.indexOf(id);
+  return i < 0 ? undefined : SCENARIO_ORDER[i + 1];
+}

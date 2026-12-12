@@ -1,6 +1,6 @@
 // 商人の移動（G0: マス目の上の経路探索）
 // 経路は A* でマス単位に求め、1マスずつ進む。1マスにかかる日数は「地形 × 道 × 輸送手段」で決まる。
-import { GOODS, PROVISIONS } from '../data/goods.js';
+import { GOODS, EAT_ORDER } from '../data/goods.js';
 import { hasTrial } from '../data/trials.js';
 import { TRANSPORTS, DESERT_SLOW } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
@@ -204,7 +204,7 @@ function eatProvisions(world, m) {
   let left = Math.floor(m.hunger);
   if (left <= 0) return false;
   m.hunger -= left;
-  for (const id of PROVISIONS) {
+  for (const id of EAT_ORDER) {
     const have = m.cargo[id] || 0;
     const eat = Math.min(have, left);
     if (eat > 0) {

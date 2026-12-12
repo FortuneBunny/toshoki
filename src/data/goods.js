@@ -44,5 +44,6 @@ export const GOODS = {
 
 export const GOOD_IDS = Object.keys(GOODS);
 
-// 隊商が砂漠で食べる順番
+// 砂漠の食料を仕入れる順番。食べるときは基準価格の安い主食から
 export const PROVISIONS = ['dates', 'raisins', 'millet', 'wheat', 'rice'];
+export const EAT_ORDER = [...PROVISIONS].sort((a, b) => GOODS[a].base - GOODS[b].base);

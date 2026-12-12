@@ -46,6 +46,20 @@ test('CLIで s8 の海上輸送に船を指定し、期限と2便目の着く日
     assert.ok(loading.includes(`（${f.loadFrom}日目`));
   }
   f.ships = [m.id];
+  m.cargo.rice = 8;
+  await writeFile(save, G.serialize(w));
+  const sail = (flag) => cli('travel', f.to, '--nowait', '-m', String(m.id), flag);
+  await assert.rejects(sail('--freight'), { stdout: new RegExp(`積み込みは${f.loadFrom}日目から。あと1日.*--no-freight`) });
+  const saved = G.deserialize(await readFile(save, 'utf8'));
+  assert.equal(G.getMerchant(saved, m.id).city, f.from);
+  assert.equal(saved.coastalFreight[0].reserved, 150);
+  await sail('--no-freight');
+  assert.doesNotMatch(await cli('ships'), /依頼の粗糖/);
+  w.day = f.loadFrom;
+  await writeFile(save, G.serialize(w));
+  await sail('--freight');
+  assert.match(await cli('ships'), /今の積載90\/90.*積荷: 米8 依頼の粗糖82/);
+  delete m.cargo.rice;
   w.day = f.end - 2 - G.routeInfo(w, m.id, f.to).days;
   await writeFile(save, G.serialize(w));
   assert.match(await cli('wait', '2', '-m', String(m.id)), /最終出航日/);
@@ -184,6 +198,24 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     w.player.silver = 50000;
     return w;
   };
+
+  await t.test('s4の定期便で売らずに残す数は売値と一緒に出る', async () => {
+    await put(setup('s4'));
+    await cli('order', 'add', 'post1 buy:wheat*9', 'yado sell:wheat@2 keep:wheat*4', '--hold');
+    assert.match(await cli('order', 'list'), /売 麦\(最低2\) 4個残す/);
+  });
+
+  await t.test('フリープレイの達成後に最初のシナリオを次と案内しない', async () => {
+    for (const id of ['free', 's1', 's8']) {
+      const w = setup(id);
+      w.finished = { win: true, rank: 'S', day: 100, score: 3000 };
+      await put(w);
+      const text = await cli('wait', '1');
+      assert.match(text, /達成！ランク S/);
+      if (id === 's1') assert.match(text, /次のシナリオ: .*--scenario s2/);
+      else assert.doesNotMatch(text, /次のシナリオ/);
+    }
+  });
 
   await t.test('seed 111のs8で運河に切られた初期街道を同じ番号・道枠で復旧する', async () => {
     const w = G.createWorld('s8', { seed: 111 });
