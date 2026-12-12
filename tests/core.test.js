@@ -29,6 +29,99 @@ function startScenario(id, options = {}) {
   return w;
 }
 
+test('s1Short は人口500と63日の線。交易所の数と期限は変えず、続きでも同じ', () => {
+  const w = startScenario('s1', { trial: 's1Short,s4Detour' });
+  for (const game of [w, G.deserialize(G.serialize(w))]) {
+    assert.equal(game.scenario.deadline, 300);
+    assert.deepEqual(game.scenario.goals[0], { type: 'posts', count: 2, pop: 300 });
+    const post = Object.values(game.cities).find((c) => c.founded);
+    post.pop = 499;
+    assert.equal(G.goalsStatus(game)[1].done, false);
+    post.pop = 500;
+    assert.ok(G.goalsStatus(game)[1].done);
+    assert.equal(G.rankFor(game, 63), 'S');
+    assert.equal(G.rankFor(game, 64), 'A');
+  }
+  const plain = startScenario('s1', { trial: 's4Detour' });
+  assert.equal(plain.scenario.goals[1].pop, 600);
+  assert.equal(G.rankFor(plain, 135), 'S');
+  assert.equal(G.rankFor(plain, 136), 'A');
+});
+
+test('s4Detour は塩の村との往復だけを安全にし、玻璃の都の絹を増やす。隊商宿の網は買ったあとの砂地に効く', () => {
+  // この種は玻璃の都への道と、町の外でも数マス重なる。
+  const w = startScenario('s4', { seed: 36020, trial: 's4Detour' });
+  const road = w.edges.find((e) => e.a === 'yado' && e.b === 'shio');
+  assert.equal(road.danger, 0);
+  assert.equal(G.edgeDanger(w, road), 0);
+  assert.equal(G.findPath(w, 'shio', 'yado', 'camel').danger, 0);
+  assert.equal(G.findPath(w, 'yado', 'hari', 'camel').danger, 1);
+  assert.equal(w.cities.hari.produces.silk, 3);
+  const route = (game) => G.findPath(game, 'yado', 'shio', 'donkey');
+  const before = route(w);
+  assert.equal(before.danger, 0);
+  const plain = w.grid.terrain.indexOf(G.T.PLAIN);
+  const days = G.tileDays(w, plain, 'donkey', 0);
+  const silver = w.player.silver;
+  assert.equal(G.buyTech(w, 'caravanserai').cost, 500);
+  assert.equal(w.player.silver, silver - 500);
+  assert.equal(G.tileDays(w, plain, 'donkey', 0), days);
+  for (const game of [w, G.deserialize(G.serialize(w))]) {
+    assert.equal(game.player.mods.provision, 0.6);
+    assert.equal(game.scenario.cities.find((c) => c.id === 'hari').produces.silk, 3);
+    assert.equal(route(game).danger, 0);
+    assert.ok(Math.abs(route(game).total - before.total * 0.9) < 1e-8);
+  }
+  const original = startScenario('s4');
+  assert.equal(original.cities.hari.produces.silk, 2.4);
+  assert.equal(route(original).danger, 1);
+  assert.equal(G.buyTech(original, 'caravanserai').cost, 900);
+  assert.equal(original.player.mods.provision, 0.7);
+  assert.equal(G.techList(startScenario('free', { trial: 's4Detour' })).find((t) => t.id === 'caravanserai').price, 900);
+});
+
+test('塩の村への便は道の中ほどを通ったときに数え、食べた分の仕入れ値と護衛の給金を記録する', () => {
+  const w = startScenario('s4', { trial: 's4Detour' });
+  const m = w.player.merchants[0];
+  m.city = 'yado';
+  m.cargo.wheat = 12;
+  m.cost.wheat = 7;
+  const result = G.trackDesertResults(w);
+  assert.ok(G.travel(w, m.id, 'shio', { guards: 2 }).ok);
+  assert.equal(result.crossings, 0);
+  for (let i = 0; i < 30 && m.travel; i++) G.tick(w);
+  assert.equal(m.city, 'shio');
+  assert.equal(result.crossings, 1);
+  assert.ok(result.food > 0);
+  assert.equal(result.food, (12 - m.cargo.wheat) * 7);
+  assert.equal(result.guards, w.day * 2 * G.BALANCE.guardWage);
+});
+
+test('heirloomTune は開拓魂の費用と職人気質の材料・働き手だけを変える', () => {
+  const trial = 'heirloomTune';
+  const w = startScenario('free', { heirloom: 'kaitaku', trial });
+  const id = w.player.merchants[0].city;
+  assert.equal(G.postCost(w), Math.round(G.postCost(w, { beforeHeirloom: true }) * 0.65));
+  assert.equal(G.expandCost(w, id), Math.round(G.expandCost(w, id, { beforeHeirloom: true }) * 0.65));
+  assert.equal(w.player.mods.outsideSellSpread, 1.5);
+  const work = (opts) => {
+    const game = G.createWorld('s3', { v3: true, ...opts });
+    const c = game.cities.toumitsu;
+    const workers = G.workersNeeded(c);
+    game.player.silver = 5000;
+    assert.ok(G.build(game, c.id, 'mill').ok);
+    const saved = G.deserialize(G.serialize(game));
+    return { workers: G.workersNeeded(saved.cities.toumitsu) - workers, price: G.unitSell(game, c, 'cane'), bonus: game.player.mods.batchBonus };
+  };
+  const base = work({ trial });
+  assert.equal(base.workers, 30);
+  assert.deepEqual(work({ heirloom: 'shokunin', trial }), { workers: 20, price: base.price * 0.9, bonus: 1 });
+  assert.deepEqual(work({ heirloom: 'shokunin' }), { workers: 30, price: base.price * 0.8, bonus: 1 });
+  for (const heirloom of ['amamikyou', 'hayamimi']) {
+    assert.deepEqual(G.createWorld('free', { heirloom, trial }).player.mods, G.HEIRLOOMS[heirloom].mods);
+  }
+});
+
 test('s6の市が風の切り替わり後なら出航の目安に知らせ、切り替わりで止まる', () => {
   for (const [trial, winter] of [['', 180], ['s6Winter173', 173]]) {
     const w = startScenario('s6', { seed: 77, trial });

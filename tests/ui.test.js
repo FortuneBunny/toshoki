@@ -1318,6 +1318,23 @@ test('s8で砂糖細工の配合を見て菓子工房を建て、安い造船術
   assert.equal(m.transport, 'carrack');
 });
 
+test('heirloomTune の利点と代償を選ぶときにも商いのときにも出す', async (t) => {
+  const { document } = browser(t, '#play=s3&v3&trial=heirloomTune');
+  localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s3: 'B' }, unlocked: ['kaitaku', 'shokunin'] }));
+  await import('../src/ui/app.js?heirloom-tune');
+  const app = window.__toshoki;
+  app.startScenario('s3');
+  assert.match(document.querySelector('.modal').textContent, /開拓魂.*−35%.*職人気質.*20人.*−10%/);
+  escape(document);
+  app.startScenario('s3', 'kaitaku');
+  assert.match(postCostText(app.world), /開拓魂で35%引き/);
+  app.startScenario('s3', 'shokunin');
+  const w = app.world;
+  assert.equal(sellHeirloomText(w, w.cities.toumitsu, 'cane'), '材料の売値 −10%（職人気質）');
+  document.querySelector('.topbar').find((e) => e.textContent === '家訓 職人気質').click();
+  assert.match(document.querySelector('.modal').textContent, /職人気質.*20人.*−10%/);
+});
+
 test('開拓魂の開設と格上げに元の費用と開拓魂の維持費を出す', async (t) => {
   const { document } = browser(t, '#play=s2&seed=1');
   localStorage.setItem('toshoki.campaign.v1', JSON.stringify({ cleared: { s2: 'B' }, unlocked: ['kaitaku'] }));

@@ -374,7 +374,11 @@ export function build(world, cityId, type, at = null) {
   if (world.player.silver < cost) return fail(`銀が足りない（${cost}必要）`);
   world.player.silver -= cost;
   const b = { id: world.player.buildings.length + 1, type, city: cityId, active: true, autoBuy: true, recipe: null, inputs: buildingInputs(type, world), made: {}, lastMade: 0 };
-  if (spot) { b.x = spot[0]; b.y = spot[1]; addBuilding(city, { type, x: spot[0], y: spot[1], owner: 'player', ref: b.id }); }
+  if (spot) {
+    [b.x, b.y] = spot;
+    const workers = world.player.mods?.workshopWorkers;
+    addBuilding(city, { type, x: b.x, y: b.y, owner: 'player', ref: b.id, ...(workers ? { workers } : {}) });
+  }
   world.player.buildings.push(b);
   city.buildings = world.player.buildings.filter((x) => x.city === cityId);
   world.player.warehouses[cityId] = world.player.warehouses[cityId] || { stock: {}, basis: {} };

@@ -898,7 +898,7 @@ export function ledgerDialog(app) {
     return h('div', {}, `${m.name}（${m.order.stops.map((x) => world.cities[x.city].name).join('→')}、${days}日）: 取引の利益 ${fmt(m.order.profit || 0)}${freight ? ` ＋ 海上輸送の利益 ${fmt(freight)}` : ''} − 給金と維持費 ${fmt(perDay * days)} = `, h('span', { class: net >= 0 ? 'good' : 'bad' }, `${net >= 0 ? '+' : ''}${fmt(net)} 銀`), h('span', { class: 'dim' }, days ? `（1日 ${net >= 0 ? '+' : ''}${fmt(net / days, 1)}）` : '（今日始めた。まだ集計前）'));
   });
   const body = h('div', {},
-    world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom), h('br'), '家訓つきの結果は別に残る。') : null,
+    world.player.heirloom ? h('p', {}, G.heirloomText(world.player.heirloom, world), h('br'), '家訓つきの結果は別に残る。') : null,
     h('dl', { class: 'kv' },
       h('dt', {}, '資産'), h('dd', { class: 'num' }, `${fmt(parts.total)} 銀`,
         h('div', { class: 'dim', style: { fontSize: '12px' } }, [['銀', parts.silver], ['積荷', parts.cargo], ['倉庫の品', parts.warehouses], ['輸送手段', parts.transports], ['工房', parts.workshops], ['商館', parts.branches]].filter(([, v]) => v >= 1).map(([n, v]) => `${n} ${fmt(v)}`).join(' ＋ '),

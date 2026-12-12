@@ -3,6 +3,7 @@ import { TECHS, LICENSE_RATE } from '../data/techs.js';
 import { emit } from './events.js';
 import { GOODS } from '../data/goods.js';
 import { BALANCE as B } from '../data/balance.js';
+import { hasTrial } from '../data/trials.js';
 
 const playerLicensePrice = (cost) => Math.round(cost * B.trials.licenseFee);
 
@@ -35,7 +36,9 @@ export function neededTech(world, kind, name) {
 export function techList(world) {
   const defs = world.scenario.techs || {};
   return Object.entries(defs).map(([id, d]) => {
-    const t = TECHS[id];
+    const t = id === 'caravanserai' && hasTrial(world, 's4Detour')
+      ? { ...TECHS[id], cost: 500, text: '砂漠で食べる食料が4割、砂漠を渡る日数が1割減る' }
+      : TECHS[id];
     const owner = world.techs?.[id] || null; // 'player' | 'rival' | 'licensed'
     const cost = id === 'carrack' && world.scenarioId === 's8' ? 1500 : t.cost;
     const price = owner === 'rival' ? playerLicensePrice(cost) : cost;
@@ -63,7 +66,11 @@ function applyTech(world, id, who) {
   if (id === 'relay') world.scenario = { ...world.scenario, infoNetwork: { every: 15 } };
   if (id === 'carrack' && !world.allowedTransports.includes('carrack')) world.allowedTransports.push('carrack');
   if (id === 'refinery') mods.batchBonus = (mods.batchBonus || 0) + 1;
-  if (id === 'caravanserai') mods.provision = (mods.provision ?? 1) * 0.7;
+  if (id === 'caravanserai') {
+    const detour = hasTrial(world, 's4Detour');
+    mods.provision = (mods.provision ?? 1) * (detour ? 0.6 : 0.7);
+    if (detour) mods.desertDays = 0.9;
+  }
   if (id === 'wheel') {
     mods.cartCap = 1.2;
     for (const m of world.player.merchants) m.cartCap = 1.2;

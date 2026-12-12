@@ -1,6 +1,7 @@
 // 決まった戦略で遊ぶボット。バランスの確認用。
 //   node tools/sim-bots.js [シナリオ...] [--seeds 20] [--bots idle,greedy,known,sweet,random]
 //   node tools/sim-bots.js free --bots wait,manage,pioneer --from 35001 --seeds 200 --fire --trial rushBoost --verbose
+//   node tools/sim-bots.js free --bots pioneer --heirloom kaitaku --from 36001 --seeds 200 --trial heirloomTune --verbose
 import * as G from '../src/core/index.js';
 import { advanceBot, fireStops, rushResults, sellCargo, trackRush } from './playtest/rush.mjs';
 
@@ -13,6 +14,10 @@ function parse() {
     if (args[i] === '--seeds') opts.seeds = Number(args[++i]);
     else if (args[i] === '--from') opts.from = Number(args[++i]);
     else if (args[i] === '--trial') opts.trial = args[++i];
+    else if (args[i] === '--heirloom') {
+      opts.heirloom = args[++i];
+      if (!Object.hasOwn(G.HEIRLOOMS, opts.heirloom)) throw new Error(`家訓は ${Object.keys(G.HEIRLOOMS).join(' / ')} から指定する`);
+    }
     else if (args[i] === '--fire') opts.fire = true;
     else if (args[i] === '--bots') opts.bots = args[++i];
     else if (args[i] === '--verbose') opts.verbose = true;
@@ -409,6 +414,7 @@ export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, 
   const world = G.createWorld(scenarioId, { seed, heirloom, v3, trial });
   if (fire || verbose) trackRush(world, fire);
   if (scenarioId === 's5') G.trackFestivalResults(world);
+  const desert = verbose && scenarioId === 's4' && G.trackDesertResults(world);
   if (G.isPioneer(world)) pioneerStart(world, fam ?? seed);
   G.drainEvents(world);
   const bot = BOTS[botName];
@@ -436,6 +442,7 @@ export function playBot(scenarioId, seed, botName, heirloom = null, fam = null, 
     rival: world.rivals.map((r) => `${Math.round(r.silver)}:${JSON.stringify(r.sold)}`).join(' '),
     mine: JSON.stringify(s.soldTotal),
     ...(verbose ? { rush: rushResults(world) } : {}),
+    ...(desert ? { desert } : {}),
     ...(scenarioId === 's5' ? { festivalResults: G.festivalResults(world) } : {}),
   };
 }
@@ -462,20 +469,29 @@ if (process.argv[1]?.endsWith('sim-bots.js')) {
   const opts = parse();
   for (const sc of opts.scenarios) {
     const def = G.resolveScenario(sc, 1, { v3: opts.v3 });
-    console.log(`\n=== ${sc} ${def.title}（期限 ${def.deadline}日） ===`);
+    const name = opts.heirloom ? ` 家訓 ${G.HEIRLOOMS[opts.heirloom].name}` : '';
+    console.log(`\n=== ${sc} ${def.title}（期限 ${def.deadline}日）${name} ===`);
     const rows = [];
     for (const bot of opts.bots) {
       const results = [];
-      for (let s = opts.from; s < opts.from + opts.seeds; s++) results.push(playBot(sc, s, bot, null, null, opts.v3, opts));
+      for (let s = opts.from; s < opts.from + opts.seeds; s++) results.push(playBot(sc, s, bot, opts.heirloom, null, opts.v3, opts));
       const row = { bot, ...summarize(results) };
       if (opts.verbose) {
         const total = (key) => results.reduce((n, r) => n + r.rush[key], 0);
         const days = results.filter((r) => r.win).map((r) => r.day).sort((a, b) => a - b);
         const mid = Math.floor(days.length / 2);
         Object.assign(row, {
+          win: (100 * days.length / results.length).toFixed(1) + '%',
           S率: (100 * results.filter((r) => r.rank === 'S').length / results.length).toFixed(1) + '%',
           達成日中央: days.length ? (days[mid] + days[days.length - 1 - mid]) / 2 : '-',
           火入れ: total('fires'), ラッシュ中の甘味: total('qty'), 売上銀: Math.round(total('silver')), 成長停止日数: total('crashDays'),
+        });
+      }
+      if (sc === 's4' && opts.verbose) {
+        const mean = (key) => results.reduce((n, r) => n + r.desert[key], 0) / results.length;
+        Object.assign(row, {
+          宿と塩の道を通った割合: (100 * results.filter((r) => r.desert.crossings).length / results.length).toFixed(1) + '%',
+          平均食料費: Math.round(mean('food')), 平均護衛費: Math.round(mean('guards')),
         });
       }
       if (sc === 's5' && opts.verbose) {

@@ -13,7 +13,7 @@ import { postUpgradeText } from '../src/ui/postUpgradeText.js';
 
 const { GOODS, TRANSPORTS, BUILDINGS, SCENARIOS, SCENARIO_ORDER, HEIRLOOMS } = G;
 const heirloomRule = '家訓は達成済みのシナリオかフリープレイだけ。new --heirloom <家訓> --cleared <達成したセーブ> で選ぶ（--cleared は複数指定可）。家訓つきの結果は別に残る。';
-const heirloomList = () => Object.entries(HEIRLOOMS).map(([k, x]) => `  ${k}: ${G.heirloomText(k)}（${SCENARIOS[x.unlock].no}. ${SCENARIOS[x.unlock].title} を達成で解放）`).join('\n');
+const heirloomList = (world) => Object.entries(HEIRLOOMS).map(([k, x]) => `  ${k}: ${G.heirloomText(k, world)}（${SCENARIOS[x.unlock].no}. ${SCENARIOS[x.unlock].title} を達成で解放）`).join('\n');
 
 // ---------- 表示の道具 ----------
 const width = (s) => [...String(s)].reduce((w, ch) => w + (/[ᄀ-￿]/.test(ch) && !/[｡-ﾟ]/.test(ch) ? 2 : 1), 0);
@@ -224,7 +224,7 @@ function statusText(world, opts = {}) {
   const out = [];
   out.push(`■ ${world.scenario.no}. ${world.scenario.title}   ${G.dateString(world.day)}（${world.day}日目 / 期限 ${world.scenario.deadline}日）`);
   out.push(...activeTrialText(world));
-  if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom)}`);
+  if (pl.heirloom) out.push(`家訓: ${G.heirloomText(pl.heirloom, world)}`);
   out.push(`銀 ${Math.floor(pl.silver)}   資産 ${Math.floor(G.netWorth(world))}（銀＋積荷と倉庫の品はその町で売った値の8割（積荷は移動中なら行き先）＋輸送手段・工房・商館×半額。区画の施設・道・交易所・技術・寄進は入らない）   評判 Lv${pl.repLevel}（${pl.rep}）   連続黒字 ${pl.streak}`);
   if (world.scenario.goods.some((id) => ['sea', 'river'].length) && world.edges.some((e) => e.monsoon)) out.push(`季節: ${G.SEASON_NAMES[G.seasonOf(world)]}（切り替わるまで あと${G.nextSeasonDay(world) - world.day}日。夏は東へ、冬は西へ追い風）`);
   const sc = world.scenario;
@@ -645,7 +645,7 @@ function helpText(world) {
 【はじめる】
   new --scenario s1 --seed 1 --save run.json [--heirloom 名前]   新しいゲーム（シナリオ一覧は scenarios、家訓は heirlooms）
     --trial 名前   試しの決まりを入れる（既定は切。複数はカンマ区切り） ${TRIALS.join(' / ')}
-${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id === 'rushBoost' ? '火入れのできるシナリオ' : id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
+${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（${id === 'rushBoost' ? '火入れのできるシナリオ' : id === 'heirloomTune' ? '家訓を選べるとき' : id.slice(0, 2)}） ${TRIAL_HELP[id]}`).join('\n')}
   scenarios                                    シナリオ一覧
 
 【見る】
@@ -1370,8 +1370,8 @@ function run(world, cmd, pos, opts) {
     }
     case 'heirlooms': case 'inherit': {
       out.push('■ 家訓', heirloomRule);
-      out.push(heirloomList());
-      out.push(world.player.heirloom ? `今の家訓: ${G.heirloomText(world.player.heirloom)}` : '今は家訓なし');
+      out.push(heirloomList(world));
+      out.push(world.player.heirloom ? `今の家訓: ${G.heirloomText(world.player.heirloom, world)}` : '今は家訓なし');
       break;
     }
     case 'donate': {
@@ -1492,7 +1492,7 @@ function run(world, cmd, pos, opts) {
     world.endShown = true;
     const unlocked = world.finished.win && !G.resultHeirloom(world) ? G.heirloomFor(world.scenarioId) : null;
     const next = G.nextScenario(world.scenarioId);
-    out.push('', statusText(world, opts), unlocked ? `\n🏯 家訓「${G.heirloomText(unlocked)}」を解放した。` : '', world.finished.win && next ? `次のシナリオ: node cli/toshoki.js new --scenario ${next} --save save-${next}.json` : '');
+    out.push('', statusText(world, opts), unlocked ? `\n🏯 家訓「${G.heirloomText(unlocked, world)}」を解放した。` : '', world.finished.win && next ? `次のシナリオ: node cli/toshoki.js new --scenario ${next} --save save-${next}.json` : '');
   }
   res.text = out.join('\n');
   return res;

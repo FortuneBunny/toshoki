@@ -8,7 +8,9 @@ export function postCostText(world, cityId) {
   const cost = cityId === undefined ? postCost(world) : expandCost(world, cityId);
   if (cost === null) return '';
   const normal = cityId === undefined ? postCost(world, { beforeHeirloom: true }) : expandCost(world, cityId, { beforeHeirloom: true });
-  return `${cost}銀${cost < normal ? `（開拓魂で半額・もとは${normal}銀）` : ''}`;
+  const rate = world.player.mods?.postCost ?? 1;
+  const discount = rate === 0.5 ? '半額' : `${Math.round((1 - rate) * 100)}%引き`;
+  return `${cost}銀${cost < normal ? `（開拓魂で${discount}・もとは${normal}銀）` : ''}`;
 }
 
 export function outsideFeeText(world, city) {
@@ -18,7 +20,7 @@ export function outsideFeeText(world, city) {
 
 export function sellHeirloomText(world, city, good, merchant) {
   const { mods } = world.player;
-  if (mods?.rawInputSell && isRawWorkshopInput(good)) return '材料の売値 −20%（職人気質）';
+  if (mods?.rawInputSell && isRawWorkshopInput(good)) return `材料の売値 −${Math.round((1 - mods.rawInputSell) * 100)}%（職人気質）`;
   if (mods?.rushSweetSell && isRushSweet(city, good)) return 'ラッシュ中の甘味の売値 +25%（甘味狂）';
   if (world.player.heirloom === 'hayamimi') {
     const atPortMarket = merchant && portMarketSale(world, merchant, city, good);

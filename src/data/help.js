@@ -8,6 +8,9 @@ import { hasTrial, trialApplies, TRIALS } from './trials.js';
 export const TRIAL_HELP = {
   rushBoost: '火を入れた取引は甘味の売値が25%上がる。翌日から10日間、甘味の売値は1.45倍、需要は2.5倍。町の育ちの上乗せは1日0.2%。反動はこれまでどおり。',
   s6Winter173: 's6 では毎年173日目から西向きの冬風に変わる。夏風に戻るのは360日目。',
+  s4Detour: '隊商宿の町と塩の村を結ぶ道は危険度0。隊商宿の網は500銀で、砂漠の食料が4割、移動日数が1割減る。玻璃の都の絹は1日3反。',
+  s1Short: '交易所を人口500に育てる。S は63日目まで。',
+  heirloomTune: '開拓魂は開設と格上げが35%引き。職人気質は材料の売値が10%下がり、工房の働き手は1軒20人。',
 };
 
 export const activeTrialText = (world) =>
@@ -40,14 +43,14 @@ export function rulesText(world) {
   const lines = ['kaitakuUpkeep', 'earlyFairs', 's8Sinks', 's8Port', 's5Relax', 'freeFestivals', 'licenseFee']
     .map((id) => ruleText(world, id)).filter(Boolean);
   const costs = world?.scenarioId === 's8' ? B.trials.s8Sinks : B;
-  const rules = baseRules(costs.settlerGroup, costs.settlerCost, !world || igniteEnabled(world), hasTrial(world, 'rushBoost'));
+  const rules = baseRules(costs.settlerGroup, costs.settlerCost, !world || igniteEnabled(world), hasTrial(world, 'rushBoost'), hasTrial(world, 'heirloomTune'));
   const trials = TRIALS.filter((id) => trialApplies(world, id));
   const trialHelp = trials.length ? ['【試しの決まり（既定は切）】', ...trials.map((id) =>
     `${id}${hasTrial(world, id) ? '（使用中）' : ''}　${TRIAL_HELP[id]}`)] : [];
   return [rules, ...lines.map((line) => `・${line}`), ...trialHelp].join('\n');
 }
 
-const baseRules = (group, cost, fire = true, boost = false) => `【ルールの説明】
+const baseRules = (group, cost, fire = true, boost = false, tune = false) => `【ルールの説明】
 ・目的はシナリオごとの目標を期限内に達成すること。早いほどランクが上がる（S/A/B）。期限までに届かなければ C（未達）。
 ・時間は ▶ ▶▶ ▶▶▶ で進む。⏭（N キー）は「次の知らせまで進める」: 予告・市の開閉・予約した臨時の便への切り替えやいつもの便への復帰・手で動かす商人の到着などで止まり、何もなければ30日で止まって、その間をまとめる（ふつうの定期便の到着では止まらない）。出発を遅らせたいときは、出発の画面の「◯日目まで進める」で、その日に出発の画面がもう一度開く。
 ・町ごとに品物の在庫があり、在庫が少ないほど高く、多いほど安い。1個売り買いするたびに値段が動く。
@@ -85,8 +88,8 @@ const baseRules = (group, cost, fire = true, boost = false) => `【ルールの�
 ・長いシナリオでは「開拓団」も送れる。「町」以上の町にいる商人が${group}人を連れ出し、自分の交易所へ運ぶ（1団目${cost}銀、交易所ごとに3000ずつ高くなり3団まで。運んでいる途中の団も数える。荷車の8割を使う）。目標の町からは、目標の人口を割らない分だけ出せる。着いた交易所が開いて30日以上たち、家を建てる空き地と住居の求める品があり、ここ10日ほどの食卓に食べ物が3種類あって糖度が90以上なら住みつく（増えた人で食べ物を分けるので、糖度は少し下がる）。同じ交易所には10日あけて1団ずつ。着いてから30日、連れ出してから60日で散る。
 ・余った銀は町に「寄進」できる（人口×1.5銀）。90日間、成長が25%早まる。ただし糖度が足りない町には効かない。
 ・開拓魂・職人気質・甘味狂・早耳は、シナリオ1・3・5・7の達成でそれぞれ解放される。フリープレイと達成済みのシナリオで、解放した家訓から1つ選べる。上の帯の家訓を押すと、利点と代償が読める。家訓つきの結果は別に残る。
-  - 開拓魂: 交易所の開設と格上げは半額。自分の交易所以外で売ると手数料×1.5。費用はボタンと確かめの窓、手数料は町と取引の画面で分かる。
-  - 職人気質: 工房が1日に1回多く動く。加工品以外の工房材料をそのまま売ると、売値が20%下がる。
+  - 開拓魂: 交易所の開設と格上げは${tune ? '35%引き' : '半額'}。自分の交易所以外で売ると手数料×1.5。費用はボタンと確かめの窓、手数料は町と取引の画面で分かる。
+  - 職人気質: 工房が1日に1回多く動く。${tune ? '働き手は1軒20人で足りる。' : ''}加工品以外の工房材料をそのまま売ると、売値が${tune ? 10 : 20}%下がる。
   - 甘味狂: ラッシュ中の甘味の売値が25%上がり、育ちの上乗せが1.5倍になる。クラッシュは6日長くなる。
   - 早耳: 大祭・隊商市・港の市・売り場の交代の予告が10日早い。ふつうの売値は3%下がる。隊商市・港の市・大祭・婚礼の祭りの売りには代償が掛からない。隊商市・港の市・大祭の対象の売値は${HAYAMIMI_EVENT_BONUS}%上がる。
 ・雇う候補は3人。才能は商いに役立つものだけが現れ、才能なしの候補もいる。${fire ? '火付け役は手売りでも定期便でも、火入れに要る甘味が半分（切り上げ）になる。' : ''}

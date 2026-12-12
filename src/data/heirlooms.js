@@ -1,3 +1,5 @@
+import { hasTrial } from './trials.js';
+
 export const HAYAMIMI_EVENT_BONUS = 12;
 
 // 家訓は達成で解放。フリープレイと達成済みのシナリオで1つ選べる。
@@ -15,10 +17,15 @@ export const HEIRLOOMS = {
 
 const LEGACY_UNLOCKS = { shousai: 's1', kenyaku: 's2', shokunin: 's3', youjin: 's4', jinbou: 's5', kenkyaku: 's6', motode: 's7' };
 
-export const heirloomDetails = (k) => HEIRLOOMS[k];
+const tuned = {
+  kaitaku: { ...HEIRLOOMS.kaitaku, plus: '交易所の開設・格上げ費用 −35%', mods: { ...HEIRLOOMS.kaitaku.mods, postCost: 0.65 } },
+  shokunin: { ...HEIRLOOMS.shokunin, plus: '工房が1日に1回多く動き、働き手は1軒20人で足りる', minus: '加工品以外の工房材料をそのまま売ると −10%', mods: { ...HEIRLOOMS.shokunin.mods, rawInputSell: 0.9, workshopWorkers: 20 } },
+};
 
-export const heirloomText = (k) => {
-  const { name, plus, minus } = heirloomDetails(k);
+export const heirloomDetails = (k, world) => hasTrial(world, 'heirloomTune') && tuned[k] || HEIRLOOMS[k];
+
+export const heirloomText = (k, world) => {
+  const { name, plus, minus } = heirloomDetails(k, world);
   return `${name}（${plus}／${minus}）`;
 };
 

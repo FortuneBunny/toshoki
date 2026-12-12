@@ -3,7 +3,7 @@ import { GOODS } from '../data/goods.js';
 import { transportDef } from '../data/transports.js';
 import { BALANCE as B } from '../data/balance.js';
 import { SCENARIOS } from '../data/scenarios.js';
-import { HEIRLOOMS } from '../data/heirlooms.js';
+import { HEIRLOOMS, heirloomDetails } from '../data/heirlooms.js';
 import { hasTrial, trialIds } from '../data/trials.js';
 import { generateFreeplay } from '../data/freeplay.js';
 import { generateFreeplayV3 } from '../data/freeplay-v3.js';
@@ -60,10 +60,21 @@ function hopTable(cities, edges) {
 
 // シナリオの定義を引く。フリープレイはシードから生成する
 // v3: 版3までの定義（フリープレイは町のある地図、s2〜s8 は最初から町がある形）。古いセーブと、町のある形を確かめるテスト用
-export function resolveScenario(id, seed, { v3 = false } = {}) {
+export function resolveScenario(id, seed, { v3 = false, trials } = {}) {
   const sc = id === 'free' ? (v3 ? generateFreeplayV3(seed) : generateFreeplay(seed)) : (v3 && SCENARIOS_V3[id]) || SCENARIOS[id];
   if (id === 's8') return { ...sc, goodBases: { sugarart: 190 }, carrackMinTier: 2 };
   if (id === 'free') return { ...sc, festivals: FREE_FESTIVALS };
+  const rules = { scenarioId: id, trials };
+  if (hasTrial(rules, 's1Short')) {
+    return { ...sc, goals: sc.goals.map((g) => g.type === 'postTier' ? { ...g, pop: 500 } : g), rankS: 63 / sc.deadline };
+  }
+  if (hasTrial(rules, 's4Detour')) {
+    return {
+      ...sc,
+      edges: sc.edges.map((e) => e.a === 'yado' && e.b === 'shio' ? { ...e, danger: 0 } : e),
+      cities: sc.cities.map((c) => c.id === 'hari' ? { ...c, produces: { ...c.produces, silk: 3 } } : c),
+    };
+  }
   return sc;
 }
 // セーブがどちらの定義で作られたか（フリープレイは freeVersion、s2〜s8 は scenVersion）
@@ -74,9 +85,9 @@ export function savedAsV3(data) {
 export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms = [], v3 = false, trial = '' } = {}) {
   // 家訓は1つだけ（古い呼び出しの heirlooms 配列は先頭だけ使う）
   const key = heirloom || heirlooms[0] || null;
-  const chosen = Object.hasOwn(HEIRLOOMS, key) ? HEIRLOOMS[key] : null;
   const trials = trialIds(trial);
-  const sc = resolveScenario(scenarioId, seed, { v3 });
+  const chosen = Object.hasOwn(HEIRLOOMS, key) ? heirloomDetails(key, { scenarioId, trials }) : null;
+  const sc = resolveScenario(scenarioId, seed, { v3, trials });
   if (!sc) throw new Error(`不明なシナリオ: ${scenarioId}`);
   const world = {
     version: SAVE_VERSION,

@@ -10,6 +10,7 @@ import * as fx from './juice.js';
 import * as G from '../core/index.js';
 import { postCostText } from './heirloomText.js';
 import { ruleText } from '../data/help.js';
+import { trialIds } from '../data/trials.js';
 
 const { GOODS, TRANSPORTS } = G;
 const store = safeStorage();
@@ -90,7 +91,7 @@ G.migrateCampaignHeirlooms(app.campaign);
 app.startScenario = (id, heirloom, campaign = app.campaign) => {
   const trial = new URLSearchParams(location.hash.slice(1)).getAll('trial').join(',');
   const unlocked = G.selectableHeirlooms(id, campaign);
-  if (heirloom === undefined && unlocked.length) return heirloomPicker(id, unlocked, campaign);
+  if (heirloom === undefined && unlocked.length) return heirloomPicker(id, unlocked, campaign, trialIds(trial));
   if (!unlocked.includes(heirloom)) heirloom = null;
   // 開発・テスト用: #play=free&seed=7 でシードを決められる
   const seed = Number(location.hash.match(/seed=(\d+)/)?.[1]) || Math.floor(Math.random() * 1e9);
@@ -100,14 +101,14 @@ app.startScenario = (id, heirloom, campaign = app.campaign) => {
   fx.banner(`${w.scenario.no}. ${w.scenario.title}`, heirloom ? `家訓「${G.HEIRLOOMS[heirloom].name}」を胸に` : '目標を確かめて、最初の商いへ', 'ui/logo');
 };
 
-function heirloomPicker(id, unlocked, campaign) {
+function heirloomPicker(id, unlocked, campaign, trials) {
   let chosen = app.campaign.lastHeirloom && unlocked.includes(app.campaign.lastHeirloom) ? app.campaign.lastHeirloom : null;
   const grid = h('div', { class: 'heirlooms' });
   const draw = () => {
     clear(grid);
     add(grid, h('div', { class: `heirloom ${chosen === null ? 'sel' : ''}`, onclick: () => { chosen = null; draw(); } }, h('b', {}, '家訓なし'), h('div', { class: 'dim' }, '素の腕前で挑む')));
     for (const k of Object.keys(G.HEIRLOOMS)) {
-      const x = G.heirloomDetails(k);
+      const x = G.heirloomDetails(k, { scenarioId: id, trials });
       const ok = unlocked.includes(k);
       add(grid, h('div', { class: `heirloom ${chosen === k ? 'sel' : ''} ${ok ? '' : 'locked'}`, 'aria-disabled': ok ? undefined : 'true', onclick: () => { if (ok) { chosen = k; draw(); } } },
         h('b', {}, ok ? x.name : '？？？'),
@@ -707,7 +708,7 @@ function renderTop(force = false) {
       app.els.silver, app.els.rep, app.els.streak, app.els.date, app.els.speed,
       G.postsAllowed(app.world) ? (app.els.posts = h('button', { class: 'btn ghost small', title: '地図のどこかに新しい町を開く', onclick: () => app.startFound() }, '')) : null,
       G.techList(app.world).length ? h('button', { class: 'btn ghost small', title: '技術を買う', onclick: () => { setSpeed(0); techDialog(app); } }, '技術') : null,
-      pl.heirloom ? h('button', { class: 'btn ghost small', title: G.heirloomText(pl.heirloom), onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, `家訓 ${G.HEIRLOOMS[pl.heirloom].name}`) : null,
+      pl.heirloom ? h('button', { class: 'btn ghost small', title: G.heirloomText(pl.heirloom, w), onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, `家訓 ${G.HEIRLOOMS[pl.heirloom].name}`) : null,
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); ledgerDialog(app); } }, '帳簿'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); helpDialog(app); } }, '遊び方'),
       h('button', { class: 'btn ghost small', onclick: () => { app.state.modals++; setSpeed(0); settingsDialog(app); } }, '設定'));

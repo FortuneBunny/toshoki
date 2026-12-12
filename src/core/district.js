@@ -229,7 +229,7 @@ export function workersNeeded(city) {
   let n = 0;
   for (const b of city.district.buildings) {
     if (b.owner === 'town' && PRODUCERS[b.type]) n += PRODUCERS[b.type].workers;
-    else if (b.owner === 'player') n += B.workshopWorkers;
+    else if (b.owner === 'player') n += b.workers ?? B.workshopWorkers;
   }
   return n;
 }

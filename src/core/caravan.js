@@ -33,8 +33,28 @@ export function neighbors(world, cityId) {
   return world.edges.filter((e) => e.a === cityId || e.b === cityId);
 }
 
+// 隊商宿の町のそばは玻璃の都への道と重なる。塩の村との往復では重なったマスも安全。
+const saltRoad = (a, b) => (a === 'yado' && b === 'shio') || (a === 'shio' && b === 'yado');
+function travelDanger(world, from, to, k) {
+  if (world.grid.danger[k] && saltRoad(from, to) && hasTrial(world, 's4Detour')) {
+    const road = world.edges.find((e) => saltRoad(e.a, e.b));
+    if (world.grid.edgeTiles[road.id].some(([x, y]) => gridKey(x, y) === k)) return 0;
+  }
+  return world.grid.danger[k];
+}
+
+// ボットの計測用。ほかの町を発着する便でも、道の中ほどを実際に通れば数える。
+const desertResults = new WeakMap();
+export function trackDesertResults(world) {
+  const road = world.edges.find((e) => saltRoad(e.a, e.b));
+  const tiles = world.grid.edgeTiles[road.id];
+  const result = { food: 0, guards: 0, crossings: 0 };
+  desertResults.set(world, { middle: gridKey(...tiles[Math.floor(tiles.length / 2)]), result });
+  return result;
+}
+
 export function edgeDanger(world, edge) {
-  return (world.grid.edgeTiles[edge.id] || []).reduce((danger, [x, y]) => Math.max(danger, world.grid.danger[gridKey(x, y)]), edge.danger || 0);
+  return (world.grid.edgeTiles[edge.id] || []).reduce((danger, [x, y]) => Math.max(danger, travelDanger(world, edge.a, edge.b, gridKey(x, y))), edge.danger || 0);
 }
 
 export const guardBonus = (merchant) => merchant.talent === 'strong' ? 2 : 0;
@@ -84,6 +104,7 @@ export function tileDays(world, k, transportId, dx) {
     else f = ter === T.HILL ? 3.5 : ter === T.SAND ? (transportId === 'camel' ? 1.6 : 3) : 2.2; // 道なき道
     if (ter === T.SAND) {
       f /= DESERT_SLOW[transportId] ?? 1;
+      f *= world.player.mods?.desertDays ?? 1;
       if (inStorm(world, k % GRID_W, Math.floor(k / GRID_W))) f *= 1.8;
     }
   }
@@ -104,7 +125,7 @@ export function findPath(world, from, to, transportId) {
   const grid = world.grid;
   if (!grid.cityTiles[from] || !grid.cityTiles[to]) return null; // 知らない町
   const storms = (world.storms || []).filter((s) => s.until > world.day).map((s) => `${s.x},${s.y},${s.r}`).join(';');
-  const ck = `${from}>${to}:${transportId}:${seasonOf(world)}:${grid.version}:${storms}:${world.player.mods?.speed || 0}`;
+  const ck = `${from}>${to}:${transportId}:${seasonOf(world)}:${grid.version}:${storms}:${world.player.mods?.speed || 0}:${world.player.mods?.desertDays ?? 1}`;
   world.routeCache = world.routeCache || new Map();
   if (world.routeCache.has(ck)) return world.routeCache.get(ck);
   const tiles = routeTiles(world, grid.cityTiles[from], grid.cityTiles[to], transportId);
@@ -124,7 +145,7 @@ export function findPath(world, from, to, transportId) {
       total += d;
       if (needsFood(grid, k)) desertDays += d;
       if (grid.terrain[k] === T.WATER) water = true;
-      danger = Math.max(danger, grid.danger[k]);
+      danger = Math.max(danger, travelDanger(world, from, to, k));
     }
     const days = Math.max(1, Math.round(total));
     // 互換: 今までの「道の一覧」の代わりに、砂漠の区間とそれ以外の区間をまとめた疑似的な道を返す
@@ -143,7 +164,7 @@ export function edgeDays(world, edge, transportId) {
   if (edge.synthetic) return edge.days;
   const t = TRANSPORTS[transportId];
   let days = edge.len / (t.speed * (1 + (world.player.mods?.speed || 0)));
-  if (edge.kind === 'desert') days /= DESERT_SLOW[transportId] ?? 1;
+  if (edge.kind === 'desert') days = days / (DESERT_SLOW[transportId] ?? 1) * (world.player.mods?.desertDays ?? 1);
   return Math.max(1, Math.round(days));
 }
 
@@ -198,7 +219,7 @@ export function foodNeeded(world, m, days) {
 
 export const needsFood = (grid, k) => grid.terrain[k] === T.SAND && grid.path[k] < P.ROAD && !grid.cityAt.has(k);
 
-function eatProvisions(world, m) {
+function eatProvisions(world, m, record) {
   // 端数は持ち越して、まとまったら1個食べる
   m.hunger = (m.hunger || 0) + cargoCap(m) * B.provisionPerCap * (m.talent === 'desert' ? 0.5 : 1) * (world.player.mods?.provision ?? 1);
   let left = Math.floor(m.hunger);
@@ -208,6 +229,7 @@ function eatProvisions(world, m) {
     const have = m.cargo[id] || 0;
     const eat = Math.min(have, left);
     if (eat > 0) {
+      if (record) record.result.food += eat * (m.cost[id] || 0);
       m.cargo[id] = have - eat;
       if (!m.cargo[id]) { delete m.cargo[id]; delete m.cost[id]; }
       left -= eat;
@@ -278,9 +300,10 @@ export function stepTravel(world, m) {
   let budget = sailingSpeed(m);
   if (m.talent === 'desert' && grid.terrain[k] === T.SAND && inStorm(world, x, y)) budget = 1.6;
   // 食料が要るのは、街道のない砂地だけ（街道には井戸と隊商宿がある）
-  if (needsFood(grid, k) && eatProvisions(world, m)) budget /= B.starveSlow;
+  const record = desertResults.get(world);
+  if (needsFood(grid, k) && eatProvisions(world, m, record)) budget /= B.starveSlow;
   // 盗賊のくじは、商人とマスと日ごとの乱数（eventStream のとき）
-  inStream(world, `bandit:${m.id}:${k}`, () => banditCheck(world, m, grid.danger[k]));
+  inStream(world, `bandit:${m.id}:${k}`, () => banditCheck(world, m, travelDanger(world, t.from, t.to, k)));
   gangCheck(world, m, x, y, k); // 予告された強盗団（護衛では防げない）
   // 今日捕まった
   if (world.day < (t.gangHeldUntil ?? -Infinity)) {
@@ -288,7 +311,9 @@ export function stepTravel(world, m) {
     world.stats.gangHeldDays = (world.stats.gangHeldDays || 0) + 1;
     return;
   }
-  world.player.silver -= m.guards * B.guardWage * (world.player.mods?.upkeep ?? 1);
+  const wages = m.guards * B.guardWage * (world.player.mods?.upkeep ?? 1);
+  world.player.silver -= wages;
+  if (record) record.result.guards += wages;
   t.elapsed += 1;
   while (budget > 1e-9 && t.i < t.steps.length) {
     const need = t.steps[t.i] - t.part;
@@ -298,6 +323,7 @@ export function stepTravel(world, m) {
       t.i += 1;
       // 途中で通った町の相場も見える
       const [tx, ty] = t.tiles[t.i];
+      if (record && gridKey(tx, ty) === record.middle) record.result.crossings++;
       const passed = grid.cityAt.get(gridKey(tx, ty));
       if (passed && passed !== t.to && passed !== t.from) {
         world.passing = world.passing || [];

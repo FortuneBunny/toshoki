@@ -18,7 +18,7 @@ import { hasTrial, TRIALS } from '../data/trials.js';
 const tierOf = (pop) => BALANCE.tierPops.reduce((t, p, i) => (pop >= p ? i : t), 0);
 
 export function serialize(world) {
-  const base = resolveScenario(world.scenarioId, world.seed, { v3: savedAsV3(world) });
+  const base = resolveScenario(world.scenarioId, world.seed, { v3: savedAsV3(world), trials: world.trials });
   // 売り場の交代は、予告ずみの分だけを書く（先の予定がセーブに平文で入っていた。20回目の Opus）。続きはロードのときに同じ乱数で作り直す
   const shifts = world.shifts ? world.shifts.filter((x) => x.announce <= world.day) : undefined;
   const blights = world.blights ? world.blights.filter((x) => x.announce <= world.day) : undefined;
@@ -49,7 +49,7 @@ function hopTable(world) {
 
 // 版1 → 版2: 区画がないので、今の生産量から区画を作る
 function migrateV1(data) {
-  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data) });
+  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data), trials: data.trials });
   for (const c of Object.values(data.cities)) {
     if (!c.district) {
       c.district = generateDistrict(c, { seed: data.seed, scenarioGoods: sc?.goods || [] });
@@ -115,7 +115,7 @@ export function deserialize(json) {
     if (pl.heirloom === 'kenkyaku') for (const m of pl.merchants) m.capMult = 1;
     pl.heirloom = null;
   }
-  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data) });
+  const sc = resolveScenario(data.scenarioId, data.seed, { v3: savedAsV3(data), trials: data.trials });
   if (!sc?.cities) throw new Error(`不明なシナリオ: ${data.scenarioId}`);
   if (data.version === 1) migrateV1(data);
   ensureNative(data);

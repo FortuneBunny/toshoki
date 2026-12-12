@@ -16,6 +16,12 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+test('ボットの家訓を指定できる。名前を間違えたら家訓なしで走らせない', async () => {
+  const args = ['tools/sim-bots.js', 's1', '--bots', 'pioneer', '--seeds', '1', '--trial', 'heirloomTune', '--heirloom'];
+  assert.match((await run(process.execPath, [...args, 'kaitaku'])).stdout, /家訓 開拓魂/);
+  await assert.rejects(run(process.execPath, [...args, 'unknown']), { stderr: /家訓は kaitaku/ });
+});
+
 test('火入れを任せたボットは、火入れの売りとラッシュ中の売りを分け、反動で成長が止まった日を数える', () => {
   const w = G.createWorld('s5', { seed: 42, trial: 'rushBoost' });
   G.chooseFamily(w, G.familyList(w)[0].id);
@@ -889,6 +895,11 @@ test('CLIの家訓は達成セーブで解放と再挑戦を確かめ、結果�
   await assert.rejects(start('s2', '--cleared', proof('s2')), { stdout: /まだ解放されていない/ });
   assert.match(await start('s2', '--cleared', proof('s2'), '--cleared', proof('s3')), /家訓: 職人気質/);
   assert.match(await start('free', '--cleared', proof('s3')), /家訓: 職人気質/);
+  await assert.rejects(start('s2', '--trial', 'heirloomTune', '--cleared', proof('s3')), { stdout: /達成済みのシナリオかフリープレイだけ/ });
+  assert.match(await start('free', '--trial', 'heirloomTune', '--cleared', proof('s3')), /家訓: 職人気質.*20人.*−10%/);
+  assert.match(await cli('heirlooms'), /開拓魂.*−35%/);
+  assert.match(await cli('new', 's1', '--trial', 's1Short'), /S=63日以内/);
+  assert.match(await cli('new', 's4', '--trial', 's4Detour'), /【試しの決まり】s4Detour/);
   assert.match(await cli('new', 'free', '--heirloom', '早耳', '--cleared', proof('s7')), /家訓: 早耳.*売値 \+12%/);
   assert.match(await cli('help', 'rules'), /初回は90〜120日目/);
   assert.doesNotMatch(await cli('help', 'rules'), /【試しの決まり】/);
