@@ -3,7 +3,7 @@ import { canBuyTransportAt, buyTransport } from './actions.js';
 // 到着時の処理と定期便（自動化）
 // order = { stops: [{ city, sell: [{ good, min }], buy: [{ good, qty, max }], unload: [good], load: [good] }], next: 0, paused: false }
 // 期間予約: order.alts = [{ id, stops, from, until, shift }]。from〜until日目のあいだに町に着いたら（または町を出るとき）臨時の便へ切り替え、過ぎたら元へ戻す（19回目の相談）
-import { GOODS } from '../data/goods.js';
+import { GOODS, igniteEnabled } from '../data/goods.js';
 import { emit } from './events.js';
 import { observe } from './knowledge.js';
 import { executeTrade, moveWarehouse, sellValue, talentPrice } from './trade.js';
@@ -187,6 +187,7 @@ export function fireOrderOutlook(world, m, stops = m.order?.stops || [], { fromD
 }
 
 export function rushSupplyText(world, city) {
+  if (!igniteEnabled(world) || !rushRipe(world, city)) return '';
   const first = world.day + 1;
   const last = world.day + B.rushDays;
   const arrivals = [];
@@ -214,7 +215,7 @@ export function rushSupplyText(world, city) {
       if (day >= first && day <= last) arrivals.push(`${m.name}（${day}日目ごろ）`);
     }
   }
-  return `。ラッシュは${first}〜${last}日目。期間中に${city.name}へ着く甘味の便の見込み：${arrivals.join('、') || 'なし'}`;
+  return `。${city.ignite == null ? '今火を入れると、' : ''}ラッシュは${first}〜${last}日目。期間中に${city.name}へ着く甘味の便の見込み：${arrivals.join('、') || 'なし'}`;
 }
 
 export function warnFirePass(world, m) {
@@ -580,7 +581,7 @@ export function runOrder(world, m, { depart = true, arrived = false } = {}) {
     if (fire.wait) {
       o.fireSince = o.fireSince ?? world.day;
       if (world.day - o.fireSince < B.fireWaitDays) {
-        if (!o.holding) emit(world, { type: 'orderNote', merchant: m.id, city: m.city, text: `${m.name}（定期便）: ${city.name}が熟すのを待つ（${B.fireWaitDays}日まで。火入れの分を残している）` });
+        if (!o.holding && igniteEnabled(world)) emit(world, { type: 'orderNote', merchant: m.id, city: m.city, text: `${m.name}（定期便）: ${city.name}が熟すのを待つ（${B.fireWaitDays}日まで。火入れの分を残している）` });
         o.holding = true;
         return;
       }

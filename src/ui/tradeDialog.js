@@ -134,10 +134,11 @@ export function openTrade(app, merchantId) {
       h('span', { class: 'dim' }, `交渉役: ${m.name}（評判Lv${world.player.repLevel}${world.player.repLevel ? `、手数料 -${Math.round(Math.min(0.8, world.player.repLevel * G.BALANCE.repSpreadCut) * 100)}%` : ''}）`),
       h('button', { class: 'btn ghost small', onclick: close, 'aria-label': '閉じる' }, '✕'));
 
+    const ripe = G.igniteEnabled(world) && G.rushRipe(world, city);
     const head = h('div', { class: 'trade-head' },
       h('div', { class: 'side-l' }, `${m.name}の積荷`),
       h('div', { class: 'hint' }, '＋は買う（町→積荷）／－は売る（積荷→町）', h('span', { class: 'kbd-hint' }, h('br'), 'Shift: 10個ずつ　Ctrl: 100個ずつ')),
-      h('div', { class: 'side-r' }, `${city.name}の市場`, h('div', { class: 'dim', style: { fontSize: '12px', fontWeight: 500 } }, `${G.tierName(G.cityTier(city))}・人口 ${fmt(city.pop)}・糖度 ${Math.round(city.glucose)}${city.rush ? '・🍬ラッシュ中' : ''}${city.crash ? '・💥クラッシュ中' : ''}${G.rushRipe(world, city) ? (city.ignite != null ? '・🔥火が入った（明日ラッシュ）' : '・🔥熟した') : ''}`)));
+      h('div', { class: 'side-r' }, `${city.name}の市場`, h('div', { class: 'dim', style: { fontSize: '12px', fontWeight: 500 } }, `${G.tierName(G.cityTier(city))}・人口 ${fmt(city.pop)}・糖度 ${Math.round(city.glucose)}${city.rush ? '・🍬ラッシュ中' : ''}${city.crash ? '・💥クラッシュ中' : ''}${ripe ? (city.ignite != null ? '・🔥火が入った（明日ラッシュ）' : '・🔥熟した') : ''}`)));
 
     const tools = h('div', { class: 'trade-tools' },
       h('span', { class: 'dim' }, '並び替え:'),
@@ -291,8 +292,9 @@ export function openTrade(app, merchantId) {
     // スマホでは集計が下に隠れるので、ボタンの上に要点だけ出す（Sol の指摘）
     const brief = h('div', { class: 'trade-brief' }, `取引後の銀 ${fmt(world.player.silver + pv.silverDelta)}（${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)}）・積載 ${pv.cargoAfter}/${cap}`, pv.rows.filter((r) => r.capped).map((r) => h('div', {}, `${GOODS[r.good].name} ${splitSale(r)}`)), marginLine(), pv.ok ? null : h('div', { class: 'bad' }, pv.errors.join(' / ')));
     // 火入れの見込み: 入らないなら、わけを数で出して押せなくする（画面だけのテスト7回目の Sol: 押してから不発と売りが確定した）
-    const fireWhy = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? G.previewIgnite(world, m, pv.rows) : null;
-    const fireNote = G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') : null;
+    const showFire = ripe && city.ignite == null;
+    const fireWhy = showFire ? G.previewIgnite(world, m, pv.rows) : null;
+    const fireNote = showFire ? h('div', { class: fireWhy ? 'dim' : 'good', style: { fontSize: '12px' } }, (fireWhy ? `🔥火入れ: ${fireWhy}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') + G.rushSupplyText(world, city)) : null;
     const footer = h('footer', {},
       h('button', { class: 'btn ghost', onclick: () => { for (const k of Object.keys(qty)) qty[k] = 0; render(); } }, 'リセット'),
       h('button', { class: 'btn ghost', onclick: close }, 'キャンセル'),
@@ -301,7 +303,7 @@ export function openTrade(app, merchantId) {
       h('button', { class: 'btn primary', disabled: !lines().length || !pv.ok || undefined, onclick: (e) => accept(e, true) }, '確定して出発…'),
       h('button', { class: 'btn primary', disabled: !lines().length || !pv.ok || undefined, onclick: (e) => accept(e, false) }, '取引を確定'),
       // 火入れ（35回目の相談）: 熟した町でだけ出す。ふつうの確定では火は入らない
-      G.BALANCE.rushIgnite && G.rushRipe(world, city) && city.ignite == null ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !pv.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
+      showFire ? h('button', { class: 'btn primary', title: fireWhy || '甘味をまとめて売って火を入れる。翌日シュガーラッシュが始まる', disabled: !lines().length || !pv.ok || !!fireWhy || undefined, onclick: (e) => accept(e, false, true) }, '🔥火を入れて売る') : null);
 
     const freight = G.isShip(m.transport) ? G.activeCoastalFreight(world)
       .filter((f) => f.from === city.id || f.to === city.id).map((f) => coastalFreightDetails(app, f)) : [];

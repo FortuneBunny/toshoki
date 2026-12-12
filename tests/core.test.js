@@ -204,6 +204,8 @@ test('試しの決まりを切った80日目の世界と乱数は、seed 42・77
 });
 
 function baselineState(key, value) {
+  // 比較用の記録にだけ、当時の辺の末尾にあった欄を戻す。
+  if (key === 'edges') return value.map((e) => ({ ...e, stormUntil: 0 }));
   // 出来事の補足と実績を除き、前の動きと比べる。
   if (['orderLoads', 'fireVisits', 'firePassWarned', 'firePurchases'].includes(key)) return undefined;
   if (key === 'text' && typeof value === 'string') return value
@@ -211,7 +213,7 @@ function baselineState(key, value) {
     .replace(/。会期末の食卓に足す目安は[^。]+。早めに届け続ける/, '')
     .replace('開幕日の町の更新前：', '')
     .replace(/(は🔥熟している)（糖度\d+\/\d+）/, '$1')
-    .replace(/。ラッシュは\d+〜\d+日目。期間中に.*/, '');
+    .replace(/。(?:今火を入れると、)?ラッシュは\d+〜\d+日目。期間中に.*/, '');
   return Number.isFinite(value) ? Number(value.toFixed(6)) : value;
 }
 
@@ -3985,4 +3987,122 @@ test('家訓つきの記録は、よい結果だけ残す。止めた定期便�
   const paused = G.dailyCost(v, { guards: true });
   m.order.paused = false;
   assert.equal(G.dailyCost(v, { guards: true }) - paused, 3 * G.BALANCE.guardWage);
+});
+
+test('初めからある道と敷いた道に嵐の欄を作らず、古いセーブの砂嵐は引き継ぐ', () => {
+  const w = startScenario('s8');
+  w.player.silver = 10000;
+  assert.ok(w.edges.length);
+  assert.ok(G.buildPath(w, 'hari', 'kitaichi', 'trail').ok);
+  const old = JSON.parse(G.serialize(w));
+  for (const e of old.edges) {
+    assert.ok(!Object.hasOwn(e, 'stormUntil'));
+    e.stormUntil = 30;
+  }
+  old.storms = [{ x: 25, y: 30, r: 14, until: 8 }];
+  const loaded = G.deserialize(JSON.stringify(old));
+  assert.deepEqual(loaded.storms, old.storms);
+  assert.deepEqual(loaded.edges, w.edges);
+  assert.ok(!G.serialize(loaded).includes('stormUntil'));
+  G.tick(loaded);
+});
+
+test('火入れの案内と火付け役はシナリオの甘味の種類で決まる', () => {
+  for (const id of [...G.SCENARIO_ORDER, 'free']) {
+    const w = startScenario(id);
+    const c = w.cities.post1;
+    const fire = !['s1', 's4'].includes(id);
+    assert.equal(G.igniteEnabled(w), fire, id);
+    assert.equal(rulesText(w).includes('火入れ'), fire, id);
+    c.glucose = G.rushRipeLine(w, c) - 5;
+    assert.equal(G.cityOutlook(w, c).some((x) => x.kind === 'rushSoon'), fire, id);
+    Object.assign(c, { glucose: 220, sweetHist: [1], ripeNoted: false });
+    G.drainEvents(w);
+    updateCity(w, c);
+    const notice = G.drainEvents(w).find((e) => e.type === 'rushRipe');
+    const text = G.cityOutlook(w, c).map((x) => x.text).join('');
+    if (fire) {
+      assert.match(notice.text, /今火を入れると、ラッシュは1〜8日目.*甘味の便の見込み：なし/);
+      assert.match(text, /甘味の便の見込み：なし/);
+    } else {
+      assert.equal(notice, undefined);
+      assert.doesNotMatch(text, /熟|火入れ|ラッシュ/);
+      assert.equal(G.rushSupplyText(w, c), '');
+    }
+    const candidates = Array.from({ length: 40 }, (_, seed) => G.hireCandidates({ ...w, scenario: w.scenario, seed })).flat();
+    assert.equal(candidates.some((x) => x.talent === 'igniter'), fire, id);
+  }
+});
+
+test('祭都以外でも火を入れる前と後で、ラッシュの最終日に着く便まで知らせる', () => {
+  const w = startScenario('s2');
+  const c = w.cities.kohaku;
+  Object.assign(c, { glucose: 160, sweetHist: [1] });
+  const m = w.player.merchants[0];
+  m.city = c.id;
+  const need = G.igniteNeed(c, 'honey', m);
+  m.cargo = { honey: need, rawsugar: 1 };
+  const supply = G.addMerchant(w, { name: '甘味便', city: 'post1', transport: m.transport });
+  supply.cargo = { honey: 2 };
+  assert.ok(G.travel(w, supply.id, c.id).ok);
+  supply.travel.totalDays = G.BALANCE.rushDays + 1;
+  assert.match(G.rushSupplyText(w, c), /見込み：なし/);
+  supply.travel.totalDays--;
+  const before = G.serialize(w);
+  assert.match(G.cityOutlook(w, c).map((x) => x.text).join(''), /今火を入れると、ラッシュは1〜8日目.*甘味便（8日目ごろ）/);
+  assert.equal(G.serialize(w), before);
+  assert.ok(G.trade(w, m.id, [{ good: 'honey', qty: -need }, { good: 'rawsugar', qty: -1 }], { ignite: true }).ok);
+  assert.match(G.drainEvents(w).find((e) => e.type === 'ignite').text, /ラッシュは1〜8日目.*甘味便（8日目ごろ）/);
+  assert.match(G.cityOutlook(w, c).map((x) => x.text).join(''), /火が入った.*甘味便/);
+});
+
+test('生産施設の一覧では、元の畑で埋まった湿地を除き、圏を広げれば使える土地は残す', () => {
+  const w = startScenario('s3');
+  const d = w.cities.post1.district;
+  const types = () => G.producerList(w).map(([type]) => type);
+  assert.ok(d.native.includes('cane'));
+  assert.ok(!types().includes('cane_field'));
+  assert.ok(types().includes('apiary'));
+  d.terrain = '.' + d.terrain.slice(1);
+  d.res = 'c' + d.res.slice(1);
+  assert.equal(G.placeableTiles(w.cities.post1, 1, 'cane_field').length, 0);
+  assert.ok(types().includes('cane_field'));
+  assert.ok(!types().includes('sugar_white'));
+  d.buildings.push({ type: 'cane_field', x: 0, y: 0, placed: true });
+  assert.ok(types().includes('cane_field'));
+  d.terrain = 'w' + d.terrain.slice(1);
+  assert.ok(!types().includes('cane_field'));
+});
+
+test('s2でキビの集落を取り込むとキビ畑が建設の一覧に加わる', () => {
+  const w = startScenario('s2');
+  const listed = () => G.producerList(w).some(([type]) => type === 'millet_field');
+  assert.ok(!listed());
+  const h = w.hamlets.find((h) => h.foods.millet);
+  const post = G.foundPost(w, h.x, h.y);
+  assert.ok(post.ok);
+  assert.ok(listed());
+  const c = w.cities[post.id];
+  const [x, y] = G.placeableTiles(c, G.cityTier(c), 'millet_field')[0];
+  assert.ok(G.placeProducer(w, c.id, 'millet_field', x, y).ok);
+});
+
+test('s4の古い定期便は残す数と待つ日を変えず、熟す案内だけを出さない', () => {
+  const w = startScenario('s4');
+  const m = w.player.merchants[0];
+  const c = w.cities.ryokumon;
+  m.city = c.id;
+  c.glucose = G.rushRipeLine(w, c) - 3;
+  const keep = G.igniteNeed(c, 'rawsugar', m);
+  m.cargo.rawsugar = keep + 2;
+  const stops = [{ city: c.id, sell: [{ good: 'rawsugar', fire: true }] }, { city: 'yado' }];
+  assert.ok(G.setOrder(w, m.id, { stops, hold: true }).ok);
+  const saved = G.deserialize(G.serialize(w));
+  G.drainEvents(saved);
+  assert.ok(G.resumeOrder(saved, m.id).ok);
+  const merchant = G.getMerchant(saved, m.id);
+  assert.equal(merchant.cargo.rawsugar, keep);
+  assert.ok(merchant.order.holding);
+  assert.equal(merchant.order.fireSince, w.day);
+  assert.ok(!G.drainEvents(saved).some((e) => /熟す|火入れ/.test(e.text)));
 });

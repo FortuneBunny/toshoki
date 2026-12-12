@@ -1,3 +1,5 @@
+import { BALANCE as B } from './balance.js';
+
 // 品物の定義
 // base: 基準価格（銀）  glu: 1個あたりの糖量  rate: 人口1000人あたりの1日の消費量
 // tier: 消費が始まる町の段階  weight: 積載量の重さ  kind: food（主食・果実）/ sweet（甘味）/ goods（非糖の品）/ input（加工専用）
@@ -43,6 +45,11 @@ export const GOODS = {
 };
 
 export const GOOD_IDS = Object.keys(GOODS);
+
+// このシナリオで火入れに要る種類の甘味がそろうか
+export function igniteEnabled(world) {
+  return B.rushIgnite && world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet').length >= (B.rushIgniteKinds ?? 2);
+}
 
 // 砂漠の食料を仕入れる順番。食べるときは基準価格の安い主食から
 export const PROVISIONS = ['dates', 'raisins', 'millet', 'wheat', 'rice'];

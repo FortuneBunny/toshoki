@@ -87,6 +87,20 @@ function canPlaceProducer(d, type, i) {
   return p.terrain.includes(d.terrain[i]);
 }
 
+// 建設の一覧用。圏を広げた先も含め、元からある施設で埋まった資源は数えない。
+// 家は人口で増減し、自分が置いた施設は取り壊せる。交易所が増えたら新しい区画も調べる。
+export function producerList(world) {
+  const districts = Object.values(world.cities).map((c) => c.district);
+  return Object.entries(PRODUCERS).filter(([type, p]) => world.scenario.goods.includes(p.good) && districts.some((d) => {
+    if (['food', 'sweet'].includes(GOODS[p.good].kind) && !d.native.includes(p.good)) return false;
+    for (let i = 0; i < d.terrain.length; i++) {
+      if (TERRAIN[d.terrain[i]].blocked || !canPlaceProducer(d, type, i)) continue;
+      if (!d.buildings.some((b) => !b.virtual && !b.placed && b.type !== 'house' && idx(b.x, b.y) === i)) return true;
+    }
+    return false;
+  }));
+}
+
 // 区画を生成する。produces（町の今の生産量）を、同じ合計になる生産施設に置き換える
 export function generateDistrict(city, { seed, scenarioGoods = [], landAt = null, origin = null }) {
   const r = localRng(`district:${seed}:${city.id}`);

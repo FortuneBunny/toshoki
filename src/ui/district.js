@@ -36,8 +36,7 @@ export function openDistrict(app, cityId) {
     add(palette, h('div', { class: 'section' }, '生産施設を置く'));
     if (!G.districtEnabled(world)) add(palette, h('div', { class: 'faint' }, 'このシナリオでは区画を見るだけ（建物を置くのは次のシナリオから）'));
     else if (!here) add(palette, h('div', { class: 'faint' }, '置くには、この町に商人がいるか、定期便が回っている必要がある'));
-    for (const [k, p] of Object.entries(G.PRODUCERS)) {
-      if (!world.scenario.goods.includes(p.good)) continue;
+    for (const [k, p] of G.producerList(world)) {
       const nativeOnly = ['food', 'sweet'].includes(G.GOODS[p.good].kind) && !(d.native || []).includes(p.good);
       if (nativeOnly) continue;
       const n = G.placeableTiles(city, tier, k).length;

@@ -130,7 +130,7 @@ export function createWorld(scenarioId, { seed = 1, heirloom = null, heirlooms =
     const a = world.cities[e.a];
     const b = world.cities[e.b];
     const len = Math.round(Math.hypot(a.x - b.x, a.y - b.y) * MAP_SCALE * (e.lenMul ?? 1));
-    world.edges.push({ id: i, a: e.a, b: e.b, kind: e.kind, len, danger: e.danger || 0, monsoon: !!e.monsoon, stormUntil: 0 });
+    world.edges.push({ id: i, a: e.a, b: e.b, kind: e.kind, len, danger: e.danger || 0, monsoon: !!e.monsoon });
   });
   world.hopDistance = hopTable(world.cities, world.edges);
   Object.defineProperty(world, 'hopDistance', { enumerable: false, writable: true, value: world.hopDistance });

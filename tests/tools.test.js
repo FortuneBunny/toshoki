@@ -199,6 +199,48 @@ test('seed 77のCLIで交易所・工房・街道・商人の案内と注文を�
     return w;
   };
 
+  await t.test('甘味が足りないシナリオでは町や遊び方で火入れを勧めない', async () => {
+    for (const id of ['s1', 's4']) {
+      const w = setup(id);
+      Object.assign(w.cities.post1, { glucose: 180, sweetHist: [1] });
+      await put(w);
+      const city = await cli('city', 'post1');
+      assert.match(city, /糖度の目安/);
+      assert.doesNotMatch(city, /熟|火入れ|火を入れ|ラッシュ/);
+      assert.doesNotMatch(await cli('help'), /--fire|fire:品/);
+      assert.doesNotMatch(await cli('help', 'rules'), /火入れ|火付け役/);
+    }
+    const estimate = await cli('quote', 'buy', 'dates', '1', '--fire', '-m', '1');
+    assert.match(estimate, /このシナリオでは火を入れられない/);
+    assert.doesNotMatch(estimate, /確定するには|熟|甘味の便/);
+    await cli('order', 'add', 'post1 buy:rawsugar*9', 'yado fire:rawsugar', '--hold');
+    assert.doesNotMatch(await cli('order', 'list'), /火入れ/);
+  });
+
+  await t.test('s3の建設の一覧から増やせない畑と糖小屋・白糖所だけを外し、工房を残す', async () => {
+    await put(setup('s3'));
+    const list = await cli('buildable', 'post1');
+    assert.match(list, /麦畑/);
+    assert.doesNotMatch(list, /サトウキビ畑|糖小屋|白糖所/);
+    assert.match(await cli('shop'), /製糖所/);
+  });
+
+  await t.test('s2でも町と火入れの見積もりに甘味の便の見込みを出す', async () => {
+    const w = setup('s2');
+    const m = w.player.merchants[0];
+    const c = w.cities.kohaku;
+    m.city = c.id;
+    Object.assign(c, { glucose: 160, sweetHist: [1] });
+    c.stock.rawsugar = 10;
+    m.cargo.honey = G.igniteNeed(c, 'honey', m);
+    await put(w);
+    const supply = /今火を入れると、ラッシュは1〜8日目.*甘味の便の見込み：なし/;
+    assert.match(await cli('city', c.id), supply);
+    assert.match(await cli('quote', 'sell', 'honey', 'all', '--fire', '-m', String(m.id)), supply);
+    assert.doesNotMatch(await cli('quote', 'sell', 'honey', 'all', '-m', String(m.id)), supply);
+    assert.ok((await load()).cities.kohaku.ignite == null);
+  });
+
   await t.test('s4の定期便で売らずに残す数は売値と一緒に出る', async () => {
     await put(setup('s4'));
     await cli('order', 'add', 'post1 buy:wheat*9', 'yado sell:wheat@2 keep:wheat*4', '--hold');

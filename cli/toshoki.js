@@ -36,7 +36,7 @@ const armText = (m) => G.guardBonus(m) ? `、腕っぷしで護衛${G.guardBonus
 const buyCapNote = (e) => e.type === 'orderNote' && /買値 .* が上限/.test(e.text);
 
 function firestarterText(world, city) {
-  if (!G.BALANCE.rushIgnite || !world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) return '';
+  if (!G.igniteEnabled(world)) return '';
   const m = world.player.merchants.find((x) => x.talent === 'igniter' &&
     ((!x.travel && x.city === city.id) || x.order?.stops.some((s) => s.city === city.id) || G.baseStops(x.order).some((s) => s.city === city.id)));
   return m ? `火付け役なら、${G.igniteNeedText(world, city, m)}` : '';
@@ -427,15 +427,19 @@ function cityText(world, id, merchant) {
     if (why) out.push(`伸びを止めているもの: ${why}`);
     const look = G.cityOutlook(world, c, merchant);
     if (look.length) out.push(`これから: ${look.map((o) => o.text).join(' / ')}`);
-    out.push(`糖度の目安: 40未満=飢え（人口減） 40〜110=安定（成長） 110〜140=活況（急成長） ${G.BALANCE.rushIgnite ? `${G.rushRipeLine(world, c)}以上で甘味を食べていると熟し、甘味をまとめて売るとシュガーラッシュ` : `${G.rushLineOf(world)}以上で甘味を大量に食べるとシュガーラッシュ`} → その後クラッシュ`);
+    const fire = G.igniteEnabled(world);
+    const rushHint = fire
+      ? `${G.rushRipeLine(world, c)}以上で甘味を食べていると熟し、甘味をまとめて売るとシュガーラッシュ`
+      : G.BALANCE.rushIgnite ? '' : `${G.rushLineOf(world)}以上で甘味を大量に食べるとシュガーラッシュ`;
+    out.push(`糖度の目安: 40未満=飢え（人口減） 40〜110=安定（成長） 110〜140=活況（急成長）${rushHint ? ` ${rushHint} → その後クラッシュ` : ''}`);
     const diet = Object.entries(c.diet || {}).sort((a, b) => b[1] - a[1]);
     out.push(dwellingLine(world, c));
     const refuse = world.scenario.goods.filter((g) => !G.cityWants(c, g));
     if (refuse.length) out.push(`この町が買い取らない品: ${refuse.map((g) => GOODS[g].name).join('・')}（町が育つと買い取るものもある${G.knownShifts(world).some((x) => x.fair === id && !G.fairClosed(world, x)) ? '。隊商市の期間は、市が白糖を買う' : ''}）`);
     if (diet.length) out.push(`食卓（糖度への寄与）: ${diet.map(([g, v]) => `${GOODS[g].name} +${Math.round(v * 100)}`).join(' / ')}`);
     const missingFood = world.scenario.goods.filter((g) => GOODS[g].kind === 'food' && G.dailyDemand(c, g, false) > 0 && !(c.diet?.[g] > 0.02));
-    out.push(`シュガーラッシュまで: ${rushGap(c.glucose, c.sweetLevel || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), c, world)}`);
-    if (G.BALANCE.rushIgnite && world.scenario.goods.some((g) => GOODS[g].kind === 'sweet')) out.push(G.igniteNeedText(world, c, merchant));
+    if (rushHint) out.push(`シュガーラッシュまで: ${rushGap(c.glucose, c.sweetLevel || 0, G.rushSweetPlan(world, c), G.rushLineOf(world), c, world)}`);
+    if (fire) out.push(G.igniteNeedText(world, c, merchant));
     const firestarter = firestarterText(world, c);
     if (firestarter) out.push(firestarter);
     out.push(`※ 1種類の食べ物で上げられる糖度は50まで、甘味は1種類45まで。種類を増やすほど糖度が上がる。${missingFood.length ? `今足りない食べ物: ${missingFood.map((g) => GOODS[g].name).join('、')}` : ''}`);
@@ -508,8 +512,7 @@ function buildableText(world, id) {
   if (!c) throw new Error(`不明な町: ${id}`);
   const tier = G.cityTier(c);
   const out = [`■ ${c.name}に置ける生産施設（費用。置けるマスの例）`];
-  for (const [k, p] of Object.entries(G.PRODUCERS)) {
-    if (!world.scenario.goods.includes(p.good)) continue;
+  for (const [k, p] of G.producerList(world)) {
     const nativeOnly = ['food', 'sweet'].includes(GOODS[p.good].kind) && !(c.district.native || []).includes(p.good);
     const tiles = nativeOnly ? [] : G.placeableTiles(c, tier, k);
     const cost = G.producerCost(world, k);
@@ -633,7 +636,9 @@ function parseStop(str, world) {
   return stop;
 }
 
-const HELP = `糖商記 〜Great Glucose Empire〜  CLI版
+function helpText(world) {
+  const fire = !world || G.igniteEnabled(world);
+  return `糖商記 〜Great Glucose Empire〜  CLI版
 
 使い方: node cli/toshoki.js --save <ファイル> <コマンド> [引数]
 
@@ -662,8 +667,9 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
 
 【動く】（商人が複数いるときは -m <番号> を付ける）
   quote buy wheat 20 sell dates 10    取引の見積もり（確定しない）
-  trade buy wheat 20 sell dates 10    取引を確定（数量に all も使える。買いの all は積載の空き・在庫・銀の一番少ない所まで、売りの all は積荷すべて）
-  trade sell rawsugar all --fire       （火入れがあるとき）熟した町で、甘味をまとめて売って火を入れる
+  trade buy wheat 20 sell dates 10    取引を確定（数量に all も使える。買いの all は積載の空き・在庫・銀の一番少ない所まで、売りの all は積荷すべて）${fire ? `
+  quote sell rawsugar all --fire       火が入るかと、ラッシュ中に着く甘味の便の見込み
+  trade sell rawsugar all --fire       （火入れがあるとき）熟した町で、甘味をまとめて売って火を入れる` : ''}
   travel <町id> [--guards n] [--nowait]  出発して、到着か事件まで日を進める（--nowait なら時間を進めない）
                 [--freight | --no-freight] 海上輸送の取り置きを積むか選ぶ（期限外は既定で積まない）
   wait <日数> [-m 番号]                日を進める（最大120日。手動の商人の到着や重要な出来事で止まる。-m を付けるとその商人が町に着いたら止まる）
@@ -711,9 +717,9 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
                                          buy:品*数@上限値 その数になるまで買う。上限値より高ければ買わない
                                          unload:品        積んでいる分を全部、自分の倉庫へ下ろす（工房の材料）
                                          load:品[*数]     倉庫にある分を、積めるだけ（数を書けばその数まで）積む（工房の製品）
-                                         wait:品*数       その品がその数だけ積めるまで、この町で待つ（最大30日。空荷の往復を防ぐ）
+                                         wait:品*数       その品がその数だけ積めるまで、この町で待つ（最大30日。空荷の往復を防ぐ）${fire ? `
                                          fire:品          （火入れがあるとき）熟した町ではその品をまとめて売って火を入れる。熟していなければ火入れの分を残して売る。祭都では、開幕4日以内で熟し続ける見込みなら会期まで待つ
-                                         fire:品@pass     s5 の祭都で「大祭前は見送る」。開幕1〜10日前は見送り。次の寄港が会期後なら、甘味を持ったまま最大6日、開幕まで待つ。会期中の祭都は糖度115で熟す
+                                         fire:品@pass     s5 の祭都で「大祭前は見送る」。開幕1〜10日前は見送り。次の寄港が会期後なら、甘味を持ったまま最大6日、開幕まで待つ。会期中の祭都は糖度115で熟す` : ''}
                                        処理の順番は 下ろす → 積む → 売る → 買う
   order list                           定期便ごとの損益
   order edit <停泊地の番号> "<町 ...>"  停泊地を1つだけ書き直す（番号は、その商人の定期便の停泊地の順。-m で商人を選ぶ）
@@ -733,8 +739,7 @@ ${TRIALS.filter((id) => TRIAL_HELP[id]).map((id) => `                   ${id}（
 --json を付けると結果を JSON で出す。
 町は id でも日本語の名前でも指定できる。商人が複数いても、place・expand・civic・donate・port・branch は今いる町が1つなら自動で選ぶ（--at <町> でも指定できる）。
 -m <番号> はコマンドのどこに書いてもよい。続けて打つときは ; ではなく && でつなぐと、失敗したところで止まる。`;
-
-
+}
 
 // ---------- コマンド ----------
 function run(world, cmd, pos, opts) {
@@ -1015,9 +1020,13 @@ function run(world, cmd, pos, opts) {
       if (margin) out.push(margin.text);
       out.push(`合計 ${pv.silverDelta >= 0 ? '+' : ''}${fmt(pv.silverDelta)} 銀 → 取引後の銀 ${Math.floor(world.player.silver + pv.silverDelta)}  積載 ${pv.cargoAfter}/${G.cargoCap(m)}`);
       if (!pv.ok) out.push('✖ ' + pv.errors.join(' / '));
+      if (pv.ok && opts.fire && !G.igniteEnabled(world)) {
+        out.push(G.igniteWhy(world, city));
+        break;
+      }
       if (pv.ok && opts.fire) {
         const why = G.previewIgnite(world, m, pv.rows);
-        out.push(why ? `🔥火入れ: ${why}` : '🔥この売りで火が入る（翌日シュガーラッシュ）');
+        out.push((why ? `🔥火入れ: ${why}` : '🔥この売りで火が入る（翌日シュガーラッシュ）') + G.rushSupplyText(world, city));
       }
       out.push('※ これは見積もり。確定するには quote を trade に替えて同じ内容を打つ。');
       break;
@@ -1254,7 +1263,7 @@ function run(world, cmd, pos, opts) {
           if (fire) out.push(`    ${fire}`);
           for (const a of x.order.alts || []) out.push(`    臨時の便#${a.id} ${a.from}〜${a.until}日目${x.order.altOn === a.id ? '（今はこちらを回っている）' : ''}: ${a.stops.map((s) => world.cities[s.city].name).join(' → ')}（消すなら order alt clear ${a.id} -m ${x.id}）`);
           for (const w of G.orderShiftWarnings(world, x)) out.push(`    ${w.covered ? "✔" : "⚠"} ${w.text}`);
-          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.keep ? ` ${v.keep}個残す` : ''}${v.fire ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
+          for (const st of G.baseStops(x.order)) out.push(`    ${world.cities[st.city].name}(${st.city})${st.firePass ? '（大祭前は見送る）' : ''}: ${[...(st.sell || []).map((v) => `売 ${GOODS[v.good].name}(最低${v.min})${v.keep ? ` ${v.keep}個残す` : ''}${v.fire && G.igniteEnabled(world) ? ` 🔥火入れ${G.igniteNeed(world.cities[st.city], v.good, x)}個以上` : ''}`), ...(st.buy || []).map((v) => `買 ${GOODS[v.good].name}×${v.qty}(上限${v.max === Infinity || v.max === null ? 'なし' : v.max})`), ...(st.unload || []).map((g) => `下ろす ${GOODS[g].name}`), ...(st.load || []).map((g) => { const [id, n] = String(g).split('*'); return `積む ${GOODS[id]?.name || id}${n ? `（${n}個まで）` : ''}`; }), ...(st.waitFor ? [`${GOODS[st.waitFor.good]?.name || st.waitFor.good}が${st.waitFor.qty}個積めるまで待つ`] : [])].join('、') || '何もしない'}`);
         }
         break;
       }
@@ -1503,7 +1512,10 @@ function main(argv) {
   const [cmd = 'help', ...rest] = pos;
   const log = (entry) => { if (opts.save) appendFileSync(`${opts.save}.log.jsonl`, JSON.stringify(entry) + '\n'); };
   try {
-    if (cmd === 'help') return print(rest[0] === 'rules' ? rulesText(opts.save ? load(opts.save) : null) : HELP, opts);
+    if (cmd === 'help') {
+      const world = opts.save && (rest[0] === 'rules' || existsSync(opts.save)) ? load(opts.save) : null;
+      return print(rest[0] === 'rules' ? rulesText(world) : helpText(world), opts);
+    }
     if ((cmd === 'heirlooms' || cmd === 'inherit') && !opts.save) return print(`${heirloomRule}\n${heirloomList()}`, opts);
     if (cmd === 'scenarios') return print([...SCENARIO_ORDER.map((id) => `${id}: ${SCENARIOS[id].no}. ${SCENARIOS[id].title}（期限 ${SCENARIOS[id].deadline}日）`), 'free: フリープレイ（--seed ごとに地図が変わる）'].join('\n'), opts);
     if (cmd === 'new') {

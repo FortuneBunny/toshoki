@@ -196,7 +196,7 @@ export function buildPath(world, from, to, kind) {
     grid.edgeTiles[existing.id] = existing.tiles;
   } else {
     const id = Math.max(-1, ...world.edges.map((e) => e.id)) + 1;
-    world.edges.push({ id, a: from, b: to, kind: kind === 'canal' ? 'sea' : kind, len: Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 0.2), danger: 0, monsoon: kind === 'canal', stormUntil: 0, built: true, tiles: plan.tiles });
+    world.edges.push({ id, a: from, b: to, kind: kind === 'canal' ? 'sea' : kind, len: Math.round(Math.hypot(a.x - b.x, a.y - b.y) * 0.2), danger: 0, monsoon: kind === 'canal', built: true, tiles: plan.tiles });
     grid.edgeTiles[id] = plan.tiles;
   }
   if (kind === 'canal') for (const c of [a, b]) if (!c.tags.includes('port')) c.tags.push('port');

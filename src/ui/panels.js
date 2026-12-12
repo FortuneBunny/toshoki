@@ -47,9 +47,9 @@ export function renderSide(app, el) {
 }
 
 function gaugeBlock(g, target, world, c) {
-  const ripe = G.BALANCE.rushIgnite;
+  const ripe = G.igniteEnabled(world);
   const line = ripe ? G.rushRipeLine(world, c) : G.rushLineOf(world);
-  const marker = h('span', {}, `${line} ${ripe ? '熟す' : 'ラッシュ'}`);
+  const marker = ripe || !G.BALANCE.rushIgnite ? h('span', {}, `${line} ${ripe ? '熟す' : 'ラッシュ'}`) : null;
   return h('div', {},
     h('div', { class: 'gauge' }, h('div', { class: 'fill', style: { width: `${Math.min(100, (g / 200) * 100)}%` } }), target !== undefined ? h('div', { class: 'target', style: { left: `${Math.min(100, (target / 200) * 100)}%` } }) : null),
     h('div', { class: 'gauge-legend' }, h('span', {}, '飢え'), h('span', {}, '40'), h('span', {}, '安定'),
@@ -120,6 +120,9 @@ function cityPanel(app, id) {
     const tier = G.cityTier(c);
     const next = G.BALANCE.tierPops[tier + 1];
     const look = G.cityOutlook(world, c, merchant);
+    const rushHint = G.igniteEnabled(world)
+      ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushRipeLine(world, c)}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c, merchant)}。`
+      : G.BALANCE.rushIgnite ? '' : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`;
     add(box, 
       look.length ? h('div', { class: 'outlook' }, look.map((o) => h('div', { class: `ol ${o.kind}` }, o.text))) : null,
       h('div', { class: 'section' }, '糖度（町の血糖値）'),
@@ -138,7 +141,7 @@ function cityPanel(app, id) {
       G.civicsIn(c).length ? h('div', {}, h('div', { class: 'section' }, '需要施設'), h('div', { class: 'chips' }, G.civicsIn(c).map((b) => h('span', { class: 'chip', title: `${G.CIVICS[b.type].name}: ${G.civicWants(b.type, world.scenario.goods).map((g) => GOODS[g].name).join('・')}が届くほど成長` }, h('img', { src: `assets/svg/cities/${G.CIVICS[b.type]?.img || b.type}.svg`, class: 'icon-sm', alt: '' }), `${G.CIVICS[b.type].name} 満足度 ${Math.round((c.civicSat?.[b.type] || 0) * 100)}%`)))) : null,
       h('div', { class: 'section' }, '食卓（糖度への寄与）'),
       dietChips(world, c),
-      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${G.BALANCE.rushIgnite ? `${Math.round(G.BALANCE.rushRipeSweet * 100)}%以上かつ糖度${G.rushRipeLine(world, c)}以上で熟し、「🔥火を入れて売る」で甘味をまとめて売ると翌日シュガーラッシュ。${G.igniteNeedText(world, c, merchant)}。` : `${Math.round(G.BALANCE.rushSweetLine * 100)}%以上かつ糖度${G.rushLineOf(world)}以上でシュガーラッシュ。`}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
+      h('div', { class: 'dim', style: { fontSize: '12px', lineHeight: 1.6 } }, `甘味の摂取 ${Math.round((c.sweetLevel || 0) * 100)}%（今日の甘味の必要量のうち食べた割合）。${rushHint}1種類の食べ物で上げられるのは50まで、甘味は45まで。`),
       adviceBlock(world, c));
   } else {
     add(box, h('div', { class: 'faint' }, 'まだ訪れていない町。商人を送ると、そのあとはいつでも相場と様子が分かる。'));
@@ -181,8 +184,7 @@ function cityPanel(app, id) {
   if (G.hasPresence(world, id) && G.districtEnabled(world)) {
     const tier = G.cityTier(c);
     const opts = [];
-    for (const [k, p] of Object.entries(G.PRODUCERS)) {
-      if (!world.scenario.goods.includes(p.good)) continue;
+    for (const [k, p] of G.producerList(world)) {
       if (['food', 'sweet'].includes(GOODS[p.good].kind) && !(c.district.native || []).includes(p.good)) continue;
       if (!G.placeableTiles(c, tier, k).length) continue;
       const spareNow = (c.produces[p.good] || 0) - G.dailyDemand(c, p.good, false);
@@ -704,7 +706,7 @@ export function orderDialog(app, mid, { alt: startAlt = false, shift = null } = 
         clear(rules);
         clear(fireRules);
         const festivalStop = G.firePassCity(world, st.city);
-        (st.sell ||= []).forEach((x, j) => add(festivalStop && x.fire && GOODS[x.good]?.kind === 'sweet' ? fireRules : rules, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.BALANCE.rushIgnite && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
+        (st.sell ||= []).forEach((x, j) => add(festivalStop && x.fire && GOODS[x.good]?.kind === 'sweet' ? fireRules : rules, h('div', { class: 'row' }, '売る', h('select', { onchange: (e) => { x.good = e.target.value; x.min = minFor(x.good, buyerOf(x.good, i)); delete x.explicitMin; draw(); } }, goodOpts(x.good)), '最低', h('input', { type: 'number', step: '0.1', value: x.min, onchange: (e) => { x.min = Number(e.target.value); x.explicitMin = e.target.value !== ''; } }), '銀', ' 残す', h('input', { type: 'number', value: x.keep || 0, title: '売らずに手元に残す数（砂漠の食料など）', onchange: (e) => { x.keep = Number(e.target.value) || 0; } }), '個', G.igniteEnabled(world) && GOODS[x.good]?.kind === 'sweet' ? h('label', { title: '熟した町では、この品をまとめて売って火を入れる。熟していなければ火入れの分を残して売り、熟す手前なら数日待つ' }, h('input', { type: 'checkbox', checked: !!x.fire, onchange: (e) => { x.fire = e.target.checked; draw(); } }), '🔥火入れ', x.fire && world.cities[st.city] ? h('span', { class: 'dim', style: { fontSize: '11px' } }, `（${world.cities[st.city].name}では${GOODS[x.good].name}${G.igniteNeed(world.cities[st.city], x.good, m)}個以上・町に甘味${G.BALANCE.rushIgniteKinds ?? 2}種類）`) : null) : null, h('button', { class: 'btn tiny ghost', onclick: () => { if (Date.now() - lastDel < 600) return; lastDel = Date.now(); st.sell.splice(j, 1); draw(); } }, '✕'))));
         if (G.firePassCity(world, st.city) && st.sell.some((x) => x.fire && GOODS[x.good]?.kind === 'sweet')) {
           add(fireRules, h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: st.firePass || undefined, onchange: (e) => {
             if (e.target.checked) st.firePass = true;

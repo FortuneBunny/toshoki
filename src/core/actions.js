@@ -2,7 +2,7 @@ import { hashSeed } from './rng.js';
 import { TALENTS, TALENT_IDS } from '../data/talents.js';
 // プレイヤーの操作。ブラウザの UI と CLI は必ずここを通す。
 // どの関数も { ok: true, ... } か { ok: false, error } を返す。
-import { GOODS } from '../data/goods.js';
+import { GOODS, igniteEnabled } from '../data/goods.js';
 import { cityWants } from './market.js';
 import { TRANSPORTS, ROUTE_KINDS, transportDef } from '../data/transports.js';
 import { BUILDINGS } from '../data/buildings.js';
@@ -159,7 +159,7 @@ export function hireCandidates(world) {
   const sweets = world.scenario.goods.filter((g) => GOODS[g].kind === 'sweet').length;
   const pool = TALENT_IDS.filter((id) => (id !== 'sailor' || ships) && (id !== 'desert' || desert)
     && (id !== 'strong' || world.scenario.bandits) && (id !== 'sweettooth' || sweets > 0)
-    && (id !== 'igniter' || (B.rushIgnite && sweets >= (B.rushIgniteKinds ?? 2))));
+    && (id !== 'igniter' || igniteEnabled(world)));
   const out = [];
   const used = new Set(world.player.merchants.map((m) => m.name));
   const names = NAMES.filter(([nm]) => !used.has(nm));

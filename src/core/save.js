@@ -91,7 +91,10 @@ export function deserialize(json) {
         !Array.isArray(city.tags) || !record(city.stock) || !record(city.produces)) throw badShape();
     if (city.district && (!record(city.district) || !Array.isArray(city.district.buildings))) throw badShape();
   }
-  for (const e of data.edges) if (!record(e) || !Object.hasOwn(data.cities, e.a) || !Object.hasOwn(data.cities, e.b)) throw badShape();
+  for (const e of data.edges) {
+    if (!record(e) || !Object.hasOwn(data.cities, e.a) || !Object.hasOwn(data.cities, e.b)) throw badShape();
+    delete e.stormUntil; // 古いセーブに残っている、使わなくなった欄
+  }
   for (const m of data.player.merchants) {
     if (!record(m) || !record(m.cargo) || !record(m.cost) || !data.allowedTransports.includes(m.transport)) throw badShape();
     if (m.talent != null && !Object.hasOwn(TALENTS, m.talent)) m.talent = null;
